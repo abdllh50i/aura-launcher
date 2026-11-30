@@ -86,7 +86,7 @@ internal class MapTools(panel: MapsPanel) : MapsPart(panel) {
         layer.addView(compass, Surface.PILL.at(X_BROWSE, 256, BTN, BTN))
 
         camHere = pill(R.drawable.ic_cam_add, R.string.mark_camera, { Palette.red }) { mark() }
-        layer.addView(camHere, Surface.PILL.at(X, 188, BTN, BTN))
+        layer.addView(camHere, Surface.PILL.at(X_CAM, Y_CAM, BTN, BTN))
         overview = pill(R.drawable.ic_overview, R.string.maps_overview) { overviewOfTrip() }
         layer.addView(overview, Surface.PILL.at(X, 256, BTN, BTN))
 
@@ -113,7 +113,7 @@ internal class MapTools(panel: MapsPanel) : MapsPart(panel) {
         }
         markText = line(Type.chip, { Palette.ink }, moving = false)
         markNote.addView(markText, Type.chip.box(16, 12, MARK_W - 32))
-        layer.addView(markNote, Surface.PILL.at(X + BTN + 8, 188, MARK_W, BTN))
+        layer.addView(markNote, Surface.PILL.at(X_CAM - MARK_W - 8, Y_CAM, MARK_W, BTN))
 
         for (v in arrayOf<View>(compass, camHere, overview, zoom, locate)) { v.alpha = 0f; v.visibility = View.INVISIBLE }
         built = true
@@ -192,7 +192,9 @@ internal class MapTools(panel: MapsPanel) : MapsPart(panel) {
         val browseTools = browsing && up && !panel.drive.undoUp
         placeZoomAndLocate()
         tool(compass, browsing && turned && !panel.drive.undoUp, animate)
-        tool(camHere, all && !whole && CameraMark.enabled, animate)
+        // Always show "Camera here" ("ساهر هنا") whenever its setting is enabled (browse, drive-free, and trip),
+        // hiding only while typing in search/place cards or viewing route overview.
+        tool(camHere, CameraMark.enabled && !searching && !whole, animate)
         tool(overview, all && !whole && NavSession.state == NavSession.State.NAVIGATING, animate)
         tool(zoom, (all && !whole) || browseTools, animate)
         tool(locate, all || (onTrip && whole) || browseTools, animate)
@@ -346,7 +348,7 @@ internal class MapTools(panel: MapsPanel) : MapsPart(panel) {
     private fun mark() {
         val car = CarLocation.last
         val fresh = car != null &&
-            (car.provider == LocationManager.GPS_PROVIDER || car.provider == "sim" || car.provider == "mock") &&
+            (car.provider == LocationManager.GPS_PROVIDER || car.provider == "fused" || car.provider == "sim" || car.provider == "mock") &&
             SystemClock.elapsedRealtimeNanos() - car.elapsedRealtimeNanos < MARK_FRESH_NS &&
             (!car.hasAccuracy() || car.accuracy <= MARK_ACCURACY_M)
         if (car == null || !fresh) { say(getString(R.string.mark_camera_no_gps), false); return }
@@ -378,6 +380,9 @@ internal class MapTools(panel: MapsPanel) : MapsPart(panel) {
     private companion object {
         const val X = 392
         const val X_BROWSE = 16
+        /** Dedicated clear top-right slot for the "Saher here" button across browse, drive-free, and trip modes. */
+        const val X_CAM = 952
+        const val Y_CAM = 48
         const val BTN = 56
         const val GLYPH = 30
         const val ICON = 0
@@ -387,7 +392,7 @@ internal class MapTools(panel: MapsPanel) : MapsPart(panel) {
         const val RETURN_FREE_MS = Tokens2.MS_cameraBack
         const val RETURN_OVERVIEW_MS = 20_000L
         const val TURN_NEAR_M = 300.0
-        const val MARK_FRESH_NS = 5_000_000_000L
+        const val MARK_FRESH_NS = 15_000_000_000L
         const val MARK_ACCURACY_M = 50f
     }
 }

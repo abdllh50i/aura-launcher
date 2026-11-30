@@ -57,6 +57,60 @@ internal object LyricsEngine {
             code in 0xFB50..0xFDFF || code in 0xFE70..0xFEFF
     }
 
+    /** True when [s] is predominantly written in Arabic script (so Arabic translation skips it). */
+    fun isMostlyArabic(s: String): Boolean {
+        var arabic = 0
+        var otherLetters = 0
+        for (ch in s) {
+            if (isArabicChar(ch)) arabic++
+            else if (Character.isLetter(ch)) otherLetters++
+        }
+        return arabic > 0 && arabic >= otherLetters
+    }
+
+    /**
+     * Best-to-worst quality rank shared by [Lyrics] and [MusicPanel]:
+     * 1. Apple Music word/syllable-synced (100)
+     * 2. Apple Music line-synced (90)
+     * 3. Secondary word-synced (80)
+     * 4. LRCLIB line-synced (70) -> Secondary line-synced (65) -> Aligned/Server line-synced (60)
+     * 5. Plain text: Apple Music (30) -> LRCLIB (20) -> Secondary/Other (10)
+     */
+    fun sourceRank(source: String, synced: Boolean, wordSynced: Boolean): Int {
+        val isApple = source.equals(Lyrics.SOURCE_APPLE, ignoreCase = true) ||
+            source.equals(Lyrics.SOURCE_TTML, ignoreCase = true) ||
+            source.contains("apple", ignoreCase = true)
+        if (synced) {
+            return when {
+                isApple && wordSynced -> 100
+                isApple -> 90
+                wordSynced -> 80
+                source.equals(Lyrics.SOURCE_LRCLIB, ignoreCase = true) -> 70
+                source.equals(Lyrics.SOURCE_ALIGNED, ignoreCase = true) -> 60
+                else -> 65
+            }
+        }
+        return when {
+            isApple -> 30
+            source.equals(Lyrics.SOURCE_LRCLIB, ignoreCase = true) -> 20
+            else -> 10
+        }
+    }
+
+    /** Parses the public Google Translate `translate_a/single` JSON array into translated text, or null on invalid input. */
+    fun parseGoogleTranslateJson(json: String): String? {
+        val root = JsonReader.parse(json) as? List<*> ?: return null
+        val segments = root.firstOrNull() as? List<*> ?: return null
+        val out = StringBuilder()
+        for (seg in segments) {
+            val pair = seg as? List<*> ?: continue
+            val piece = pair.firstOrNull() as? String ?: continue
+            out.append(piece)
+        }
+        val text = out.toString()
+        return if (text.isBlank()) null else text
+    }
+
     fun isRtlText(s: String, fallback: Boolean = false): Boolean {
         for (ch in s) {
             if (isArabicChar(ch) || ch.code in 0x0590..0x05FF) return true
@@ -326,19 +380,43 @@ internal object LyricsEngine {
 
     /**
      * Parses a LyricsPlus (`/v2/lyrics/get`) JSON response into [ParsedLyrics].
-     * Merges consecutive sub-word `syllabus` items without trailing/leading whitespace into intact words (preserving
-     * Arabic cursive shaping) while retaining exact sub-word [Lyrics.Syllable] timings.
+     * Recognizes untimed `type == "None"` payloads cleanly (`synced = false`) so plain lyrics never masquerade as
+     * `0:00`-synced lines. Merges consecutive sub-word `syllabus` items without trailing/leading whitespace into intact
+     * words (preserving Arabic cursive shaping) while retaining exact sub-word [Lyrics.Syllable] timings.
      */
-    fun parseLyricsPlus(json: String): ParsedLyrics? {
+    fun parseLyricsPlus(json: String, preferAppleLabel: Boolean = false): ParsedLyrics? {
         val root = JsonReader.parse(json) as? Map<*, *> ?: return null
         val arr = root["lyrics"] as? List<*> ?: return null
         if (arr.isEmpty()) return null
+        val rawType = (root["type"] as? String)?.trim()?.lowercase().orEmpty()
         val meta = root["metadata"] as? Map<*, *>
         val rawSource = (meta?.get("source") as? String)?.trim().orEmpty()
         val source = when {
             rawSource.contains("apple", ignoreCase = true) -> Lyrics.SOURCE_APPLE
+            rawSource.equals("lrc.red", ignoreCase = true) -> Lyrics.SOURCE_APPLE
             rawSource.isNotEmpty() -> rawSource.lowercase()
+            preferAppleLabel -> Lyrics.SOURCE_APPLE
             else -> Lyrics.SOURCE_LYRICSPLUS
+        }
+
+        val explicitPlain = rawType == "none"
+        val hasAnyTimestamp = !explicitPlain && arr.any { entry ->
+            val o = entry as? Map<*, *> ?: return@any false
+            val ms = asLong(o["time"], 0L)
+            val dur = asLong(o["duration"], 0L)
+            val syl = o["syllabus"] as? List<*>
+            ms > 0L || dur > 0L || !syl.isNullOrEmpty()
+        }
+
+        if (!hasAnyTimestamp) {
+            val plainLines = ArrayList<ParsedLine>(arr.size)
+            for (entry in arr) {
+                val o = entry as? Map<*, *> ?: continue
+                val text = (o["text"] as? String)?.trim().orEmpty()
+                if (text.isNotEmpty()) plainLines.add(ParsedLine(0L, -1L, text))
+            }
+            if (plainLines.none { !isInterludeText(it.text) }) return null
+            return ParsedLyrics(synced = false, lines = plainLines, source = source, wordSynced = false)
         }
 
         val lines = ArrayList<ParsedLine>(arr.size)
@@ -750,12 +828,14 @@ internal object LyricsEngine {
         }
         if (lines.none { it.text.isNotBlank() }) return null
         val syncedFlag = (root["synced"] as? Boolean) ?: timed
+        val rawSource = (root["source"] as? String)?.trim().orEmpty()
+        val resolvedSource = if (rawSource.contains("apple", ignoreCase = true)) Lyrics.SOURCE_APPLE else Lyrics.SOURCE_NAGHM
         return Lyrics.Result(
             synced = syncedFlag && timed,
             lines = lines,
             durationSec = durationSec,
-            source = Lyrics.SOURCE_NAGHM,
-            words = if (anyWords) "naghm" else ""
+            source = resolvedSource,
+            words = if (anyWords) resolvedSource else ""
         )
     }
 

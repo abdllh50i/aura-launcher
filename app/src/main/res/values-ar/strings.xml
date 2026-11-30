@@ -99,8 +99,8 @@
     <string name="dock_full">الشريط يتسع %1$d تطبيقات: شيل واحد أول (اضغط عليه مطوّل)</string>
     <string name="drawer_app_info">معلومات التطبيق</string>
     <string name="bt_delay_set">صوت البلوتوث يوصل متأخر %1$s ث: الكلمات صارت تمشي على صوت السماعات</string>
-    <string name="bt_delay_missed">ما ضبطت مع الأغنية. اضغط مطوّل على السطر أول ما تسمعه يبدأ</string>
-    <string name="bt_delay_hint">الكلمات تسبق الصوت؟ اضغط مطوّل على السطر لما يبدأ</string>
+    <string name="bt_delay_missed">ما ضبطت مع الأغنية. اضغط على السطر أول ما تسمعه يبدأ</string>
+    <string name="bt_delay_hint">الكلمات تسبق الصوت؟ اضغط على السطر لما يبدأ</string>
     <string name="nav_channel">الملاحة</string>
     <string name="nav_starting">جارٍ بدء الملاحة…</string>
     <string name="nav_title">الملاحة</string>

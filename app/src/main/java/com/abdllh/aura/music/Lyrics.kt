@@ -91,9 +91,7 @@ object Lyrics {
     const val SOURCE_TTML = "ttml"
 
     private val LYRICSPLUS_HOSTS = arrayOf(
-        "https://lyricsplus.prjktla.workers.dev",
-        "https://lyricsplus.binimum.org",
-        "https://lyricsplus.atomix.one"
+        "https://lyricsplus.binimum.org"
     )
     private val BETTERLYRICS_ENDPOINTS = arrayOf(
         "https://lyrics-api.boidu.dev/getLyrics",
@@ -227,6 +225,8 @@ object Lyrics {
      * are written as a new record without it. Nothing is written when the record no longer holds those lines.
      */
     fun keepOffset(c: Context, title: String, artist: String, durationSec: Int, offsetMs: Long, lines: List<Line>) {
+        val k = offsetKey(title, artist)
+        offsetFile(c).edit().apply { if (offsetMs == 0L) remove(k) else putLong(k, offsetMs) }.apply()
         val f = File(dir(c.applicationContext), "${key(title, artist, durationSec)}.json")
         io.execute {
             try {
@@ -244,6 +244,16 @@ object Lyrics {
                 Log.i(TAG, "timing correction: $t")
             }
         }
+    }
+
+    /** Saved per-song timing correction (survives Naghm PhoneLink lyrics that have no local cache file). */
+    fun savedOffset(c: Context, title: String, artist: String): Long =
+        offsetFile(c).getLong(offsetKey(title, artist), 0L)
+
+    private fun offsetFile(c: Context) = c.applicationContext.getSharedPreferences("aura_lyrics_offset", Context.MODE_PRIVATE)
+    private fun offsetKey(title: String, artist: String): String {
+        val s = "${title.trim().lowercase()}|${artist.trim().lowercase()}"
+        return MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 
     /**
@@ -284,29 +294,51 @@ object Lyrics {
     @Volatile private var wanted: String? = null // the song asked for last
 
     /**
-     * Looks up lyrics with real word/syllable timings first (LyricsPlus Apple Music / Musixmatch, then BetterLyrics TTML),
-     * falling back to LRCLIB (exact match, cleaned searches, raw fallback) and finally any line-synced LyricsPlus result.
+     * Strict best-to-worst lyrics waterfall:
+     * 1. Apple Music FIRST (word/syllable-synced, then line-synced) via LyricsPlus (`source=apple`) & BetterLyrics TTML.
+     * 2. Secondary word/syllable-synced providers (LyricsPlus Musixmatch/Spotify).
+     * 3. LRCLIB synced (Enhanced LRC word-synced, then line-synced with Arabic/Latin normalization).
+     * 4. Secondary line-synced providers.
+     * 5. Plain (untimed) lyrics: Apple Music first, then LRCLIB, then secondary.
      * Null when every asked provider confirmed nothing; throws when a provider went unanswered without a valid result.
      */
     private fun fetch(title: String, artist: String, durationSec: Int): JSONObject? {
         val (cleanTitle, cleanArtist) = LyricsEngine.splitArtistTitle(title, artist)
-        var fallbackSynced: LyricsEngine.ParsedLyrics? = null
+        var appleLine: LyricsEngine.ParsedLyrics? = null
+        var applePlain: LyricsEngine.ParsedLyrics? = null
 
-        // 1. Real word-/syllable-synced lyrics: LyricsPlus (Apple Music, LyricsPlus, Musixmatch, Spotify)
-        val lp = fetchLyricsPlus(cleanTitle, cleanArtist, durationSec)
-        if (lp != null) {
-            if (lp.wordSynced) return richJson(lp, durationSec)
-            if (lp.synced) fallbackSynced = lp
+        // 1. Apple Music FIRST: LyricsPlus (`source=apple`)
+        val lpApple = fetchLyricsPlus(cleanTitle, cleanArtist, durationSec, source = "apple", preferAppleLabel = true)
+        if (lpApple != null) {
+            if (lpApple.synced && lpApple.wordSynced) return richJson(lpApple, durationSec)
+            if (lpApple.synced) appleLine = lpApple else applePlain = lpApple
         }
 
-        // 2. Real word-/syllable-synced lyrics: BetterLyrics TTML (Apple Music TTML)
-        val bl = fetchBetterLyrics(cleanTitle, cleanArtist, durationSec)
-        if (bl != null) {
-            if (bl.wordSynced) return richJson(bl, durationSec)
-            if (fallbackSynced == null && bl.synced) fallbackSynced = bl
+        // 2. Apple Music TTML: BetterLyrics (word/syllable-synced Apple TTML)
+        val blApple = fetchBetterLyrics(cleanTitle, cleanArtist, durationSec)
+        if (blApple != null) {
+            if (blApple.synced && blApple.wordSynced) return richJson(blApple, durationSec)
+            if (appleLine == null && blApple.synced) appleLine = blApple
+            if (applePlain == null && !blApple.synced) applePlain = blApple
         }
 
-        // 3. LRCLIB (line-synced and plain database)
+        // Apple Music line-synced wins strictly over all non-Apple sources
+        if (appleLine != null) return richJson(appleLine, durationSec)
+
+        // 3. Secondary word/syllable-synced sources (Musixmatch / Spotify / LyricsPlus)
+        var secondarySynced: LyricsEngine.ParsedLyrics? = null
+        var secondaryPlain: LyricsEngine.ParsedLyrics? = null
+        val lpSecondary = fetchLyricsPlus(
+            cleanTitle, cleanArtist, durationSec,
+            source = "musixmatch-word,musixmatch,spotify,lyricsplus",
+            preferAppleLabel = false
+        )
+        if (lpSecondary != null) {
+            if (lpSecondary.synced && lpSecondary.wordSynced) return richJson(lpSecondary, durationSec)
+            if (lpSecondary.synced) secondarySynced = lpSecondary else secondaryPlain = lpSecondary
+        }
+
+        // 4. LRCLIB (Enhanced LRC word-synced, then line-synced, then plain)
         var unanswered = false
         fun ask(url: String): Pair<Int, String>? = try {
             var r = http(url)
@@ -348,16 +380,21 @@ object Lyrics {
             considerLrclib(best(JSONArray(r.second), cleanTitle, cleanArtist, durationSec))?.let { return it }
         }
 
-        if (fallbackSynced != null) return richJson(fallbackSynced, durationSec)
+        // 5. Secondary line-synced fallback
+        if (secondarySynced != null) return richJson(secondarySynced, durationSec)
+
+        // 6. Plain (untimed) fallback ordered best -> worst: Apple Music -> LRCLIB -> Secondary
+        if (applePlain != null) return richJson(applePlain, durationSec)
         if (plainFallback != null) return plainFallback
+        if (secondaryPlain != null) return richJson(secondaryPlain, durationSec)
         if (unanswered) throw IllegalStateException("LRCLIB did not answer every question")
         return null
     }
 
-    /** Queries LyricsPlus mirrors for Apple Music / Musixmatch syllable-synced lyrics. */
-    private fun fetchLyricsPlus(title: String, artist: String, durationSec: Int): LyricsEngine.ParsedLyrics? {
+    /** Queries live LyricsPlus hosts for the requested [source] list (Apple Music first, or secondary providers). */
+    private fun fetchLyricsPlus(title: String, artist: String, durationSec: Int, source: String, preferAppleLabel: Boolean): LyricsEngine.ParsedLyrics? {
         if (title.isBlank()) return null
-        val baseQuery = "title=${enc(title)}&artist=${enc(artist)}&source=apple,lyricsplus,musixmatch,spotify"
+        val baseQuery = "title=${enc(title)}&artist=${enc(artist)}&source=${enc(source)}"
         for (host in LYRICSPLUS_HOSTS) {
             val urlWithDur = if (durationSec > 0) "$host/v2/lyrics/get?$baseQuery&duration=$durationSec" else "$host/v2/lyrics/get?$baseQuery"
             try {
@@ -366,13 +403,12 @@ object Lyrics {
                     r = http("$host/v2/lyrics/get?$baseQuery", connectMs = 5000, readMs = 7000)
                 }
                 if (r.first == 200 && r.second.isNotBlank()) {
-                    LyricsEngine.parseLyricsPlus(r.second)?.let {
-                        Log.d(TAG, "LyricsPlus (${it.source}, words=${it.wordSynced}) for '$title'")
+                    LyricsEngine.parseLyricsPlus(r.second, preferAppleLabel = preferAppleLabel)?.let {
+                        Log.d(TAG, "LyricsPlus (${it.source}, synced=${it.synced}, words=${it.wordSynced}) for '$title'")
                         return it
                     }
                     return null
                 }
-                // 404 means the catalog has no match; mirrors back the same catalog so skip remaining mirrors
                 if (r.first == 404) return null
             } catch (t: Throwable) {
                 Log.d(TAG, "LyricsPlus $host for '$title': $t")
@@ -383,15 +419,12 @@ object Lyrics {
 
     /** Queries BetterLyrics TTML endpoints for Apple Music word-/syllable-synced TTML lyrics. */
     private fun fetchBetterLyrics(title: String, artist: String, durationSec: Int): LyricsEngine.ParsedLyrics? {
-        if (title.isBlank()) return null
+        if (title.isBlank() || artist.isBlank()) return null
         val baseQuery = "s=${enc(title)}&a=${enc(artist)}"
         for (endpoint in BETTERLYRICS_ENDPOINTS) {
             val urlWithDur = if (durationSec > 0) "$endpoint?$baseQuery&d=$durationSec" else "$endpoint?$baseQuery"
             try {
-                var r = http(urlWithDur, connectMs = 5000, readMs = 7000)
-                if (r.first == 404 && durationSec > 0) {
-                    r = http("$endpoint?$baseQuery", connectMs = 5000, readMs = 7000)
-                }
+                val r = http(urlWithDur, connectMs = 5000, readMs = 7000)
                 if (r.first == 200 && r.second.isNotBlank()) {
                     LyricsEngine.parseBetterLyrics(r.second)?.let {
                         Log.d(TAG, "BetterLyrics TTML (words=${it.wordSynced}) for '$title'")
@@ -399,7 +432,8 @@ object Lyrics {
                     }
                     return null
                 }
-                if (r.first == 404) return null
+                // 401 ("Uncached queries require API key") and 404 both indicate no free cached Apple TTML match.
+                if (r.first == 404 || r.first == 401) return null
             } catch (t: Throwable) {
                 Log.d(TAG, "BetterLyrics $endpoint for '$title': $t")
             }
@@ -407,8 +441,17 @@ object Lyrics {
         return null
     }
 
-    /** Serializes real word-/syllable-synced [LyricsEngine.ParsedLyrics] into our on-disk cache JSON format. */
+    /** Serializes [LyricsEngine.ParsedLyrics] (synced or untimed plain) into our on-disk cache JSON format. */
     private fun richJson(parsed: LyricsEngine.ParsedLyrics, durationSec: Int): JSONObject {
+        if (!parsed.synced) {
+            val plain = parsed.lines.joinToString("\n") { it.text }
+            return JSONObject().apply {
+                put("plainLyrics", plain)
+                if (durationSec > 0) put("duration", durationSec)
+                put("source", parsed.source)
+                put("covered", 0.0)
+            }
+        }
         val lines = LyricsEngine.toLines(parsed)
         val arr = JSONArray()
         val lrc = StringBuilder()
@@ -589,8 +632,8 @@ object Lyrics {
     private fun enc(s: String) = URLEncoder.encode(s.trim(), "UTF-8").replace("+", "%20")
 
     private fun key(title: String, artist: String, durationSec: Int): String {
-        // (|3: 2.0-beta.6 upgrades cache entries to real word-/syllable-synced Apple Music TTML / LyricsPlus)
-        val s = "${title.trim().lowercase()}|${artist.trim().lowercase()}|${durationSec / 3}|3"
+        // (|4: 2.0-beta.7 prioritizes Apple Music first over live binimum/BetterLyrics mirrors)
+        val s = "${title.trim().lowercase()}|${artist.trim().lowercase()}|${durationSec / 3}|4"
         return MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 

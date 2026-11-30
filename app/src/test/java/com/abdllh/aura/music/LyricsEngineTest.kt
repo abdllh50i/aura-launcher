@@ -203,4 +203,46 @@ class LyricsEngineTest {
         assertEquals("Sia", a)
         assertEquals(LyricsEngine.normText("إبراهيمُ الأماكنَ ة ى"), LyricsEngine.normText("ابراهيم الاماكن ه ي"))
     }
+
+    @Test fun appleMusicPriorityRankingAndPlainTypeNoneHandling() {
+        // Strict best-to-worst priority: Apple Word > Apple Line > Secondary Word > LRCLIB Line > Plain
+        assertTrue(LyricsEngine.sourceRank(Lyrics.SOURCE_APPLE, true, true) > LyricsEngine.sourceRank(Lyrics.SOURCE_APPLE, true, false))
+        assertTrue(LyricsEngine.sourceRank(Lyrics.SOURCE_APPLE, true, false) > LyricsEngine.sourceRank(Lyrics.SOURCE_LYRICSPLUS, true, true))
+        assertTrue(LyricsEngine.sourceRank(Lyrics.SOURCE_LYRICSPLUS, true, true) > LyricsEngine.sourceRank(Lyrics.SOURCE_LRCLIB, true, false))
+        assertTrue(LyricsEngine.sourceRank(Lyrics.SOURCE_LRCLIB, true, false) > LyricsEngine.sourceRank(Lyrics.SOURCE_APPLE, false, false))
+        assertTrue(LyricsEngine.sourceRank(Lyrics.SOURCE_APPLE, false, false) > LyricsEngine.sourceRank(Lyrics.SOURCE_LRCLIB, false, false))
+
+        // LyricsPlus type="None" (all timestamps 0) must parse as UNTIMED plain lyrics, not 0:00 synced!
+        val plainJson = """
+            {
+              "type": "None",
+              "metadata": { "source": "lrc.red" },
+              "lyrics": [
+                { "time": 0, "duration": 0, "text": "الاماكن كلها مشتاقة لك" },
+                { "time": 0, "duration": 0, "text": "والعيون اللي انرسم فيها خيالك" }
+              ]
+            }
+        """.trimIndent()
+        val parsedPlain = LyricsEngine.parseLyricsPlus(plainJson, preferAppleLabel = true)
+        assertNotNull(parsedPlain)
+        assertFalse("type=None must not be marked synced", parsedPlain!!.synced)
+        assertFalse(parsedPlain.wordSynced)
+        assertEquals(Lyrics.SOURCE_APPLE, parsedPlain.source)
+        assertEquals(2, parsedPlain.lines.size)
+
+        // PhoneLink preserves Apple Music source tag from Naghm
+        val applePhone = """{"type":"lyrics","id":"x","title":"Song","synced":true,"source":"Apple Music","lines":[{"time":2.0,"text":"Hello"}]}"""
+        val rApple = LyricsEngine.parsePhoneLyricsJson(applePhone, 200)!!
+        assertEquals(Lyrics.SOURCE_APPLE, rApple.source)
+    }
+
+    @Test fun arabicDetectionAndGoogleTranslateJsonParsing() {
+        assertTrue(LyricsEngine.isMostlyArabic("الأماكن كلها مشتاقة لك"))
+        assertFalse(LyricsEngine.isMostlyArabic("I'm gonna swing from the chandelier"))
+        assertFalse(LyricsEngine.isMostlyArabic("12345 !!!"))
+
+        val gtJson = """[[["سأتأرجح من الثريا\n","I'm gonna swing from the chandelier\n",null,null,3],["من الثريا","From the chandelier",null,null,3]],null,"en"]"""
+        val parsed = LyricsEngine.parseGoogleTranslateJson(gtJson)
+        assertEquals("سأتأرجح من الثريا\nمن الثريا", parsed)
+    }
 }

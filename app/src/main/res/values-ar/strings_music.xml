@@ -27,6 +27,11 @@
     <string name="music_tap_line">اضغط السطر اللي يتغنى الحين</string>
     <string name="music_more_title">المزيد</string>
     <string name="music_full_lyrics">الكلمات كاملة</string>
+    <string name="music_translate_ar">ترجمة الكلمات للعربية</string>
+    <string name="music_translating">جارٍ ترجمة الكلمات للعربية…</string>
+    <string name="music_translated">تمت ترجمة الكلمات للعربية</string>
+    <string name="music_already_arabic">الكلمات باللغة العربية بالفعل</string>
+    <string name="music_translate_failed">تعذرت ترجمة الكلمات الآن</string>
     <string name="music_lyrics_off">بدون كلمات لهالأغنية</string>
     <string name="music_synced">تم الضبط</string>
     <string name="music_bt_lost">انقطع البلوتوث</string>

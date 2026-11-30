@@ -91,8 +91,10 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
     private val note: LinearLayout
     private val noteIcon: ImageView
     private val noteText: AText
-    /** The underlying lyrics lines from [Lyrics.Result] (kept intact for [timeLines] comparisons and tap callbacks). */
+    /** Underlying lyrics lines from [Lyrics.Result] (kept intact for [timeLines] comparisons and tap callbacks). */
     private var sourceLines: List<Lyrics.Line> = emptyList()
+    /** Optional 1:1 Arabic translations keyed by index inside [sourceLines]. */
+    private var translations: Map<Int, String> = emptyMap()
     /** Display rows shown in [list], including synthesized breathing interludes (`•••`). */
     private var displayRows: List<LyricsEngine.DisplayRow> = emptyList()
     private var views: List<Line> = emptyList()
@@ -291,6 +293,7 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         drop()
         val g = gen
         sourceLines = r.lines
+        translations = emptyMap()
         val rows = LyricsEngine.buildDisplayRows(r.lines, r.synced)
         displayRows = rows
         synced = r.synced
@@ -377,13 +380,31 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
 
     private fun template(): Line = templateLine ?: Line(context, this).also { style(it); templateLine = it }
 
+    /** Shows or clears 1:1 Arabic translations underneath each lyric line without disturbing word timings. */
+    fun setTranslations(map: Map<Int, String>?) {
+        val next = map ?: emptyMap()
+        if (next == translations) return
+        translations = next
+        if (views.isEmpty()) return
+        for ((k, v) in views.withIndex()) {
+            val row = displayRows.getOrNull(k)
+            val tr = if (row != null && !row.isInterlude && row.sourceIndex >= 0) translations[row.sourceIndex] else null
+            v.setTranslationText(tr)
+        }
+        centerOnLayout = true
+        list.requestLayout()
+    }
+
     private fun line(row: LyricsEngine.DisplayRow, text: CharSequence, wordTimes: LongArray?): Line = Line(context, this).apply {
         style(this)
         try { setText(text) } catch (_: IllegalArgumentException) { setText(text.toString()) }
         note = row.isInterlude
         interludeStartMs = row.ms
         interludeEndMs = row.endMs
-        if (!row.isInterlude) words(wordTimes, row.line.ends, row.line.syllables)
+        if (!row.isInterlude) {
+            words(wordTimes, row.line.ends, row.line.syllables)
+            if (row.sourceIndex >= 0) setTranslationText(translations[row.sourceIndex])
+        }
         if (synced) takeTaps(this)
         wantAlpha = -1f
     }
@@ -490,12 +511,15 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
 
     private fun extraOf(k: Int): Float {
         val r = list.rowsOf(k)
-        return (litHeight(r) - plainHeight(r)).toFloat()
+        val tr = list.transOf(k)
+        return (litHeight(r, tr) - plainHeight(r, tr)).toFloat()
     }
 
-    private fun plainHeight(rows: Int) = lineRole.line + ((rows - 1) * rowPitch * small).toInt()
+    private fun plainHeight(rows: Int, transPx: Int = 0) =
+        lineRole.line + ((rows - 1) * rowPitch * small).toInt() + (transPx * small).toInt()
 
-    private fun litHeight(rows: Int) = if (rows <= 1) nowRole.line else rows * rowPitch
+    private fun litHeight(rows: Int, transPx: Int = 0) =
+        (if (rows <= 1) nowRole.line else rows * rowPitch) + transPx
 
     /**
      * Positions and styles every line with Apple Music depth-of-field hierarchy and elastic staggered wave transitions
@@ -573,12 +597,12 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
     private fun inWindow(k: Int, top: Int, after: Boolean, extra: Float): Boolean {
         if (!big && !asList) {
             val t = list.baseOf(k) + (if (after) extra else 0f) - top
-            val b = t + plainHeight(list.rowsOf(k))
+            val b = t + plainHeight(list.rowsOf(k), list.transOf(k))
             val viewH = if (height > 0) height else HEIGHT
             return t >= 12f && b <= viewH - 12f
         }
         val t = list.baseOf(k) + (if (after) extra else 0f) - top
-        val b = t + plainHeight(list.rowsOf(k))
+        val b = t + plainHeight(list.rowsOf(k), list.transOf(k))
         return t >= firstTop - 1 && b <= lastBottom
     }
 
@@ -705,13 +729,56 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         private var boxesH = -1
         private var boxesBad = false
 
-        // Reusable GPU shader + matrix + interlude dot paint (zero allocations inside onDraw)
+        // Reusable GPU shader + matrix + interlude dot paint + Arabic translation paint (zero allocations in onDraw)
         private var sweepShader: LinearGradient? = null
         private var shaderLit = 0
         private var shaderDim = 0
         private val sweepMatrix = Matrix()
         private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private var looping = false
+        private var transText: String? = null
+        private var transLayout: android.text.StaticLayout? = null
+        private var transAvailW = -1
+        private val transPaint = android.text.TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = (owner.nowRole.sp * 0.58f).coerceIn(16f, 24f)
+            typeface = Fonts.get(500)
+            Fonts.tune(this)
+        }
+
+        val transExtraPx: Int get() = transLayout?.let { it.height + TRANS_GAP_PX } ?: 0
+
+        fun setTranslationText(tr: String?) {
+            val clean = tr?.trim()?.takeIf { it.isNotEmpty() }
+            if (clean == transText) return
+            transText = clean
+            transLayout = null
+            transAvailW = -1
+            requestLayout()
+            invalidate()
+        }
+
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+            val tr = transText
+            if (tr == null) {
+                transLayout = null
+                transAvailW = -1
+                return
+            }
+            val availW = (measuredWidth - totalPaddingLeft - totalPaddingRight).coerceAtLeast(1)
+            if (transLayout == null || transAvailW != availW) {
+                transAvailW = availW
+                val align = if (owner.rtlUi) android.text.Layout.Alignment.ALIGN_NORMAL else android.text.Layout.Alignment.ALIGN_NORMAL
+                transLayout = android.text.StaticLayout.Builder.obtain(tr, 0, tr.length, transPaint, availW)
+                    .setAlignment(align)
+                    .setTextDirection(android.text.TextDirectionHeuristics.RTL)
+                    .setLineSpacing(2f, 1f)
+                    .setIncludePad(false)
+                    .build()
+            }
+            val extra = transExtraPx
+            if (extra > 0) setMeasuredDimension(measuredWidth, measuredHeight + extra)
+        }
 
         fun invalidateShader() {
             sweepShader = null
@@ -848,7 +915,7 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
                 box[4 * j] = px + left
                 box[4 * j + 1] = if (r == 0) 0f else py + l.getLineTop(r)
                 box[4 * j + 2] = px + right
-                box[4 * j + 3] = if (r >= last) height.toFloat() else py + l.getLineBottom(r)
+                box[4 * j + 3] = if (r >= last) (py + l.height + 6f).coerceAtMost(height.toFloat()) else py + l.getLineBottom(r)
             }
         }
 
@@ -859,20 +926,33 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
             c.restoreToCount(save)
         }
 
+        private fun drawTranslation(c: Canvas, l: android.text.Layout?) {
+            val tl = transLayout ?: return
+            if (l == null) return
+            transPaint.color = Palette.withAlpha(Palette.lyricLit, if (activeLine) 0.78f else 0.52f)
+            val save = c.save()
+            c.translate(totalPaddingLeft.toFloat(), totalPaddingTop + l.height + TRANS_GAP_PX.toFloat())
+            tl.draw(c)
+            c.restoreToCount(save)
+        }
+
         override fun onDraw(c: Canvas) {
             if (note) { drawInterludeDots(c); return }
             val t = times
             val l = layout
             if (!karaoke || t == null || l == null || n == 0) {
                 drawLineOnly(c)
+                drawTranslation(c, l)
                 return
             }
             if (l !== boxesOf || height != boxesH) measureWords(l)
             if (boxesBad) {
                 drawLineOnly(c)
+                drawTranslation(c, l)
                 return
             }
             drawAppleMusicWords(c, l, t)
+            drawTranslation(c, l)
         }
 
         /** Line-synced mode (or inactive line): full active line glows warmly without any fake per-word drift. */
@@ -1116,9 +1196,12 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         private var letGo: ValueAnimator? = null
         private var bases = IntArray(0)
         private var rows = IntArray(0)
+        private var transH = IntArray(0)
         private var laid = 0
 
         fun rowsOf(k: Int) = rows.getOrElse(k) { 1 }
+
+        fun transOf(k: Int) = transH.getOrElse(k) { 0 }
 
         fun baseOf(k: Int) = bases.getOrElse(k) { 0 }
 
@@ -1127,7 +1210,7 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         override fun onMeasure(w: Int, h: Int) {
             val width = MeasureSpec.getSize(w)
             val count = childCount
-            if (bases.size < count) { bases = IntArray(count); rows = IntArray(count) }
+            if (bases.size < count) { bases = IntArray(count); rows = IntArray(count); transH = IntArray(count) }
             val cw = MeasureSpec.makeMeasureSpec(width, MeasureSpec.EXACTLY)
             val ch = MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)
             var y = paddingTop
@@ -1135,9 +1218,11 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
                 val v = getChildAt(k)
                 v.measure(cw, ch)
                 val n = (v as TextView).lineCount.coerceAtLeast(1)
+                val tr = (v as? Line)?.transExtraPx ?: 0
                 bases[k] = y
                 rows[k] = n
-                y += plainHeight(n) + gap
+                transH[k] = tr
+                y += plainHeight(n, tr) + gap
             }
             laid = count
             setMeasuredDimension(width, y + paddingBottom + (nowRole.line - lineRole.line))
@@ -1208,6 +1293,8 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         /** Vertical headroom inside each Line view for upward micro-lift (-4 px) and luminous glow halos. */
         private const val PILL_ROOM_TOP = 10
         private const val PILL_ROOM_BOTTOM = 10
+        /** Gap between main lyric text and its optional Arabic translation line underneath. */
+        private const val TRANS_GAP_PX = 4
         private const val STATUS_TOP = 163 - TOP
         private const val STATUS_DY = 8
         private const val NOTE_BOTTOM = 16

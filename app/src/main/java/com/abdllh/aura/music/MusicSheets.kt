@@ -258,7 +258,7 @@ internal class MoreRow(ctx: Context, title: Int, first: Boolean, far: View, onTa
         inner.addView(box, lp(52, 52))
         val col = FrameLayout(ctx)
         col.addView(titleView, flp(MATCH, Type.resultTitle.viewH))
-        col.addView(subView, flp(MATCH, Type.sourceSub.viewH).apply { topMargin = 47 })
+        col.addView(subView, flp(MATCH, Type.sourceSub.viewH).apply { topMargin = 40 })
         inner.addView(col, lp(0, HEIGHT, 1f).apply { marginStart = 14; marginEnd = 14 })
         inner.addView(far)
         addView(inner, flp(MATCH, MATCH))
@@ -268,7 +268,7 @@ internal class MoreRow(ctx: Context, title: Int, first: Boolean, far: View, onTa
         glyphView.setImageResource(glyph)
         subView.text = sub
         subView.visibility = if (sub.isEmpty()) GONE else VISIBLE
-        titleView.translationY = if (sub.isEmpty()) (HEIGHT - Type.resultTitle.viewH) / 2f else 16f
+        titleView.translationY = if (sub.isEmpty()) (HEIGHT - Type.resultTitle.viewH) / 2f else 9f
     }
 
     /** Nothing to do now: dimmed, and no taps. */
@@ -279,29 +279,35 @@ internal class MoreRow(ctx: Context, title: Int, first: Boolean, far: View, onTa
     }
 
     companion object {
-        const val HEIGHT = 96
+        const val HEIGHT = 76
     }
 }
 
 /**
- * "More" (`music-more`): what left the Music panel, behind its one quiet button: where he listens from, what comes next, the lyrics on the whole screen, and no lyrics for this song. The first two are their own
- * sheets, as before; the switch stays open under his finger while the panel moves behind it.
+ * "More" (`music-more`): what left the Music panel, behind its one quiet button: where he listens from, what comes next,
+ * full-screen lyrics, on-demand Arabic lyrics translation, and no lyrics for this song.
  */
 internal class MoreSheet(ctx: Context, private val music: MusicPanel) : Sheet(ctx, false, true) {
+    private val trSwitch = AuraSwitch(ctx).apply { onToggle = { music.setLyricsTranslated(it) } }
     private val off = AuraSwitch(ctx).apply { onToggle = { music.setLyricsOff(it) } }
     private val source = MoreRow(ctx, R.string.music_sources_title, true, chevron(ctx)) { music.showSources() }
     private val queue = MoreRow(ctx, R.string.music_queue_title, false, chevron(ctx)) { music.showQueue() }
     private val full = MoreRow(ctx, R.string.music_full_lyrics, false, chevron(ctx)) { music.openFull() }
+    private val translate = MoreRow(ctx, R.string.music_translate_ar, false, trSwitch) {
+        if (!music.lyricsTranslating) trSwitch.setChecked(!trSwitch.checked, true, true)
+    }
     private val lyricsOff = MoreRow(ctx, R.string.music_lyrics_off, false, off) { off.setChecked(!off.checked, true, true) }
 
     private fun chevron(ctx: Context) = ctx.iconView(R.drawable.ic_chev_right, 24) { Palette.ink3 }
 
     init {
-        off.layoutParams = lp(AuraSwitch.TRACK_W + 2 * AuraSwitch.OUTSET, AuraSwitch.TRACK_H + 2 * AuraSwitch.OUTSET).apply { marginEnd = -AuraSwitch.OUTSET }
+        val swLp = { lp(AuraSwitch.TRACK_W + 2 * AuraSwitch.OUTSET, AuraSwitch.TRACK_H + 2 * AuraSwitch.OUTSET).apply { marginEnd = -AuraSwitch.OUTSET } }
+        trSwitch.layoutParams = swLp()
+        off.layoutParams = swLp()
         standTall()
         sideHead(ctx.getString(R.string.music_more_title))
         val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(8, 4, 8, 0) }
-        for (r in listOf(source, queue, full, lyricsOff)) col.addView(r, lp(MATCH, MoreRow.HEIGHT))
+        for (r in listOf(source, queue, full, translate, lyricsOff)) col.addView(r, lp(MATCH, MoreRow.HEIGHT))
         panel.addView(col, lp(MATCH, WRAP))
     }
 
@@ -313,6 +319,9 @@ internal class MoreSheet(ctx: Context, private val music: MusicPanel) : Sheet(ct
         queue.set(R.drawable.ic_queue, music.nextName)
         full.set(R.drawable.ic_expand, "")
         full.on(music.fullLyricsOk)
+        translate.set(R.drawable.ic_language, if (music.lyricsTranslating) context.getString(R.string.music_translating) else "")
+        translate.on(music.lyricsCanTranslate)
+        trSwitch.setChecked(music.lyricsTranslated, animate = isShown)
         lyricsOff.set(R.drawable.ic_music, "")
         lyricsOff.on(music.lyricsCanGoOff)
         off.setChecked(music.lyricsAreOff, animate = isShown)

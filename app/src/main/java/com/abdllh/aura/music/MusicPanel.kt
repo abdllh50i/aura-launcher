@@ -151,6 +151,11 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
     private var lyricsSong: LyricSong? = null
     /** The lyrics shown for [lyricsSong] (a correction is kept with exactly these lines). */
     private var lyricsResult: Lyrics.Result? = null
+    /** Optional Arabic translation for [lyricsSong], opted into from the More (`...`) menu. */
+    private var translatedKey: String? = null
+    private var translatedLines: Map<Int, String>? = null
+    private var translationOn = false
+    private var translating = false
     /**
      * The owner's correction of the shown timing (1.15, ms: lyrics time minus the song's clock), a Bluetooth song's
      * only: kept with its lyrics, so the next play of the song has it at once.
@@ -414,11 +419,13 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
     private var phoneSeen: Lyrics.Result? = null
 
     /**
-     * Naghm's lines in place of the screen's own [own], already showing. Never replaces real word-timed lyrics with
-     * line-only ones; upgrades line-only lyrics when Naghm sends real word times; otherwise avoids replacing the very
-     * same lines (keeping the owner's saved correction) and never replaces timed lines with untimed ones.
+     * Ranks incoming Naghm lyrics against what the screen already has using the unified best-to-worst priority
+     * (Apple Music word-synced -> Apple Music line-synced -> secondary word-synced -> LRCLIB -> plain).
      */
     private fun phoneTakesOver(own: Lyrics.Result, r: Lyrics.Result): Boolean {
+        val ownRank = LyricsEngine.sourceRank(own.source, own.synced, own.wordsCovered >= 0.5f)
+        val newRank = LyricsEngine.sourceRank(r.source, r.synced, r.wordsCovered >= 0.5f)
+        if (newRank != ownRank) return newRank > ownRank
         if (r.wordsCovered > own.wordsCovered + 0.05f) return true
         if (own.wordsCovered >= 0.5f && r.wordsCovered < 0.1f) return false
         return !Lyrics.sameLines(own.lines, r.lines) && (r.synced || !own.synced)
@@ -701,20 +708,27 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         lyricsKey = s?.key
         lyricsSong = s
         // (another song: its own correction comes with its lyrics; the same one shown again keeps its own meanwhile)
-        if (lyricsShown != s?.key) { lyricsOffset = 0L; lyricsResult = null }
+        if (lyricsShown != s?.key) {
+            lyricsOffset = 0L
+            lyricsResult = null
+            translatedKey = null
+            translatedLines = null
+            translationOn = false
+            translating = false
+        }
         lyricsView.removeCallbacks(lyricsLoading)
         if (s == null) { lyricsShown = null; lyricsOff = false; noLyrics = false; lyrics { it.showStatus("") }; return }
         lyricsOff = Lyrics.isOff(this, s.title, s.artist, s.offSec)
         if (lyricsOff) { lyricsAnswer(s.key, null, false); return }
-        // 1.19: Naghm's song with the phone's lyrics already here: show them at once (zero wait).
-        // 2.0-beta.6: if Naghm's lines carry no real word timings yet and word-by-word mode is on, still query
-        // LyricsPlus / BetterLyrics TTML in the background so the screen upgrades seamlessly to real syllable sync.
+        // 1.19 / 2.0-beta.7: Show Naghm's lyrics immediately when available; if they are not already Apple Music
+        // word-synced, still query Apple Music first in the background to upgrade seamlessly.
         val phone = phoneLyrics(s)
         if (phone != null) {
             val own = lyricsResult?.takeIf { lyricsShown == s.key }
             val chosen = if (own == null || phoneTakesOver(own, phone)) phone else own
             lyricsAnswer(s.key, chosen, false)
-            if (!chosen.wantsWords || !Words.on) return
+            val chosenRank = LyricsEngine.sourceRank(chosen.source, chosen.synced, chosen.wordsCovered >= 0.5f)
+            if (chosenRank >= 100) return
         } else if (lyricsShown != s.key) {
             // (while they are looked up their place stays as it is, stepped back)
             lyrics { it.dim() }
@@ -726,12 +740,14 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         }
         Lyrics.get(this, s.title, s.artist, s.sec) { r, failed ->
             if (lyricsKey != s.key || isGone) return@get
-            // If Naghm's lyrics are already on screen, only upgrade when our lookup brings real word/syllable timings
-            // (or timed lines over untimed phone lines).
+            // If Naghm's lyrics are already on screen, only upgrade when our lookup ranks strictly higher (e.g. Apple Music
+            // or real word/syllable timings over line-only phone lyrics).
             val livePhone = phoneLyrics(s)
             if (livePhone != null) {
                 val cur = lyricsResult?.takeIf { lyricsShown == s.key } ?: livePhone
-                val upgrade = r != null && r.synced && (r.wordsCovered > cur.wordsCovered + 0.05f || !cur.synced)
+                val curRank = LyricsEngine.sourceRank(cur.source, cur.synced, cur.wordsCovered >= 0.5f)
+                val newRank = if (r != null) LyricsEngine.sourceRank(r.source, r.synced, r.wordsCovered >= 0.5f) else -1
+                val upgrade = r != null && (newRank > curRank || (r.synced && r.wordsCovered > cur.wordsCovered + 0.05f))
                 if (!upgrade) return@get
             }
             lyricsView.removeCallbacks(lyricsLoading)
@@ -773,11 +789,20 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
                 // show go on with the one they have, which may be newer than what they were read with)
                 if (r !== old) {
                     val keepPrev = same && lyricsOffset != 0L && r.offsetMs == 0L
-                    if (!keepPrev) lyricsOffset = if (lyricsSong?.bt == true) r.offsetMs else 0L
+                    if (!keepPrev) {
+                        val s0 = lyricsSong
+                        lyricsOffset = if (s0?.bt == true) {
+                            if (r.offsetMs != 0L) r.offsetMs else Lyrics.savedOffset(this, s0.title, s0.artist)
+                        } else 0L
+                    }
                 }
                 val at = positionNow() + lyricsShift
-                if (!same) lyrics { it.show(r) }
-                else if (gainedWords) lyrics { it.timeLines(r) }
+                if (!same) {
+                    translatedKey = null; translatedLines = null; translationOn = false; translating = false
+                    lyrics { it.show(r) }
+                } else if (gainedWords) {
+                    lyrics { it.timeLines(r) }
+                }
                 if (com.abdllh.aura.BuildConfig.DEBUG) android.util.Log.d("AuraMusic", "lyrics up: ${r.source}, ${r.lines.size} lines, words=${r.wordsCovered}, offset $lyricsOffset, put up: ${!same}")
                 lyricsShown = key
                 lyrics { it.needSync = unknown; it.at(at) }
@@ -862,8 +887,10 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
     }
 
     /**
-     * A tapped line: the unit's own song jumps there; a Bluetooth song cannot be moved from here, so the line tells
-     * where it is (the owner taps what is being sung: a moment after the line started).
+     * A tapped line:
+     * - Local USB / YouTube app on the head unit: seeks straight to that line.
+     * - Bluetooth (INCLUDING Naghm on iPhone!): a single tap immediately syncs the lyrics timing to what the speakers
+     *   are playing right now (no long press needed!). While paused on Naghm, tapping jumps to that line and plays.
      */
     private fun onLineTap(l: Lyrics.Line) {
         if (yt) {
@@ -872,14 +899,34 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
             holdSeek(l.ms)
             lyrics { it.at(l.ms) }
         } else if (bt && BtMusic.canSeek) {
-            // Naghm on the phone: the song itself jumps to the line, as the unit's own songs do (to where the line is in
-            // the song: only the owner's correction moves that, the sound's delay only makes it heard later)
-            BtMusic.seekTo(l.ms - lyricsOffset)
-            if (!BtMusic.playing) BtMusic.control(BtMusic.PLAY)
-            // (until the line's sound comes out of the speakers, the clock minus the delay is still before it)
-            tapLitMs = l.ms
-            tapLitUntil = SystemClock.uptimeMillis() + BtMusic.delayMs + TAP_LIT_SLACK_MS
-            lyrics { it.needSync = false; it.at(l.ms) }
+            if (!BtMusic.playing) {
+                BtMusic.seekTo(l.ms - lyricsOffset)
+                BtMusic.control(BtMusic.PLAY)
+                tapLitMs = l.ms
+                tapLitUntil = SystemClock.uptimeMillis() + BtMusic.delayMs + TAP_LIT_SLACK_MS
+                lyrics { it.needSync = false; it.at(l.ms) }
+                return
+            }
+            // Single-tap timing sync for Naghm over Bluetooth: calibrate Bluetooth speaker delay when within 0..2s,
+            // or save a per-song timing correction otherwise so every single tap aligns lyrics cleanly.
+            val clock = BtMusic.positionMs()
+            val target = l.ms + TAP_SYNC_REACTION_MS
+            val btDelay = clock - target
+            val s = lyricsSong
+            val r = lyricsResult
+            if (lyricsOffset == 0L && btDelay in -DELAY_SLACK_MS..BtMusic.DELAY_MAX_MS) {
+                BtMusic.delayMs = (btDelay.coerceAtLeast(0L) + 5L) / 10L * 10L
+                tapLitUntil = 0L
+                lyrics { it.needSync = false; it.at(positionNow() + lyricsShift) }
+                Snack.show(this, getString(R.string.bt_delay_set, MusicActivity.delaySeconds(BtMusic.delayMs)), long = true, aboveDp = snackAbove)
+            } else if (s != null && r != null && r.synced) {
+                lyricsOffset = target - clock
+                tapLitUntil = 0L
+                Lyrics.keepOffset(this, s.title, s.artist, s.sec, lyricsOffset, r.lines)
+                lyrics { it.needSync = false; it.at(clock + lyricsOffset) }
+                Snack.show(this, R.string.kar_timing_saved, aboveDp = snackAbove)
+                if (LyricsSync.wordsOnly) listenFor(r)
+            }
         } else if (bt) {
             val target = l.ms + TAP_REACTION_MS
             val s = lyricsSong
@@ -915,44 +962,30 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
     private val snackAbove: Int get() = Snack.ABOVE_DP
 
     /**
-     * A lyric line held down: the song's saved timing correction is forgotten (1.15). Without one, on Naghm's song
-     * (1.18), the line is held the moment its singing is heard: that measures how late the Bluetooth sound comes.
+     * A lyric line held down: forgets a saved per-song timing correction (or resets Bluetooth delay on Naghm when none
+     * is saved, so an accidental tap can always be undone).
      */
     private fun onLineHold(l: Lyrics.Line): Boolean {
         val s = lyricsSong
         val r = lyricsResult
         if (!bt || s == null || !s.bt || r == null || lyricsShown != s.key) return false
-        if (lyricsOffset == 0L) {
-            if (BtMusic.canSeek && BtMusic.playing) measureDelay(l)
-            // (held without a saved correction on another app's song: nothing, rather than the tap it would become)
+        if (lyricsOffset != 0L) {
+            lyricsOffset = 0L
+            Lyrics.keepOffset(this, s.title, s.artist, s.sec, 0L, r.lines)
+            val at = positionNow() + lyricsShift
+            lyrics { it.at(at) }
+            Snack.show(this, R.string.kar_timing_reset, aboveDp = snackAbove)
+            if (LyricsSync.wordsOnly) listenFor(r)
             return true
         }
-        lyricsOffset = 0L
-        Lyrics.keepOffset(this, s.title, s.artist, s.sec, 0L, r.lines)
-        val at = positionNow() + lyricsShift
-        lyrics { it.at(at) }
-        Snack.show(this, R.string.kar_timing_reset, aboveDp = snackAbove)
-        if (LyricsSync.wordsOnly) listenFor(r) // (the lines' clock times moved back: see onLineTap)
-        return true
-    }
-
-    /**
-     * The Bluetooth sound's delay from a line held on Naghm's song (1.18). Naghm says exactly where its song is: when
-     * the finger came down (a long press is told only once it has lasted) the phone was that far into the song, and
-     * what the speakers played then was the line's start, a reaction earlier. The difference is the delay, kept for
-     * every song after it.
-     */
-    private fun measureDelay(l: Lyrics.Line) {
-        val down = PhoneLink.positionMs() - ViewConfiguration.getLongPressTimeout()
-        val delay = down - HOLD_REACTION_MS - l.ms
-        if (delay < -DELAY_SLACK_MS || delay > BtMusic.DELAY_MAX_MS) {
-            Snack.show(this, R.string.bt_delay_missed, long = true, aboveDp = snackAbove)
-            return
+        if (BtMusic.canSeek && BtMusic.delayMs != 0L) {
+            BtMusic.delayMs = 0L
+            tapLitUntil = 0L
+            lyrics { it.at(positionNow() + lyricsShift) }
+            Snack.show(this, R.string.kar_timing_reset, aboveDp = snackAbove)
+            return true
         }
-        BtMusic.delayMs = (delay.coerceAtLeast(0L) + 5L) / 10L * 10L
-        tapLitUntil = 0L
-        lyrics { it.at(positionNow() + lyricsShift) }
-        Snack.show(this, getString(R.string.bt_delay_set, MusicActivity.delaySeconds(BtMusic.delayMs)), long = true, aboveDp = snackAbove)
+        return true
     }
 
     /**
@@ -1129,9 +1162,56 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
     internal val nextName: String get() = if (queueIsLocal) Player.upcoming().getOrNull(1)?.title.orEmpty() else getString(queueElsewhere)
     /** The lyrics on the whole screen need something to read. */
     internal val fullLyricsOk: Boolean get() = lyricsResult != null && lyricsShown != null && lyricsShown == lyricsKey
+    internal val lyricsCanTranslate: Boolean get() = fullLyricsOk && lyricsResult?.instrumental == false && !translating
+    internal val lyricsTranslated: Boolean get() = translationOn
+    internal val lyricsTranslating: Boolean get() = translating
     internal val lyricsAreOff: Boolean get() = lyricsOff
     /** Off is for a song, and with none to be had for this one there is nothing to turn off. */
     internal val lyricsCanGoOff: Boolean get() = lyricsSong != null && (lyricsOff || lyricsResult != null)
+
+    internal fun setLyricsTranslated(on: Boolean) {
+        if (!on) {
+            translationOn = false
+            lyrics { it.setTranslations(null) }
+            moreSheet?.takeIf { it.isOpen }?.refresh()
+            return
+        }
+        val key = lyricsKey ?: return
+        val r = lyricsResult ?: return
+        if (r.instrumental || r.lines.isEmpty()) return
+        if (translatedKey == key && translatedLines != null) {
+            translationOn = true
+            lyrics { it.setTranslations(translatedLines) }
+            moreSheet?.takeIf { it.isOpen }?.refresh()
+            return
+        }
+        if (translating) return
+        translating = true
+        moreSheet?.takeIf { it.isOpen }?.refresh()
+        Snack.show(this, R.string.music_translating, aboveDp = snackAbove)
+        LyricsTranslator.translate(this, key, r.lines) { map, alreadyArabic, failed ->
+            translating = false
+            if (lyricsKey != key || isGone) return@translate
+            when {
+                alreadyArabic -> {
+                    translationOn = false
+                    Snack.show(this, R.string.music_already_arabic, aboveDp = snackAbove)
+                }
+                failed || map.isNullOrEmpty() -> {
+                    translationOn = false
+                    Snack.show(this, R.string.music_translate_failed, aboveDp = snackAbove)
+                }
+                else -> {
+                    translatedKey = key
+                    translatedLines = map
+                    translationOn = true
+                    lyrics { it.setTranslations(map) }
+                    Snack.show(this, R.string.music_translated, aboveDp = snackAbove)
+                }
+            }
+            moreSheet?.takeIf { it.isOpen }?.refresh()
+        }
+    }
 
     internal fun openFull() {
         shell.root.closeSheets()
@@ -1975,6 +2055,10 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
             setOnClickListener { transport(2) }
         }
         fullLayer.addView(fullNext, at(168, 452, 72, 52))
+        fullLayer.addView(IconButton(this, R.drawable.ic_more, 30, 72, 52, token = { Palette.ink2 }).apply {
+            contentDescription = getString(R.string.music_more_title)
+            setOnClickListener { showMore() }
+        }, at(852, 452, 72, 52))
         fullLayer.addView(IconButton(this, R.drawable.ic_collapse, 30, 72, 52, token = { Palette.ink2 }).apply {
             contentDescription = getString(R.string.lyrics_smaller)
             setOnClickListener { showFull(false) }
@@ -2013,16 +2097,13 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         private const val BT_ART = Long.MIN_VALUE + 1
         private const val NO_ART = -2L
         private const val YT_ART = Long.MIN_VALUE + 2
-        /** How long after a line starts the owner, hearing it, taps it. */
+        /** How long after a line starts the owner, hearing it, taps it (generic BT sync). */
         private const val TAP_REACTION_MS = 450L
+        /** Quick single-tap reaction time when tapping a lyric line right as it starts on Naghm. */
+        private const val TAP_SYNC_REACTION_MS = 220L
         /** A tap further than this from the line lit is the clock being wrong (the phone moved), not the lyrics' timing. */
         private const val MAX_CORRECTION_MS = 15_000L
-        /**
-         * How long after hearing a line start the owner, asked to hold it the moment it is heard, puts the finger down
-         * (1.18: shorter than [TAP_REACTION_MS], a tap on "what is being sung"; he is waiting for it).
-         */
-        private const val HOLD_REACTION_MS = 200L
-        /** A measured delay this far below zero is a line held before it was heard: measured again, not kept. */
+        /** A measured delay this far below zero is a line tapped slightly early: clamped to 0. */
         private const val DELAY_SLACK_MS = 300L
         /** A tapped line stays lit this much past the delay (Naghm's word that it moved takes a moment over the air). */
         private const val TAP_LIT_SLACK_MS = 400L

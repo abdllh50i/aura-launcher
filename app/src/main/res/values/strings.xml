@@ -99,8 +99,8 @@
     <string name="dock_full">The dock holds %1$d apps: remove one first (long-press it)</string>
     <string name="drawer_app_info">App info</string>
     <string name="bt_delay_set">Bluetooth sound arrives %1$s s late: the lyrics now follow the speakers</string>
-    <string name="bt_delay_missed">That did not match the song. Hold a line down right as you hear it start</string>
-    <string name="bt_delay_hint">Lyrics ahead of the sound? Hold a line down when it starts</string>
+    <string name="bt_delay_missed">That did not match the song. Tap a line right as you hear it start</string>
+    <string name="bt_delay_hint">Lyrics ahead of the sound? Tap a line when it starts</string>
     <string name="nav_channel">Navigation</string>
     <string name="nav_starting">Starting navigation…</string>
     <string name="nav_title">Navigation</string>
