@@ -245,4 +245,56 @@ class LyricsEngineTest {
         val parsed = LyricsEngine.parseGoogleTranslateJson(gtJson)
         assertEquals("سأتأرجح من الثريا\nمن الثريا", parsed)
     }
+
+    @Test fun githubCloudCatalogHashingParsingAndPriority() {
+        // Must match Python cloud_sync.title_hash() and Swift MusicAPI.cloudTitleHash() byte-for-byte
+        assertEquals("9d13ca1860267399", LyricsEngine.cloudTitleHash("Tawal Gheyabah"))
+        assertEquals("154ac73ac64cb558", LyricsEngine.cloudTitleHash("Ashan Al Eshrah (6)"))
+        assertEquals("95015bb9687f4121", LyricsEngine.cloudTitleHash("حبّي لك و حُب الكويت"))
+        assertEquals("9fb3fa2cf203e400", LyricsEngine.cloudTitleHash("وين ؟"))
+
+        // Ranking: Apple Word (100) > Naghm Cloud Word (95) > Apple Line (90) > Secondary Word (80) > LRCLIB Line (70)
+        assertTrue(LyricsEngine.sourceRank(Lyrics.SOURCE_APPLE, true, true) > LyricsEngine.sourceRank(Lyrics.SOURCE_CLOUD, true, true))
+        assertTrue(LyricsEngine.sourceRank(Lyrics.SOURCE_CLOUD, true, true) > LyricsEngine.sourceRank(Lyrics.SOURCE_APPLE, true, false))
+        assertTrue(LyricsEngine.sourceRank(Lyrics.SOURCE_CLOUD, true, true) > LyricsEngine.sourceRank(Lyrics.SOURCE_LYRICSPLUS, true, true))
+
+        // Parse by-title array picking best matching artist/duration and preserving held word durations + pauses
+        val cloudJson = """
+            [
+              {
+                "v": 1,
+                "video_id": "other123456",
+                "title": "وين ؟",
+                "artist": "فنان آخر",
+                "duration": 180.0,
+                "word_coverage": 0.8,
+                "enhanced_lrc": "[00:05.00]<00:05.00>نص <00:06.00>آخر <00:07.00>"
+              },
+              {
+                "v": 1,
+                "video_id": "bader123456",
+                "title": "وين ؟",
+                "artist": "بدر العزي",
+                "duration": 224.0,
+                "word_coverage": 0.972,
+                "enhanced_lrc": "[00:13.10]<00:13.10>يجي <00:13.42>الليل <00:14.06>ويجيني <00:15.35> <00:15.87>مع <00:15.95>الليل <00:16.91>الحنين <00:18.35>"
+              }
+            ]
+        """.trimIndent()
+        val parsed = LyricsEngine.parseCloudCatalogJson(cloudJson, artist = "Bader Al-Ezzi", durationSec = 223)
+        assertNotNull(parsed)
+        assertTrue(parsed!!.synced)
+        assertTrue(parsed.wordSynced)
+        assertEquals(Lyrics.SOURCE_CLOUD, parsed.source)
+        assertEquals(1, parsed.lines.size)
+        val line = parsed.lines[0]
+        assertEquals(6, line.words.size)
+        // Held word "ويجيني" spans 14060..15350 (1.29s) before pause to "مع" at 15870
+        assertEquals(14060L, line.words[2].startMs)
+        assertEquals(15350L, line.words[2].endMs)
+        assertEquals(15870L, line.words[3].startMs)
+        // Final held word "الحنين" stretches 16910..18350 (1.44s)
+        assertEquals(16910L, line.words[5].startMs)
+        assertEquals(18350L, line.words[5].endMs)
+    }
 }

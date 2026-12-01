@@ -87,8 +87,13 @@ object Lyrics {
     const val SOURCE_NAGHM = "naghm"
     /** 2.0-beta.6: real word-/syllable-synced lyrics from Apple Music / LyricsPlus / BetterLyrics TTML. */
     const val SOURCE_APPLE = "apple"
+    const val SOURCE_CLOUD = "naghm-cloud"
     const val SOURCE_LYRICSPLUS = "lyricsplus"
     const val SOURCE_TTML = "ttml"
+
+    /** Public 24/7 GitHub CDN catalog of word-by-word analyzed lyrics (works even when owner's PC is off). */
+    private const val CLOUD_CATALOG_BASE = "https://raw.githubusercontent.com/abdllh50i/naghm-lyrics/main"
+    private const val CLOUD_UPGRADE_RETRY_MS = 10 * 60_000L // re-check GitHub CDN for line-only cache after 10 min
 
     private val LYRICSPLUS_HOSTS = arrayOf(
         "https://lyricsplus.binimum.org"
@@ -125,11 +130,15 @@ object Lyrics {
             val kept = read(f)
             val server = LyricsServer.configured
             if (kept?.result != null) {
-                // what was found is kept (and the server may have better by now: timed lines for untimed ones, or
-                // the words' real times)
+                // what was found is kept (and GitHub Cloud or the owner's server may now have real word timings)
                 val r = kept.result
                 main.post { done(r, false) }
-                if (server && asks(r)) serverIo.execute { better(f, title, artist, durationSec, album, r) }
+                val shouldCheckCloud = r.wantsWords && System.currentTimeMillis() - f.lastModified() >= CLOUD_UPGRADE_RETRY_MS
+                if (shouldCheckCloud) {
+                    serverIo.execute { upgradeFromCloud(f, title, artist, durationSec, r) }
+                } else if (server && asks(r)) {
+                    serverIo.execute { better(f, title, artist, durationSec, album, r) }
+                }
                 return@execute
             }
             // "nothing" is kept for a while (somebody may add the song): LRCLIB's, and the server's when it was asked
@@ -190,6 +199,18 @@ object Lyrics {
             record.put("offsetMs", shown.offsetMs)
             r = parse(record) ?: return
         }
+        write(f, record)
+        main.post { onTimed?.invoke(title, artist, durationSec, r) }
+    }
+
+    /** Quietly checks the 24/7 GitHub Cloud word-synced catalog to upgrade a cached line-only entry. */
+    private fun upgradeFromCloud(f: File, title: String, artist: String, durationSec: Int, shown: Result) {
+        val (cleanTitle, cleanArtist) = LyricsEngine.splitArtistTitle(title, artist)
+        val cloud = fetchCloudLyrics(cleanTitle, title, cleanArtist, durationSec) ?: return
+        if (!cloud.wordSynced) return
+        val record = richJson(cloud, durationSec)
+        val r = parse(record) ?: return
+        if (r.wordsCovered <= shown.wordsCovered + 0.05f) return
         write(f, record)
         main.post { onTimed?.invoke(title, artist, durationSec, r) }
     }
@@ -322,7 +343,13 @@ object Lyrics {
             if (applePlain == null && !blApple.synced) applePlain = blApple
         }
 
-        // Apple Music line-synced wins strictly over all non-Apple sources
+        // 2.5. Naghm Cloud Word-Synced Catalog (GitHub 24/7 CDN — beats line-only Apple/LRCLIB and works with PC off!)
+        val cloudWord = fetchCloudLyrics(cleanTitle, title, cleanArtist, durationSec)
+        if (cloudWord != null && cloudWord.synced && cloudWord.wordSynced) {
+            return richJson(cloudWord, durationSec)
+        }
+
+        // Apple Music line-synced wins strictly over all remaining non-word sources
         if (appleLine != null) return richJson(appleLine, durationSec)
 
         // 3. Secondary word/syllable-synced sources (Musixmatch / Spotify / LyricsPlus)
@@ -412,6 +439,28 @@ object Lyrics {
                 if (r.first == 404) return null
             } catch (t: Throwable) {
                 Log.d(TAG, "LyricsPlus $host for '$title': $t")
+            }
+        }
+        return null
+    }
+
+    /** Queries the public 24/7 GitHub CDN catalog (`abdllh50i/naghm-lyrics`) for real word-by-word Enhanced LRC. */
+    private fun fetchCloudLyrics(cleanTitle: String, rawTitle: String, artist: String, durationSec: Int): LyricsEngine.ParsedLyrics? {
+        val hashes = LinkedHashSet<String>()
+        LyricsEngine.cloudTitleHash(cleanTitle).takeIf { it.isNotEmpty() }?.let { hashes.add(it) }
+        LyricsEngine.cloudTitleHash(rawTitle).takeIf { it.isNotEmpty() }?.let { hashes.add(it) }
+        for (h in hashes) {
+            val url = "$CLOUD_CATALOG_BASE/by-title/$h.json"
+            try {
+                val r = http(url, connectMs = 4500, readMs = 6000)
+                if (r.first == 200 && r.second.isNotBlank()) {
+                    LyricsEngine.parseCloudCatalogJson(r.second, artist, durationSec)?.let {
+                        Log.d(TAG, "Naghm Cloud GitHub CDN (words=${it.wordSynced}) for '$cleanTitle'")
+                        return it
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.d(TAG, "Naghm Cloud $h for '$cleanTitle': $t")
             }
         }
         return null
@@ -632,8 +681,8 @@ object Lyrics {
     private fun enc(s: String) = URLEncoder.encode(s.trim(), "UTF-8").replace("+", "%20")
 
     private fun key(title: String, artist: String, durationSec: Int): String {
-        // (|4: 2.0-beta.7 prioritizes Apple Music first over live binimum/BetterLyrics mirrors)
-        val s = "${title.trim().lowercase()}|${artist.trim().lowercase()}|${durationSec / 3}|4"
+        // (|5: 2.0-beta.8 checks GitHub Cloud word-synced catalog right after Apple Music word-synced)
+        val s = "${title.trim().lowercase()}|${artist.trim().lowercase()}|${durationSec / 3}|5"
         return MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }
     }
 

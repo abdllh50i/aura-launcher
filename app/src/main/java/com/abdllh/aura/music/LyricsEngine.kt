@@ -71,18 +71,22 @@ internal object LyricsEngine {
     /**
      * Best-to-worst quality rank shared by [Lyrics] and [MusicPanel]:
      * 1. Apple Music word/syllable-synced (100)
-     * 2. Apple Music line-synced (90)
-     * 3. Secondary word-synced (80)
-     * 4. LRCLIB line-synced (70) -> Secondary line-synced (65) -> Aligned/Server line-synced (60)
-     * 5. Plain text: Apple Music (30) -> LRCLIB (20) -> Secondary/Other (10)
+     * 2. Naghm Cloud word-synced via GitHub CDN (95)
+     * 3. Apple Music line-synced (90)
+     * 4. Secondary word-synced (80)
+     * 5. LRCLIB line-synced (70) -> Secondary line-synced (65) -> Aligned/Server line-synced (60)
+     * 6. Plain text: Apple Music (30) -> LRCLIB (20) -> Secondary/Other (10)
      */
     fun sourceRank(source: String, synced: Boolean, wordSynced: Boolean): Int {
         val isApple = source.equals(Lyrics.SOURCE_APPLE, ignoreCase = true) ||
             source.equals(Lyrics.SOURCE_TTML, ignoreCase = true) ||
             source.contains("apple", ignoreCase = true)
+        val isCloud = source.equals(Lyrics.SOURCE_CLOUD, ignoreCase = true) ||
+            source.contains("cloud", ignoreCase = true)
         if (synced) {
             return when {
                 isApple && wordSynced -> 100
+                isCloud && wordSynced -> 95
                 isApple -> 90
                 wordSynced -> 80
                 source.equals(Lyrics.SOURCE_LRCLIB, ignoreCase = true) -> 70
@@ -95,6 +99,121 @@ internal object LyricsEngine {
             source.equals(Lyrics.SOURCE_LRCLIB, ignoreCase = true) -> 20
             else -> 10
         }
+    }
+
+    private val CLOUD_DIACRITICS_RE = Regex("""[\u064B-\u065F\u0670\u0640]""")
+    private val CLOUD_BRACKETS_RE = Regex("""\s*[\(\[\{【][^)\]}】]*[\)\]\}】]""")
+    private val CLOUD_FEAT_RE = Regex("""\s+(?:feat\.?|ft\.?|featuring|with)\s+.*$""", RegexOption.IGNORE_CASE)
+    private val CLOUD_PIPE_RE = Regex("""\s*[\|｜].*$""")
+    private val CLOUD_NON_ALNUM_RE = Regex("""[^\u0600-\u06FFa-z0-9]+""")
+
+    /**
+     * Deterministic Arabic/Latin title normalizer matching Python `cloud_sync.normalize_title_key()`
+     * and Swift `MusicAPI.cloudTitleKey()` byte-for-byte.
+     */
+    fun cloudTitleKey(title: String): String {
+        var s = title.trim()
+        s = CLOUD_PIPE_RE.replace(s, "")
+        s = CLOUD_BRACKETS_RE.replace(s, "")
+        s = CLOUD_FEAT_RE.replace(s, "")
+        s = CLOUD_DIACRITICS_RE.replace(s, "")
+        val mapped = StringBuilder(s.length)
+        for (ch in s.lowercase()) {
+            mapped.append(
+                when (ch) {
+                    'أ', 'إ', 'آ', 'ٱ' -> 'ا'
+                    'ى', 'ئ' -> 'ي'
+                    'ة' -> 'ه'
+                    'ؤ' -> 'و'
+                    else -> ch
+                }
+            )
+        }
+        return CLOUD_NON_ALNUM_RE.replace(mapped.toString(), " ").trim().replace(MULTI_SPACE, " ")
+    }
+
+    /** First 16 lowercase hex chars of SHA-1(UTF-8([cloudTitleKey])) for `by-title/<hash>.json` on GitHub CDN. */
+    fun cloudTitleHash(title: String): String {
+        val key = cloudTitleKey(title)
+        if (key.isEmpty()) return ""
+        val digest = java.security.MessageDigest.getInstance("SHA-1").digest(key.toByteArray(Charsets.UTF_8))
+        return digest.joinToString("") { "%02x".format(it) }.take(16)
+    }
+
+    /**
+     * Parses a GitHub Cloud Lyrics (`abdllh50i/naghm-lyrics`) JSON response (either an array from `by-title/<hash>.json`
+     * or a single object from `by-vid/<id>.json`), picking the best artist/duration match with real word timings.
+     */
+    fun parseCloudCatalogJson(json: String, artist: String, durationSec: Int): ParsedLyrics? {
+        val parsed = JsonReader.parse(json) ?: return null
+        val entries: List<Map<*, *>> = when (parsed) {
+            is Map<*, *> -> listOf(parsed)
+            is List<*> -> parsed.mapNotNull { it as? Map<*, *> }
+            else -> return null
+        }
+        if (entries.isEmpty()) return null
+
+        val wantArtist = normText(cleanArtist(artist))
+        val wantRtl = isRtlText(artist)
+        var bestScore = Double.NEGATIVE_INFINITY
+        var bestElrc: String? = null
+
+        for (item in entries) {
+            val elrc = (item["enhanced_lrc"] as? String)?.trim().orEmpty()
+            if (elrc.isEmpty() || elrc.indexOf('<') < 0) continue
+            val candDur = asDouble(item["duration"], 0.0)
+            val durDiff = if (durationSec > 0 && candDur > 0.0) kotlin.math.abs(candDur - durationSec) else null
+            if (durDiff != null && durDiff > 14.0) continue
+
+            val candArtistRaw = (item["artist"] as? String).orEmpty()
+            val candArtist = normText(cleanArtist(candArtistRaw))
+            var score = 10.0
+            if (wantArtist.isNotEmpty() && candArtist.isNotEmpty()) {
+                val crossScript = wantRtl != isRtlText(candArtistRaw)
+                when {
+                    candArtist == wantArtist -> score += 50.0
+                    candArtist.contains(wantArtist) || wantArtist.contains(candArtist) -> score += 35.0
+                    crossScript && (durDiff == null || durDiff <= 8.0) -> score += 18.0
+                    durDiff != null && durDiff <= 5.0 -> score += 10.0
+                    entries.size > 1 -> continue
+                }
+            }
+            if (durDiff != null) score += max(0.0, 30.0 - durDiff * 2.5)
+            score += asDouble(item["word_coverage"], 0.5) * 10.0
+            if (score > bestScore) {
+                bestScore = score
+                bestElrc = elrc
+            }
+        }
+        val chosen = bestElrc ?: return null
+        val lines = parseLrc(chosen)
+        if (lines.none { !isInterludeText(it.text) }) return null
+        val parsedLines = ArrayList<ParsedLine>(lines.size)
+        var anyWords = false
+        for (idx in lines.indices) {
+            val l = lines[idx]
+            val nextMs = if (idx + 1 < lines.size) lines[idx + 1].ms else (l.ms + 5000L)
+            val wArr = l.words
+            val eArr = l.ends
+            val toks = l.text.trim().split(MULTI_SPACE).filter { it.isNotEmpty() }
+            if (wArr != null && wArr.size >= toks.size && toks.isNotEmpty()) {
+                anyWords = true
+                val wList = ArrayList<WordTiming>(toks.size)
+                for (j in toks.indices) {
+                    val s = wArr[j]
+                    val explicitEnd = if (eArr != null && j < eArr.size && eArr[j] > s) eArr[j] else -1L
+                    val nextStart = if (j + 1 < wArr.size && wArr[j + 1] > s) wArr[j + 1] else nextMs
+                    val e = if (explicitEnd > s) explicitEnd else max(s + 50L, nextStart)
+                    wList.add(WordTiming(s, e, toks[j]))
+                }
+                val lineEnd = wList.last().endMs
+                parsedLines.add(ParsedLine(l.ms, lineEnd, l.text, wList))
+            } else {
+                parsedLines.add(ParsedLine(l.ms, max(l.ms + 500L, nextMs), l.text))
+            }
+        }
+        if (!anyWords) return null
+        return ParsedLyrics(synced = true, lines = parsedLines, source = Lyrics.SOURCE_CLOUD, wordSynced = true)
     }
 
     /** Parses the public Google Translate `translate_a/single` JSON array into translated text, or null on invalid input. */
@@ -829,7 +948,11 @@ internal object LyricsEngine {
         if (lines.none { it.text.isNotBlank() }) return null
         val syncedFlag = (root["synced"] as? Boolean) ?: timed
         val rawSource = (root["source"] as? String)?.trim().orEmpty()
-        val resolvedSource = if (rawSource.contains("apple", ignoreCase = true)) Lyrics.SOURCE_APPLE else Lyrics.SOURCE_NAGHM
+        val resolvedSource = when {
+            rawSource.contains("apple", ignoreCase = true) -> Lyrics.SOURCE_APPLE
+            rawSource.contains("cloud", ignoreCase = true) -> Lyrics.SOURCE_CLOUD
+            else -> Lyrics.SOURCE_NAGHM
+        }
         return Lyrics.Result(
             synced = syncedFlag && timed,
             lines = lines,
