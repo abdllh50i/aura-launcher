@@ -390,18 +390,32 @@ object BtMusic {
 
     // ------------------------------------------------------------------------------------------ the sound's delay
     /**
-     * 1.18: how late the phone's sound comes out of the car's speakers (ms). Bluetooth carries it through buffers on
-     * the phone, in the module and on to the amplifier, so a line the phone plays now is heard this much later. The
-     * lyrics light what is heard: the clock minus this (MusicActivity, unless the owner set the song's own timing).
-     * Set in Settings → Music, or measured on Naghm's songs (a lyric line held the moment it is heard).
+     * 1.18 / 2.0-beta.9: how late the phone's sound comes out of the car's speakers (ms).
+     * When the owner has not set a manual value, [effectiveDelayMs] automatically combines iPhone's live
+     * `AVAudioSession.outputLatency` (over [PhoneLink]) with this K2501 `gocsdk_8800` A2DP sink buffer (~280 ms).
      */
     var delayMs: Long
         get() = com.abdllh.aura.util.Prefs.raw.getInt(DELAY_KEY, 0).toLong()
         set(v) { com.abdllh.aura.util.Prefs.raw.edit().putInt(DELAY_KEY, v.coerceIn(0L, DELAY_MAX_MS).toInt()).apply() }
-    /** The owner has set the delay (or measured it) at least once. */
+    /** The owner has set a manual Bluetooth delay at least once. */
     val delaySet: Boolean get() = com.abdllh.aura.util.Prefs.raw.contains(DELAY_KEY)
+    /** Removes manual delay override so [effectiveDelayMs] returns to automatic latency measurement. */
+    fun clearDelay() { com.abdllh.aura.util.Prefs.raw.edit().remove(DELAY_KEY).apply() }
+
+    /**
+     * Effective Bluetooth speaker delay (ms): manual owner setting when explicitly set, otherwise automatic
+     * compensation (`PhoneLink.outputLatencyMs + K2501 A2DP sink buffer`) so lyrics never start ahead of speakers.
+     */
+    val effectiveDelayMs: Long get() = when {
+        delaySet -> delayMs
+        PhoneLink.active -> (PhoneLink.outputLatencyMs + DEFAULT_BT_SINK_BUFFER_MS).coerceIn(220L, DELAY_MAX_MS)
+        else -> DEFAULT_GENERIC_BT_DELAY_MS
+    }
+
     const val DELAY_MAX_MS = 2000L
     const val DELAY_STEP_MS = 50L
+    private const val DEFAULT_BT_SINK_BUFFER_MS = 280L
+    private const val DEFAULT_GENERIC_BT_DELAY_MS = 350L
     private const val DELAY_KEY = "btDelayMs"
 
     // ------------------------------------------------------------------------------------------ Naghm
@@ -439,7 +453,7 @@ object BtMusic {
         } else if (l.art != null && art !== l.art) art = l.art
         if (l.durationMs > 0) { durationSec = ((l.durationMs + 500) / 1000).toInt(); durationFromPhone = true }
         val at = l.positionMs()
-        if (!positionKnown || kotlin.math.abs(positionMs() - at) > 300L) clockSet(at, true)
+        if (!positionKnown || kotlin.math.abs(positionMs() - at) > 120L) clockSet(at, true)
         setPlaying(l.playing)
         changed()
     }
@@ -479,10 +493,18 @@ object BtMusic {
             if (code == INTERFACE_TRANSACTION) { reply?.writeString(CALLBACK); return true }
             return try {
                 data.enforceInterface(CALLBACK)
-                if (code == 4) { // onGetA2dpProgress(totalSec, posSec)
-                    val total = data.readInt()
-                    val pos = data.readInt()
-                    main.post { progress(total, pos) }
+                when (code) {
+                    3 -> { // onGetSMS(String sender, String content, int type)
+                        val sender = data.readString()
+                        val content = data.readString()
+                        val type = data.readInt()
+                        main.post { com.abdllh.aura.phone.BtMessages.onBinderSms(app, sender, content, type) }
+                    }
+                    4 -> { // onGetA2dpProgress(totalSec, posSec)
+                        val total = data.readInt()
+                        val pos = data.readInt()
+                        main.post { progress(total, pos) }
+                    }
                 }
                 reply?.writeNoException()
                 true

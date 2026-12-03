@@ -297,4 +297,42 @@ class LyricsEngineTest {
         assertEquals(16910L, line.words[5].startMs)
         assertEquals(18350L, line.words[5].endMs)
     }
+
+    @Test fun phoneLyricsPreservesOffsetClampingAndTranslations() {
+        val withPos = """
+            {
+              "type": "lyrics",
+              "id": "vid1",
+              "title": "Song",
+              "synced": true,
+              "source": "Naghm Cloud",
+              "offset": 1.75,
+              "lines": [
+                {"time": 10.0, "text": "Hello world"},
+                {"time": 14.0, "text": "Second line"}
+              ],
+              "translations": {
+                "0": "مرحبا بالعالم",
+                "1": "السطر الثاني"
+              }
+            }
+        """.trimIndent()
+        val parsed = LyricsEngine.parsePhoneLyricsJson(withPos, 200)
+        assertNotNull(parsed)
+        assertEquals(Lyrics.SOURCE_CLOUD, parsed!!.source)
+        assertEquals(1750L, parsed.offsetMs)
+
+        val tr = LyricsEngine.parsePhoneTranslationsJson(withPos)
+        assertNotNull(tr)
+        assertEquals(2, tr!!.size)
+        assertEquals("مرحبا بالعالم", tr[0])
+        assertEquals("السطر الثاني", tr[1])
+
+        // Extreme offsets are safely clamped to [-15000ms, +15000ms]
+        val extremeNeg = """{"type":"lyrics","id":"v2","synced":true,"offset":-42.5,"lines":[{"time":5.0,"text":"Hi"}]}"""
+        assertEquals(-15_000L, LyricsEngine.parsePhoneLyricsJson(extremeNeg, 100)!!.offsetMs)
+        val extremePos = """{"type":"lyrics","id":"v3","synced":true,"offset":30.0,"lines":[{"time":5.0,"text":"Hi"}]}"""
+        assertEquals(15_000L, LyricsEngine.parsePhoneLyricsJson(extremePos, 100)!!.offsetMs)
+        assertNull(LyricsEngine.parsePhoneTranslationsJson(extremePos))
+    }
 }

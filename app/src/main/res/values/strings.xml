@@ -277,4 +277,15 @@
     <string name="call_answer">Answer</string>
     <string name="call_decline">Decline</string>
     <string name="call_hangup">End call</string>
+    <!-- Bluetooth MAP messages & notification test -->
+    <string name="bt_msg_source">Messages</string>
+    <string name="st_notices_bt_sub">Bluetooth (SMS/iMessage) + linked apps</string>
+    <string name="st_msg_test">Test notification</string>
+    <string name="st_msg_test_btn">Test</string>
+    <string name="st_msg_test_sender">AMRI OS</string>
+    <string name="st_msg_test_body">Notifications are working on screen</string>
+    <!-- Bluetooth audio delay setting -->
+    <string name="st_bt_delay">Bluetooth audio delay</string>
+    <string name="st_bt_delay_auto">Auto (%1$s s)</string>
+    <string name="st_bt_delay_manual">%1$s s (manual)</string>
 </resources>

@@ -33,6 +33,10 @@
     <string name="music_already_arabic">Lyrics are already in Arabic</string>
     <string name="music_translate_failed">Could not translate lyrics right now</string>
     <string name="music_lyrics_off">No lyrics for this song</string>
+    <string name="music_timing_title">Lyrics timing</string>
+    <string name="music_timing_auto">Auto-synced</string>
+    <string name="music_timing_synced_val">Timing set (%1$s s)</string>
+    <string name="music_timing_reset_btn">Reset</string>
     <string name="music_synced">Set</string>
     <string name="music_bt_lost">Bluetooth lost</string>
     <string name="music_tab_artists">Artists</string>

@@ -277,4 +277,15 @@
     <string name="call_answer">رد</string>
     <string name="call_decline">رفض</string>
     <string name="call_hangup">إنهاء المكالمة</string>
+    <!-- Bluetooth MAP messages & notification test -->
+    <string name="bt_msg_source">رسائل الجوال</string>
+    <string name="st_notices_bt_sub">بلوتوث (SMS/iMessage) + التطبيقات المربوطة</string>
+    <string name="st_msg_test">تجربة الإشعار</string>
+    <string name="st_msg_test_btn">جرّب</string>
+    <string name="st_msg_test_sender">نغم · عمري</string>
+    <string name="st_msg_test_body">الإشعارات شغّالة على الشاشة بنجاح</string>
+    <!-- Bluetooth audio delay setting -->
+    <string name="st_bt_delay">تأخير صوت البلوتوث</string>
+    <string name="st_bt_delay_auto">تلقائي (%1$s ث)</string>
+    <string name="st_bt_delay_manual">%1$s ث (يدوي)</string>
 </resources>

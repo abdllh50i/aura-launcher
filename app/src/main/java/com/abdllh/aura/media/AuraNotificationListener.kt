@@ -71,10 +71,17 @@ class AuraNotificationListener : NotificationListenerService() {
             /** Apps whose notifications are messages people send (Android's category says it for the others). */
             private val MESSAGING = setOf(
                 "com.whatsapp", "com.whatsapp.w4b", "org.telegram.messenger", "org.telegram.messenger.web",
-                "org.thunderdog.challegram", "com.google.android.apps.messaging", "com.android.mms",
+                "org.telegram.plus", "org.thunderdog.challegram", "com.google.android.apps.messaging", "com.android.mms",
                 "com.samsung.android.messaging", "com.facebook.orca", "com.facebook.mlite", "org.thoughtcrime.securesms",
                 "com.viber.voip", "jp.naver.line.android", "com.imo.android.imoim", "com.discord", "com.snapchat.android",
-                "com.instagram.android", "com.microsoft.teams", "com.skype.raider"
+                "com.instagram.android", "com.twitter.android", "com.zhiliaoapp.musically", "com.ss.android.ugc.trill",
+                "com.microsoft.teams", "com.skype.raider", "com.google.android.gm", "com.microsoft.office.outlook"
+            )
+
+            /** System and firmware packages whose notifications are never phone messages. */
+            private val IGNORED_PREFIXES = arrayOf(
+                "android", "com.android.systemui", "com.android.vending", "com.google.android.gms",
+                "com.nwd.", "com.bt.", "com.zjinnova."
             )
 
             /** The last message shown, so the same one posted again (an app updating its notification) is not shown twice. */
@@ -84,12 +91,18 @@ class AuraNotificationListener : NotificationListenerService() {
             fun from(s: NotificationListenerService, sbn: StatusBarNotification): Message? {
                 val n = sbn.notification ?: return null
                 val pkg = sbn.packageName
+                if (IGNORED_PREFIXES.any { pkg == it || pkg.startsWith(it) }) return null
                 // (WhatsApp's "checking for new messages" and other running work; a group's summary repeats its children)
                 if (n.flags and Notification.FLAG_ONGOING_EVENT != 0) return null
                 if (n.flags and Notification.FLAG_GROUP_SUMMARY != 0) return null
                 val x = n.extras ?: return null
-                val messaging = pkg in MESSAGING || n.category == Notification.CATEGORY_MESSAGE ||
-                    x.getString(Notification.EXTRA_TEMPLATE).orEmpty().endsWith("MessagingStyle") || debugMessaging(pkg)
+                val cat = n.category
+                val messaging = pkg in MESSAGING ||
+                    cat == Notification.CATEGORY_MESSAGE ||
+                    cat == Notification.CATEGORY_SOCIAL ||
+                    cat == Notification.CATEGORY_EMAIL ||
+                    x.getString(Notification.EXTRA_TEMPLATE).orEmpty().endsWith("MessagingStyle") ||
+                    debugMessaging(pkg)
                 if (!messaging) return null
                 var sender = x.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
                 var text = (x.getCharSequence(Notification.EXTRA_TEXT) ?: x.getCharSequence(Notification.EXTRA_BIG_TEXT))?.toString().orEmpty()

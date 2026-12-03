@@ -150,25 +150,45 @@ private fun placeWord(c: Context, which: String): String {
 
 // ---------------------------------------------------------------------------------------------- الموسيقى
 class MusicPage(private val act: SettingsPanel) : Page(R.string.st_music, R.drawable.ic_music) {
-    override val scrolls: Boolean get() = false
+    override val scrolls: Boolean get() = true
     override val keep: Boolean get() = false // (whether the switch can be on follows the microphone's permission, and the server's row what was typed on its page)
 
-    override fun build(ctx: Context): View = ctx.rows(
-        // (shown on only where it can work: without the microphone's permission it hears nothing)
-        ctx.switchRow(null, ctx.getString(R.string.lyr_srv_listen), ctx.getString(R.string.st_lyrics_listen_sub), LyricsServer.listen && Amri.hasMicPermission(ctx)) { on ->
-            when {
-                !on -> LyricsServer.listen = false
-                !LyricsServer.configured -> { Snack.show(ctx, R.string.lyr_srv_listen_needs); act.rebuild() }
-                else -> act.withMic { LyricsServer.listen = true }
+    override fun build(ctx: Context): View {
+        val btDelay = com.abdllh.aura.music.BtMusic
+        val delaySlider = AuraSlider(ctx).apply {
+            max = (btDelay.DELAY_MAX_MS / btDelay.DELAY_STEP_MS).toInt()
+            setProgress((btDelay.effectiveDelayMs / btDelay.DELAY_STEP_MS).toInt(), false)
+            onChange = { v, user ->
+                if (user) btDelay.delayMs = v * btDelay.DELAY_STEP_MS
             }
-        },
-        // (the word being sung lights on the lyrics' lit line; off: whole lines)
-        ctx.switchRow(null, ctx.getString(R.string.kar_words), null, com.abdllh.aura.music.Words.on) { on -> com.abdllh.aura.music.Words.on = on },
-        ctx.settingRow(null, ctx.getString(R.string.lyr_srv_title), null, ctx.valueChevron(ctx.getString(if (LyricsServer.configured) R.string.st_saved else R.string.st_not_set))) {
-            act.open(LyricsServerPage())
-        },
-        fill = act.fillH
-    )
+        }
+        val delaySub = if (btDelay.delaySet) {
+            ctx.getString(R.string.st_bt_delay_manual, com.abdllh.aura.music.MusicActivity.delaySeconds(btDelay.delayMs))
+        } else {
+            ctx.getString(R.string.st_bt_delay_auto, com.abdllh.aura.music.MusicActivity.delaySeconds(btDelay.effectiveDelayMs))
+        }
+        return ctx.rows(
+            // (shown on only where it can work: without the microphone's permission it hears nothing)
+            ctx.switchRow(null, ctx.getString(R.string.lyr_srv_listen), ctx.getString(R.string.st_lyrics_listen_sub), LyricsServer.listen && Amri.hasMicPermission(ctx)) { on ->
+                when {
+                    !on -> LyricsServer.listen = false
+                    !LyricsServer.configured -> { Snack.show(ctx, R.string.lyr_srv_listen_needs); act.rebuild() }
+                    else -> act.withMic { LyricsServer.listen = true }
+                }
+            },
+            // (the word being sung lights on the lyrics' lit line; off: whole lines)
+            ctx.switchRow(null, ctx.getString(R.string.kar_words), null, com.abdllh.aura.music.Words.on) { on -> com.abdllh.aura.music.Words.on = on },
+            ctx.controlRow(ctx.getString(R.string.st_bt_delay) + " · " + delaySub, delaySlider, act.controlW),
+            if (!btDelay.delaySet) null else ctx.settingRow(null, ctx.getString(R.string.st_bt_delay), null, ABtn(ctx).apply {
+                kind = ABtn.Kind.TONAL
+                setText(R.string.music_timing_reset_btn)
+                setOnClickListener { btDelay.clearDelay(); act.rebuild() }
+            }),
+            ctx.settingRow(null, ctx.getString(R.string.lyr_srv_title), null, ctx.valueChevron(ctx.getString(if (LyricsServer.configured) R.string.st_saved else R.string.st_not_set))) {
+                act.open(LyricsServerPage())
+            }
+        )
+    }
 }
 
 // ---------------------------------------------------------------------------------------------- عمري
@@ -202,7 +222,7 @@ class AmriPage(private val act: SettingsPanel) : Page(R.string.amri_name, R.draw
 
 // ---------------------------------------------------------------------------------------------- الجوال
 class PhonePage(private val act: SettingsPanel) : Page(R.string.st_phone, R.drawable.ic_iphone) {
-    override val scrolls: Boolean get() = false
+    override val scrolls: Boolean get() = true
     private var link: StateDot? = null
     private var naghm: StateDot? = null
     private val heard: () -> Unit = { states() }
@@ -230,13 +250,24 @@ class PhonePage(private val act: SettingsPanel) : Page(R.string.st_phone, R.draw
         return ctx.rows(
             ctx.settingRow(null, ctx.getString(R.string.st_link_app), null, l) { act.open(LinkPage()) },
             ctx.settingRow(null, ctx.getString(R.string.st_naghm), null, n),
-            ctx.switchRow(null, ctx.getString(R.string.set_notices_messages), null, Notices.showMessages) { on -> Notices.showMessages = on; Notices.apply(ctx) },
+            ctx.switchRow(null, ctx.getString(R.string.set_notices_messages), ctx.getString(R.string.st_notices_bt_sub), Notices.showMessages) { on -> Notices.showMessages = on; Notices.apply(ctx) },
             ctx.switchRow(null, ctx.getString(R.string.st_msg_text), null, Notices.showText) { on -> Notices.showText = on },
+            ctx.settingRow(null, ctx.getString(R.string.st_msg_test), null, ABtn(ctx).apply {
+                kind = ABtn.Kind.TONAL
+                setText(R.string.st_msg_test_btn)
+                setOnClickListener {
+                    com.abdllh.aura.phone.MessageBanner.showSample(
+                        ctx,
+                        ctx.getString(R.string.bt_msg_source),
+                        ctx.getString(R.string.st_msg_test_sender),
+                        ctx.getString(R.string.st_msg_test_body)
+                    )
+                }
+            }),
             if (!Calls.available) null else ctx.switchRow(null, ctx.getString(R.string.st_ring), null, Ringtone.enabled) { on ->
                 Ringtone.enabled = on
                 Ringtone.apply(ctx) { ok -> if (!ok) act.runOnUiThread { Snack.show(ctx, R.string.set_failed, long = true) } }
-            },
-            fill = act.fillH
+            }
         )
     }
 }

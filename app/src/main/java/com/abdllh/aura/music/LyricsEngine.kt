@@ -953,13 +953,30 @@ internal object LyricsEngine {
             rawSource.contains("cloud", ignoreCase = true) -> Lyrics.SOURCE_CLOUD
             else -> Lyrics.SOURCE_NAGHM
         }
+        val offsetSec = asDouble(root["offset"], 0.0)
+        val offsetMs = (offsetSec * 1000.0).roundToLong().coerceIn(-15_000L, 15_000L)
         return Lyrics.Result(
             synced = syncedFlag && timed,
             lines = lines,
             durationSec = durationSec,
             source = resolvedSource,
-            words = if (anyWords) resolvedSource else ""
+            words = if (anyWords) resolvedSource else "",
+            offsetMs = offsetMs
         )
+    }
+
+    /** Parses optional `"translations": {"0": "...", ...}` map sent inside a Naghm `lyrics` JSON message. */
+    fun parsePhoneTranslationsJson(json: String): Map<Int, String>? {
+        val root = JsonReader.parse(json) as? Map<*, *> ?: return null
+        val tr = root["translations"] as? Map<*, *> ?: return null
+        if (tr.isEmpty()) return null
+        val out = LinkedHashMap<Int, String>(tr.size)
+        for ((k, v) in tr) {
+            val idx = (k as? String)?.toIntOrNull() ?: continue
+            val text = (v as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: continue
+            out[idx] = text
+        }
+        return out.takeIf { it.isNotEmpty() }
     }
 
     // ------------------------------------------------------------------------------------------ lightweight pure JSON reader

@@ -455,6 +455,7 @@ object PhoneServer {
             p == "/v1/events" -> if (isGet) events(c, r) else wrong(c)
             p == "/v1/places" -> if (isGet) placesGet(c, r) else if (isPut) placesPut(c, r) else wrong(c)
             p == "/v1/remote" -> if (isPost) remote(c, r) else wrong(c)
+            p == "/v1/notify" -> if (isPost) notifyPhone(c, r) else wrong(c)
             p == "/v1/diag" -> if (isGet) diag(c, r) else wrong(c)
             BuildConfig.DEBUG && p.startsWith("/debug/") && debugProp().isNotEmpty() -> debugRoute(c, r)
             else -> reply(c, 404, reason("not_found"))
@@ -753,6 +754,32 @@ object PhoneServer {
         val o = NavBridge.ask(1500) { NavBridge.remote(app, cmd) }
         if (o == null) { pending(c, id); return }
         reply(c, if (o.optString("state") == "ok") 200 else 409, o.put("id", id))
+    }
+
+    private fun notifyPhone(c: Conn, r: Request) {
+        if (!needTokenOrGateway(c, r)) return
+        val b = bodyOf(c, r) ?: return
+        val id = idOf(c, b) ?: return
+        if (!firstPlace(c, r, id)) return
+        val appName = text(b.optString("app"), 60).ifEmpty { "iPhone" }
+        val sender = text(b.optString("sender"), 80)
+        val group = text(b.optString("group"), 80).ifEmpty { null }
+        val body = text(b.optString("text"), 320)
+        if (sender.isEmpty() && body.isEmpty()) { reply(c, 400, reason("empty_message")); return }
+        val ctx = app ?: return
+        if (com.abdllh.aura.system.Notices.showMessages) {
+            val msg = com.abdllh.aura.media.AuraNotificationListener.Message(
+                pkg = "com.abdllh.aura.phone",
+                app = appName,
+                icon = null,
+                sender = sender,
+                group = group,
+                text = body,
+                open = null
+            )
+            NavBridge.post("notify") { com.abdllh.aura.phone.MessageBanner.show(ctx, msg) }
+        }
+        reply(c, 200, JSONObject().put("id", id).put("state", "shown"))
     }
 
     private fun diag(c: Conn, r: Request) {

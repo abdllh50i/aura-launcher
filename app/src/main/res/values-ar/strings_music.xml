@@ -33,6 +33,10 @@
     <string name="music_already_arabic">الكلمات باللغة العربية بالفعل</string>
     <string name="music_translate_failed">تعذرت ترجمة الكلمات الآن</string>
     <string name="music_lyrics_off">بدون كلمات لهالأغنية</string>
+    <string name="music_timing_title">توقيت الكلمات</string>
+    <string name="music_timing_auto">متزامن تلقائياً</string>
+    <string name="music_timing_synced_val">تم ضبط التوقيت (%1$s ث)</string>
+    <string name="music_timing_reset_btn">تصفير</string>
     <string name="music_synced">تم الضبط</string>
     <string name="music_bt_lost">انقطع البلوتوث</string>
     <string name="music_tab_artists">الفنانين</string>

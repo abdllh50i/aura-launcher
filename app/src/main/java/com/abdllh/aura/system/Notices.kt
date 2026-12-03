@@ -56,6 +56,10 @@ object Notices {
         val c = ctx.applicationContext
         worker.execute {
             try {
+                if (!Settings.canDrawOverlays(c)) {
+                    val r = LocalAdb.run("appops set ${c.packageName} SYSTEM_ALERT_WINDOW allow")
+                    Log.i(TAG, "overlay permission: ${r.ok} ${r.output.trim()} -> ${Settings.canDrawOverlays(c)}")
+                }
                 headsUp(c, off = true)
                 allowListener(c, true)
             } catch (t: Throwable) {

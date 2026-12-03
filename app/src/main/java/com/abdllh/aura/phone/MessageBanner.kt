@@ -89,6 +89,11 @@ object MessageBanner {
         show(ctx, AuraNotificationListener.Message(ctx.packageName, appName, null, from, null, text, null))
     }
 
+    /** Settings test action: shows a sample banner through the exact production overlay pipeline. */
+    fun showSample(ctx: Context, appName: String, from: String, text: String) {
+        show(ctx, AuraNotificationListener.Message(ctx.packageName, appName, null, from, null, text, null))
+    }
+
     private fun putBack() {
         val v = view ?: return
         if (v.window.attached) { hold(v.message); hide() }
