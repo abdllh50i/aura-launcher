@@ -2,7 +2,7 @@
  "about": "What the app sends and how it reads the answer, for the port. The request is trips.py's, tested on 56 trips (tests/route_trips.py). Times: Valhalla drives at the posted limit and adds almost nothing for turns and signals, so multiply each step's duration by the factor for its own speed. The factors were fitted on 34 same-road trips against public OSRM, not against any real drive: an estimate, to be replaced from the owner's logged drives. Never tune time with top_speed.",
  "request": {
   "costing": "auto",
-  "costing_options": {"auto": {"top_speed": 160, "use_distance": 0.5, "use_tolls": 0.5, "use_tracks": 0.0}},
+  "costing_options": {"auto": {"top_speed": 160, "use_distance": 0.0, "use_highways": 0.85, "use_tolls": 0.5, "use_tracks": 0.0, "maneuver_penalty": 10, "service_penalty": 25}},
   "format": "osrm",
   "shape_format": "geojson",
   "alternates": 2,

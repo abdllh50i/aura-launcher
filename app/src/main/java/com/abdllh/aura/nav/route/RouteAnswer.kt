@@ -72,6 +72,7 @@ internal class RouteAnswer(
         /** The request has via points or a ring to avoid, the one router that can keep them cannot answer now, and no other could give that trip. */
         const val NOT_HONOURED = 9
 
+        const val GOOGLE = "google"
         const val VALHALLA = "valhalla"
         const val BROUTER = "brouter"
         const val OSRM = "osrm"

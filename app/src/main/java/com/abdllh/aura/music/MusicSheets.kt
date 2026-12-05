@@ -14,6 +14,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ListView
+import android.widget.ScrollView
 import com.abdllh.aura.R
 import com.abdllh.aura.ui.ABtn
 import com.abdllh.aura.ui.AText
@@ -290,6 +291,8 @@ internal class MoreRow(ctx: Context, title: Int, first: Boolean, far: View, onTa
  */
 internal class MoreSheet(ctx: Context, private val music: MusicPanel) : Sheet(ctx, false, true) {
     private val trSwitch = AuraSwitch(ctx).apply { onToggle = { music.setLyricsTranslated(it) } }
+    private val tapSeekSwitch = AuraSwitch(ctx).apply { onToggle = { music.setLyricsTapSeek(it) } }
+    private val autoListenSwitch = AuraSwitch(ctx).apply { onToggle = { music.setLyricsAutoListen(it) } }
     private val off = AuraSwitch(ctx).apply { onToggle = { music.setLyricsOff(it) } }
     private val minusBtn = ABtn(ctx).apply {
         kind = ABtn.Kind.TONAL; size = ABtn.Size.M; sidePad = 10
@@ -314,6 +317,12 @@ internal class MoreSheet(ctx: Context, private val music: MusicPanel) : Sheet(ct
     private val translate = MoreRow(ctx, R.string.music_translate_ar, false, trSwitch) {
         if (!music.lyricsTranslating) trSwitch.setChecked(!trSwitch.checked, true, true)
     }
+    private val tapSeek = MoreRow(ctx, R.string.music_tap_seek_title, false, tapSeekSwitch) {
+        tapSeekSwitch.setChecked(!tapSeekSwitch.checked, true, true)
+    }
+    private val autoListen = MoreRow(ctx, R.string.music_auto_listen_title, false, autoListenSwitch) {
+        autoListenSwitch.setChecked(!autoListenSwitch.checked, true, true)
+    }
     private val timing = MoreRow(ctx, R.string.music_timing_title, false, timingControls) {
         if (music.lyricsHasOffset) music.resetLyricsOffset()
     }
@@ -324,13 +333,20 @@ internal class MoreSheet(ctx: Context, private val music: MusicPanel) : Sheet(ct
     init {
         val swLp = { lp(AuraSwitch.TRACK_W + 2 * AuraSwitch.OUTSET, AuraSwitch.TRACK_H + 2 * AuraSwitch.OUTSET).apply { marginEnd = -AuraSwitch.OUTSET } }
         trSwitch.layoutParams = swLp()
+        tapSeekSwitch.layoutParams = swLp()
+        autoListenSwitch.layoutParams = swLp()
         off.layoutParams = swLp()
         timingControls.layoutParams = lp(WRAP, WRAP)
         standTall()
         sideHead(ctx.getString(R.string.music_more_title))
-        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(8, 4, 8, 0) }
-        for (r in listOf(source, queue, full, translate, timing, lyricsOff)) col.addView(r, lp(MATCH, MoreRow.HEIGHT))
-        panel.addView(col, lp(MATCH, WRAP))
+        val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(8, 4, 8, 12) }
+        for (r in listOf(source, queue, full, translate, tapSeek, autoListen, timing, lyricsOff)) col.addView(r, lp(MATCH, MoreRow.HEIGHT))
+        val scroll = ScrollView(ctx).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(col, FrameLayout.LayoutParams(MATCH, WRAP))
+        }
+        panel.addView(scroll, lp(MATCH, 0, 1f))
     }
 
     override fun onOpen() = refresh()
@@ -344,6 +360,12 @@ internal class MoreSheet(ctx: Context, private val music: MusicPanel) : Sheet(ct
         translate.set(R.drawable.ic_language, if (music.lyricsTranslating) context.getString(R.string.music_translating) else "")
         translate.on(music.lyricsCanTranslate)
         trSwitch.setChecked(music.lyricsTranslated, animate = isShown)
+        tapSeek.set(R.drawable.ic_play, context.getString(if (music.lyricsTapSeek) R.string.music_tap_seek_on else R.string.music_tap_seek_off))
+        tapSeek.on(true)
+        tapSeekSwitch.setChecked(music.lyricsTapSeek, animate = isShown)
+        autoListen.set(R.drawable.ic_mic, context.getString(if (music.lyricsAutoListen) R.string.music_auto_listen_on else R.string.music_auto_listen_off))
+        autoListen.on(true)
+        autoListenSwitch.setChecked(music.lyricsAutoListen, animate = isShown)
         timing.set(R.drawable.ic_lyrics, music.lyricsTimingSub)
         val canTiming = music.lyricsCanAdjustTiming
         timing.on(canTiming)

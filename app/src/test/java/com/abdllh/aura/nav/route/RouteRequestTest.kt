@@ -16,7 +16,7 @@ class RouteRequestTest {
         val j = RouteRequest(a, b).json()
         assertEquals(
             "{\"locations\":[{\"lat\":27.004600,\"lon\":49.658600,\"type\":\"break\"},{\"lat\":26.420700,\"lon\":50.088800,\"type\":\"break\",\"search_cutoff\":1000}]," +
-                "\"costing\":\"auto\",\"costing_options\":{\"auto\":{\"top_speed\":160,\"use_distance\":0.5,\"use_tolls\":0.5,\"use_tracks\":0.0}}," +
+                "\"costing\":\"auto\",\"costing_options\":{\"auto\":{\"top_speed\":160,\"use_distance\":0.0,\"use_highways\":0.85,\"use_tolls\":0.5,\"use_tracks\":0.0,\"maneuver_penalty\":10,\"service_penalty\":25}}," +
                 "\"format\":\"osrm\",\"shape_format\":\"geojson\",\"alternates\":2,\"units\":\"kilometers\",\"language\":\"en-US\",\"turn_lanes\":true}",
             j
         )
@@ -31,7 +31,7 @@ class RouteRequestTest {
         val j = RouteRequest(a, b).json()
         for (piece in listOf(
             "\"costing\":\"auto\"",
-            "\"costing_options\":{\"auto\":{\"top_speed\":160,\"use_distance\":0.5,\"use_tolls\":0.5,\"use_tracks\":0.0}}",
+            "\"costing_options\":{\"auto\":{\"top_speed\":160,\"use_distance\":0.0,\"use_highways\":0.85,\"use_tolls\":0.5,\"use_tracks\":0.0,\"maneuver_penalty\":10,\"service_penalty\":25}}",
             "\"format\":\"osrm\"", "\"shape_format\":\"geojson\"", "\"alternates\":2", "\"units\":\"kilometers\"", "\"language\":\"en-US\"", "\"turn_lanes\":true"
         )) {
             assertTrue(piece, tool.contains(piece))

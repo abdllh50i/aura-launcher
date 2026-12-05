@@ -82,7 +82,8 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
     private val scroll = ScrollView(c).apply {
         isVerticalScrollBarEnabled = false
         overScrollMode = View.OVER_SCROLL_NEVER
-        isVerticalFadingEdgeEnabled = false
+        isVerticalFadingEdgeEnabled = true
+        setFadingEdgeLength(if (big) 60 else 48)
     }
     private val list = LineList(c)
     private val statusBox: LinearLayout
@@ -136,8 +137,8 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         return p
     }
 
-    /** Elastic Apple Music scroll spring: fast initial response with a soft, organic landing. */
-    private val follow = Spring(0f, 132f, 0.88f, 0.5f) { scroll.scrollTo(0, it.roundToInt()) }
+    /** Elastic Apple Music scroll spring: snappy initial response with a silky organic settle. */
+    private val follow = Spring(0f, 175f, 0.84f, 0.5f) { scroll.scrollTo(0, it.roundToInt()) }
 
     /** Unknown position: no line lit, all of them there to be read and tapped (Bluetooth: until a line is tapped or the next song starts). */
     var needSync = false
@@ -529,13 +530,13 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         val vs = views
         if (vs.isEmpty()) return
         val dark = Palette.dark
-        val browseA = if (dark) 0.78f else 0.84f
-        val up1A = if (dark) 0.50f else 0.56f
-        val up2A = if (dark) 0.30f else 0.36f
-        val up3A = if (dark) 0.16f else 0.22f
-        val past1A = if (dark) 0.28f else 0.34f
-        val past2A = if (dark) 0.15f else 0.20f
-        val past3A = if (dark) 0.09f else 0.12f
+        val browseA = if (dark) 0.80f else 0.86f
+        val up1A = if (dark) 0.56f else 0.62f
+        val up2A = if (dark) 0.34f else 0.40f
+        val up3A = if (dark) 0.19f else 0.24f
+        val past1A = if (dark) 0.32f else 0.38f
+        val past2A = if (dark) 0.16f else 0.22f
+        val past3A = if (dark) 0.08f else 0.12f
 
         val top = if (synced && !needSync && windowOn) targetOf(current) else 0
         val extra = if (current in vs.indices && list.laidFor(vs.size)) extraOf(current) else 0f
@@ -550,8 +551,9 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
             val s = when {
                 lit -> 1f
                 !windowOn -> small * 1.03f
-                dist <= 1 -> small
-                else -> small * 0.955f
+                dist <= 1 -> if (k < current) small * 0.98f else small
+                dist == 2 -> small * 0.955f
+                else -> small * 0.925f
             }
             val lift = if (lit && !v.note) -ACTIVE_LIFT_PX else 0f
             val y = (if (lit) litDy else smallDy + if (after) extra else 0f) + lift
@@ -579,12 +581,8 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
             } else if (k == leavingIdx) {
                 move(v, a, s, y, dur = WAVE_EXIT_MS, interp = WAVE_EXIT, delay = 0L)
             } else if (rippleLine) {
-                // Classic Apple Music cascade: lines below lag behind the active line slightly then glide elastically into place
-                val lagDir = if (lineDelta > 0) 1f else -1f
-                val lagPx = (dist * 9f).coerceAtMost(28f)
-                v.animate().cancel()
-                v.translationY = v.translationY + lagDir * lagPx
-                move(v, a, s, y, dur = WAVE_CASCADE_MS, interp = WAVE_ENTER, delay = dist * WAVE_STAGGER_MS)
+                // Smooth Apple Music domino stagger without any 1-frame snap-back jump
+                move(v, a, s, y, dur = WAVE_CASCADE_MS, interp = WAVE_CASCADE, delay = (dist * WAVE_STAGGER_MS).coerceAtMost(144L))
             } else if (v.scaleX != s) {
                 move(v, a, s, y, dur = Motion.MEDIUM, interp = WAVE_EXIT, delay = 0L)
             } else {
@@ -593,17 +591,17 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         }
     }
 
-    /** Whether line [k] fits cleanly inside the visible bounds without clipping at the top or bottom edge. */
+    /** Whether line [k] fits cleanly inside the visible bounds (allowing smooth entry/exit through the soft vertical fading edges). */
     private fun inWindow(k: Int, top: Int, after: Boolean, extra: Float): Boolean {
         if (!big && !asList) {
             val t = list.baseOf(k) + (if (after) extra else 0f) - top
             val b = t + plainHeight(list.rowsOf(k), list.transOf(k))
             val viewH = if (height > 0) height else HEIGHT
-            return t >= 12f && b <= viewH - 12f
+            return b >= -24f && t <= viewH + 24f
         }
         val t = list.baseOf(k) + (if (after) extra else 0f) - top
         val b = t + plainHeight(list.rowsOf(k), list.transOf(k))
-        return t >= firstTop - 1 && b <= lastBottom
+        return b >= firstTop - 28 && t <= lastBottom + 28
     }
 
     /**
@@ -690,15 +688,37 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         var interludeStartMs = 0L
         var interludeEndMs = 0L
 
+        /** Smooth 0..1 luminous bloom factor for line-only active transitions. */
+        private var glowK = 0f
+        private var glowAnim: ValueAnimator? = null
+
         /** True while this row is the currently singing row (word-timed, line-only, or interlude). */
         var activeLine = false
             set(v) {
                 if (v == field) return
                 field = v
                 if (!v) stopLoop()
+                animateGlow(if (v) 1f else 0f)
                 invalidate()
                 if (v && note) syncFrame()
             }
+
+        private fun animateGlow(target: Float) {
+            glowAnim?.cancel()
+            if (!isAttachedToWindow || !owner.isShown || karaoke || note) {
+                glowK = target
+                return
+            }
+            glowAnim = ValueAnimator.ofFloat(glowK, target).apply {
+                duration = if (target > glowK) 280L else 220L
+                interpolator = WAVE_EXIT
+                addUpdateListener {
+                    glowK = it.animatedValue as Float
+                    invalidate()
+                }
+                start()
+            }
+        }
 
         /** When each word starts, and where the last ends (song ms); null: line-synced only or untimed. */
         var times: LongArray? = null
@@ -955,14 +975,15 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
             drawTranslation(c, l)
         }
 
-        /** Line-synced mode (or inactive line): full active line glows warmly without any fake per-word drift. */
+        /** Line-synced mode (or inactive line): full active line blooms smoothly with luminous Apple Music glow. */
         private fun drawLineOnly(c: Canvas) {
             val lit = currentTextColor
             paint.shader = null
-            if (activeLine) {
-                val glowColor = if (Palette.dark) Palette.withAlpha(Color.WHITE, 0.44f)
-                    else Palette.withAlpha(owner.wordFill, 0.20f)
-                paint.setShadowLayer(if (Palette.dark) 13f else 7f, 0f, 0f, glowColor)
+            val g = if (activeLine) glowK.coerceAtLeast(0.05f) else glowK
+            if (g > 0.01f) {
+                val glowColor = if (Palette.dark) Palette.withAlpha(Color.WHITE, 0.46f * g)
+                    else Palette.withAlpha(owner.wordFill, 0.22f * g)
+                paint.setShadowLayer((if (Palette.dark) 14f else 8f) * g, 0f, 0f, glowColor)
                 super.onDraw(c)
                 paint.clearShadowLayer()
             } else {
@@ -1058,11 +1079,14 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
                         drawText(c, l)
                         c.restoreToCount(save)
                     } else if (p >= 0.999f) {
+                        // Graceful lingering halo decay over 360ms after word finishes singing
+                        val sinceEnd = (now - we).coerceAtLeast(0L)
+                        val linger = (1f - sinceEnd / 360f).coerceIn(0f, 1f)
                         val save = c.save()
-                        c.translate(0f, -0.8f)
+                        c.translate(0f, -0.8f - 0.5f * linger)
                         c.clipRect(clipL, rowTop, clipR, rowBottom)
                         paint.shader = null
-                        if (dark) paint.setShadowLayer(6f, 0f, 0f, Palette.withAlpha(glowBase, 0.22f))
+                        if (dark) paint.setShadowLayer(6f + 4f * linger, 0f, 0f, Palette.withAlpha(glowBase, 0.18f + 0.20f * linger))
                         else paint.clearShadowLayer()
                         paint.color = lit
                         drawText(c, l)
@@ -1070,27 +1094,28 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
                         c.restoreToCount(save)
                     } else {
                         val sustained = LyricsEngine.isWordSustaining(now, ws, we, syls)
+                        val smoothP = p * p * (3f - 2f * p)
                         val wave = if (sustained) sin(breathSec * 4.2).toFloat() else 0f
-                        val baseArc = -3.0f * sin(min(1f, p * 1.05f) * PI.toFloat() * 0.72f)
-                        val restLift = -0.8f * p
-                        val holdLift = if (sustained) -(1.3f + 0.6f * wave) else 0f
+                        val baseArc = -3.4f * sin(min(1f, smoothP * 1.04f) * PI.toFloat() * 0.78f)
+                        val restLift = -0.8f * smoothP
+                        val holdLift = if (sustained) -(1.4f + 0.65f * wave) else 0f
                         val liftY = baseArc + restLift + holdLift
 
-                        val popDelta = if (sustained) (0.036f + 0.010f * wave) else (0.024f * sin(p * PI.toFloat()))
+                        val popDelta = if (sustained) (0.040f + 0.011f * wave) else (0.028f * sin(smoothP * PI.toFloat()))
                         val popScale = 1f + popDelta
 
                         val glowAlpha = if (dark) {
-                            if (sustained) 0.56f + 0.14f * wave else 0.26f + 0.34f * sin(p * PI.toFloat())
+                            if (sustained) 0.58f + 0.14f * wave else 0.28f + 0.36f * sin(smoothP * PI.toFloat())
                         } else {
-                            if (sustained) 0.30f + 0.06f * wave else 0.20f * sin(p * PI.toFloat())
+                            if (sustained) 0.32f + 0.06f * wave else 0.22f * sin(smoothP * PI.toFloat())
                         }
-                        val glowRadius = if (sustained) 14f else 10f
+                        val glowRadius = if (sustained) 15f else 11f
 
-                        // Position the reusable unit LinearGradient in layout coordinates so it sweeps across this exact word
+                        // Wide liquid Apple Music feather sweep across the word in its natural script direction
                         val lx0 = box[4 * j] - padL
                         val lx1 = box[4 * j + 2] - padL
                         val w = (lx1 - lx0).coerceAtLeast(4f)
-                        val feather = maxOf(w * 0.30f, 16f)
+                        val feather = maxOf(w * 0.38f, 22f)
                         if (rtl[j]) {
                             val head = lx1 - p * (w + feather)
                             val tail = head + feather
@@ -1179,6 +1204,7 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         }
 
         override fun onDetachedFromWindow() {
+            glowAnim?.cancel()
             stopLoop()
             super.onDetachedFromWindow()
         }
@@ -1301,15 +1327,16 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         private const val BLANK = " "
 
         /** Subtle upward float on the active line (px). */
-        private const val ACTIVE_LIFT_PX = 3f
-        /** Apple Music wave transition timings and curves. */
-        private val WAVE_ENTER: TimeInterpolator = PathInterpolator(0.18f, 0.92f, 0.30f, 1.0f)
-        private val WAVE_EXIT: TimeInterpolator = PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f)
-        private const val WAVE_ENTER_MS = 440L
-        private const val WAVE_EXIT_MS = 340L
-        private const val WAVE_CASCADE_MS = 460L
-        private const val WAVE_STAGGER_MS = 44L
-        private const val WAVE_BUSY_MS = 200L
+        private const val ACTIVE_LIFT_PX = 4f
+        /** Apple Music spring-overshoot entry and smooth ease-out cascade curves. */
+        private val WAVE_ENTER: TimeInterpolator = PathInterpolator(0.22f, 1.06f, 0.36f, 1.0f)
+        private val WAVE_EXIT: TimeInterpolator = PathInterpolator(0.23f, 1.0f, 0.32f, 1.0f)
+        private val WAVE_CASCADE: TimeInterpolator = PathInterpolator(0.20f, 0.96f, 0.32f, 1.0f)
+        private const val WAVE_ENTER_MS = 380L
+        private const val WAVE_EXIT_MS = 300L
+        private const val WAVE_CASCADE_MS = 420L
+        private const val WAVE_STAGGER_MS = 36L
+        private const val WAVE_BUSY_MS = 180L
 
         /** Lit a little before its time: the eye needs the light a little before the ear hears the word. */
         const val LEAD_MS = 150L

@@ -107,7 +107,9 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
     internal fun show(name: String, animate: Boolean) {
         panel = name
         row.mark(name)
-        strip.time.fade(name != Screens.HOME, animate)
+        val showClock = name != Screens.HOME
+        strip.time.fade(showClock, animate)
+        strip.prayer.fade(showClock, animate)
         refreshFaces(animate)
     }
 
@@ -142,10 +144,20 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
         trip = NavSession.state != NavSession.State.IDLE
         volume.sync()
         strip.setTime(Fmt.clock(Date(), Prefs.clock24))
+        syncPrayer()
         wifi = Actions.wifiConnected(context)
         syncStatus()
         bindSong(MediaMonitor.current, false)
         refreshFaces(animate)
+    }
+
+    private fun syncPrayer() {
+        val next = Prayer.next()
+        strip.setPrayer(
+            context.getString(ChromeWords.prayer(next.prayer)),
+            Prayer.formatCountdown(next.minutes, Fonts.arabicUi),
+            Prayer.soon(next.minutes)
+        )
     }
 
     // ------------------------------------------------------------------------------------------ the song
@@ -251,7 +263,10 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
         postDelayed(minuteNow, if (gps) ((FIX_MS + AFTER_FIX_MS - since % FIX_MS) % FIX_MS) else 0L)
     }
 
-    private val minuteNow = Runnable { strip.setTime(Fmt.clock(Date(), Prefs.clock24)) }
+    private val minuteNow = Runnable {
+        strip.setTime(Fmt.clock(Date(), Prefs.clock24))
+        syncPrayer()
+    }
 
     /** The clock's form changed in Settings: now, not at the next minute. */
     fun clockChanged() = minute()

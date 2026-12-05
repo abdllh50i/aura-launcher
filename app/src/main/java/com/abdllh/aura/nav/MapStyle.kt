@@ -481,6 +481,9 @@ object MapStyle {
             // The names while the camera drives (SPEC.md section 11): one size, a wider halo, far apart, and under the route, so a name never lies across it. Their filters come with the route.
             driveName(DRIVE_NAME_MAJOR, c.motorLabel, c.roadHalo, regular, arabic),
             driveName(DRIVE_NAME_NEXT, c.motorLabel, c.roadHalo, bold, arabic),
+            // Official Google Map Tiles API overlay when owner configured their Google API key: sits above vector base
+            // and directly below routes, turn arrows, destination pins, and Saher cameras (returns 204 offline so offline vector shows).
+            if (local && GoogleMapsApi.hasKey) """{"id":"google-base","type":"raster","source":"google-tiles","paint":{"raster-fade-duration":120}}""" else null,
             // our route, under the labels (the arrow of the next turn is over them, further down the list)
             // (the second route, quieter and under the chosen one, a little narrower: where they share a road only the chosen one shows)
             """{"id":"route-alt-casing","type":"line","source":"$SRC_ROUTE_ALT","layout":{"line-cap":"round","line-join":"round"},
@@ -572,12 +575,13 @@ object MapStyle {
         val source = if (local) """"tiles":["${TileServer.tilesUrl}"],"minzoom":0,"maxzoom":14"""
             else """"url":"$TILES""""
         val glyphs = if (local) TileServer.glyphsUrl else GLYPHS
-        val credit = if (pack) ATTRIBUTION_PACK else ATTRIBUTION_ONLINE
+        val credit = if (local && GoogleMapsApi.hasKey) "Google · $ATTRIBUTION_ONLINE" else if (pack) ATTRIBUTION_PACK else ATTRIBUTION_ONLINE
         val places = if (packPois.isEmpty()) "" else """"$SRC_PLACES":{"type":"vector","tiles":["${TileServer.placesUrl}"],"minzoom":12,"maxzoom":14,"attribution":"$ATTRIBUTION_PACK"},"""
+        val googleSrc = if (local && GoogleMapsApi.hasKey) """"google-tiles":{"type":"raster","tiles":["${TileServer.googleTilesUrl(dark, arabic)}"],"tileSize":256,"minzoom":0,"maxzoom":20},""" else ""
         // a softer light at night: lit roofs no brighter than the roads around them
         return """{"version":8,"name":"Aura","glyphs":"$glyphs",
           "light":{"anchor":"viewport","intensity":${c.light}},
-          "sources":{"omt":{"type":"vector",$source,"attribution":"$credit"},$places
+          "sources":{"omt":{"type":"vector",$source,"attribution":"$credit"},$places$googleSrc
             "$SRC_ROUTE":$empty,"$SRC_ROUTE_NEAR":$empty,"$SRC_ROUTE_ALT":$empty,"$SRC_RESULTS":$empty,"$SRC_TURN":$empty,"$SRC_EXTRAS":$empty,"$SRC_DEST":$empty,"$SRC_SEAS":${seas(arabic)}},
           "layers":[${layers.joinToString(",")}]}"""
     }

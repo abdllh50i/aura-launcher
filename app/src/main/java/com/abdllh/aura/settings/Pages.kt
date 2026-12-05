@@ -92,7 +92,7 @@ class DisplayPage(private val act: SettingsPanel) : Page(R.string.st_display, R.
 
 // ---------------------------------------------------------------------------------------------- الخرائط
 class MapsPage(private val act: SettingsPanel) : Page(R.string.st_maps, R.drawable.ic_map) {
-    override val scrolls: Boolean get() = false
+    override val scrolls: Boolean get() = true
     override val keep: Boolean get() = false // (the places and the marked cameras change on the map)
     private var offline: ValueChevron? = null
     private val packHeard: () -> Unit = { offline?.value = packWord(act) }
@@ -108,7 +108,14 @@ class MapsPage(private val act: SettingsPanel) : Page(R.string.st_maps, R.drawab
     override fun build(ctx: Context): View {
         offline = ctx.valueChevron(packWord(ctx))
         val marked = MapExtras.mine.size
+        val gmaps = com.abdllh.aura.nav.GoogleMapsApi
         return ctx.rows(
+            ctx.switchRow(null, ctx.getString(R.string.st_live_map), ctx.getString(R.string.st_live_map_sub), gmaps.liveMapOnline) { on ->
+                gmaps.liveMapOnline = on
+            },
+            ctx.settingRow(null, ctx.getString(R.string.st_gmaps_title), null, ctx.valueChevron(ctx.getString(if (gmaps.hasKey) R.string.st_gmaps_on else R.string.st_not_set))) {
+                act.open(GoogleMapsKeyPage())
+            },
             ctx.settingRow(null, ctx.getString(R.string.off_section), null, offline) { act.open(PackPage(act)) },
             // (chosen on the map: the row only opens it, and comes back here)
             ctx.settingRow(null, ctx.getString(R.string.st_place_home), null, ctx.valueChevron(placeWord(ctx, "home"))) { Screens.mapsPick(ctx, "home") },
@@ -124,8 +131,7 @@ class MapsPage(private val act: SettingsPanel) : Page(R.string.st_maps, R.drawab
                         act.rebuild()
                     }
                 }
-            }),
-            fill = act.fillH
+            })
         )
     }
 }

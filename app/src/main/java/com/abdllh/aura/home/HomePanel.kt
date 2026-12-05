@@ -6,7 +6,11 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.view.Gravity
 import android.view.MotionEvent
@@ -32,6 +36,7 @@ import com.abdllh.aura.ui.MATCH
 import com.abdllh.aura.ui.MapBackdropView
 import com.abdllh.aura.ui.Motion
 import com.abdllh.aura.ui.Palette
+import com.abdllh.aura.ui.Recolours
 import com.abdllh.aura.ui.Snack
 import com.abdllh.aura.ui.Spring
 import com.abdllh.aura.ui.Surfaces
@@ -556,7 +561,11 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
  */
 internal class HomeClock(ctx: Context) : FrameLayout(ctx) {
     private val date = ctx.label(Type.dateHome, { Palette.ink }).apply { rightEdge() }
-    private val prayer = ctx.label(Type.prayerHome, { Palette.ink2 }).apply { rightEdge() }
+    private val prayer = ctx.label(Type.prayerHome, { Palette.ink2 }).apply {
+        rightEdge()
+        visibility = GONE
+    }
+    private val prayerPill = HomePrayerPill(ctx)
     private val time = ctx.label(Type.clockHome, { Palette.ink }).apply {
         rightEdge()
         textDirection = TEXT_DIRECTION_LTR
@@ -565,6 +574,7 @@ internal class HomeClock(ctx: Context) : FrameLayout(ctx) {
     private var debugHeld = false
 
     init {
+        addView(prayerPill, at(PILL_ZONE_X, 18, PILL_ZONE_W, HomePrayerPill.H))
         addView(time, Type.clockHome.box(TIME_RIGHT - W, 8, W))
         addView(date, Type.dateHome.box(RIGHT - W, 88, W))
         addView(prayer, Type.prayerHome.box(RIGHT - W, 122, W))
@@ -583,13 +593,23 @@ internal class HomeClock(ctx: Context) : FrameLayout(ctx) {
         if (debugHeld) return
         val now = Date()
         val next = Prayer.next()
-        set(Fmt.time(now, Prefs.clock24), line(now), "${context.getString(ChromeWords.prayer(next.prayer))} ${Fmt.time(Date(next.atUtc), Prefs.clock24)}")
+        val prayerName = context.getString(ChromeWords.prayer(next.prayer))
+        val prayerClock = Fmt.time(Date(next.atUtc), Prefs.clock24)
+        val countdown = Prayer.formatCountdown(next.minutes, Fonts.arabicUi)
+        val soon = Prayer.soon(next.minutes)
+        prayer.visibility = GONE
+        prayerPill.visibility = VISIBLE
+        prayerPill.set(prayerName, prayerClock, countdown, soon)
+        set(Fmt.time(now, Prefs.clock24), line(now), "$prayerName $prayerClock")
     }
 
     private fun set(t: String, d: String, p: String) {
         if (t != time.text.toString()) time.text = t
         if (d != date.text.toString()) date.text = d
         if (p != prayer.text.toString()) prayer.text = p
+        val timeW = time.paint.measureText(t)
+        val pillRightInClock = (TIME_RIGHT - timeW - PILL_GAP).coerceIn(PILL_ZONE_X + 180f, RIGHT - 110f)
+        prayerPill.anchorRight(pillRightInClock - PILL_ZONE_X)
     }
 
     private fun line(now: Date): String =
@@ -597,6 +617,8 @@ internal class HomeClock(ctx: Context) : FrameLayout(ctx) {
 
     internal fun debugHold(t: String, d: String, p: String) {
         debugHeld = true
+        prayer.visibility = VISIBLE
+        prayerPill.visibility = GONE
         set(t, d, p)
     }
 
@@ -605,6 +627,147 @@ internal class HomeClock(ctx: Context) : FrameLayout(ctx) {
         /** The digits' own side bearing: their ink ends at [RIGHT]. */
         const val TIME_RIGHT = 1011
         const val W = 400
+        const val PILL_ZONE_X = 408
+        const val PILL_ZONE_W = 470
+        const val PILL_GAP = 22f
+    }
+}
+
+/**
+ * Glassmorphic next-prayer badge tucked beside the Home clock: crescent icon, prayer name & exact time on the first row,
+ * live remaining countdown on the second row. Shifts to warm amber when <= 15 minutes remain.
+ */
+internal class HomePrayerPill(ctx: Context) : View(ctx), Recolours {
+    private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.25f }
+    private val shine = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1f }
+    private val nameP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        Fonts.tune(this)
+        typeface = Fonts.of(Type.widgetTitle)
+        textSize = 20f
+    }
+    private val atP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        Fonts.tune(this)
+        typeface = Fonts.of(Type.prayerHome)
+        textSize = 18f
+    }
+    private val remP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        Fonts.tune(this)
+        typeface = Fonts.of(Type.chip)
+        textSize = 19f
+    }
+    private val icon: Drawable? = ctx.getDrawable(R.drawable.ic_prayer)?.mutate()
+    private val rect = RectF()
+    private var name = ""
+    private var at = ""
+    private var remaining = ""
+    private var soon = false
+    private var rightX = 360f
+
+    fun set(prayerName: String, prayerClock: String, countdown: String, isSoon: Boolean) {
+        if (prayerName == name && prayerClock == at && countdown == remaining && isSoon == soon) return
+        name = prayerName
+        at = prayerClock
+        remaining = countdown
+        soon = isSoon
+        invalidate()
+    }
+
+    fun anchorRight(localRight: Float) {
+        if (kotlin.math.abs(localRight - rightX) < 1f) return
+        rightX = localRight
+        invalidate()
+    }
+
+    override fun onLook() = invalidate()
+
+    override fun hasOverlappingRendering() = false
+
+    override fun onDraw(c: Canvas) {
+        if (name.isEmpty()) return
+        val arabic = Fonts.arabicUi
+        val iconSz = 16
+        val iconGap = 7f
+        val timeGap = 8f
+        val padH = 15f
+
+        val nameW = nameP.measureText(name)
+        val atW = if (at.isNotEmpty()) atP.measureText(at) else 0f
+        val topW = iconSz + iconGap + nameW + (if (atW > 0f) timeGap + atW else 0f)
+        val remW = remP.measureText(remaining)
+        val pillW = (kotlin.math.max(topW, remW) + padH * 2f).coerceIn(136f, rightX.coerceAtLeast(136f))
+        val left = (rightX - pillW).coerceAtLeast(0f)
+        val right = left + pillW
+
+        rect.set(left, 1f, right, (H - 1).toFloat())
+        val radius = 18f
+        bg.color = if (soon) {
+            Palette.withAlpha(Palette.warn, if (Palette.dark) 0.16f else 0.13f)
+        } else {
+            Palette.withAlpha(Palette.cardFlat, if (Palette.dark) 0.72f else 0.78f)
+        }
+        c.drawRoundRect(rect, radius, radius, bg)
+
+        border.color = if (soon) Palette.withAlpha(Palette.warn, 0.45f) else Palette.line
+        c.drawRoundRect(rect, radius, radius, border)
+
+        if (!soon) {
+            shine.color = Palette.withAlpha(Palette.topLight, if (Palette.dark) 0.55f else 0.85f)
+            c.drawLine(left + radius, 2f, right - radius, 2f, shine)
+        }
+
+        val accentColor = if (soon) Palette.warn else Palette.accentInk
+        nameP.color = Palette.ink
+        atP.color = Palette.ink3
+        remP.color = accentColor
+
+        val topBaseline = 25f
+        val bottomBaseline = 49f
+
+        if (arabic) {
+            // RTL visual order: [time]  [name]  [icon] right-aligned inside the pill
+            var x = right - padH
+            val icLeft = (x - iconSz).toInt()
+            val icTop = 10
+            icon?.let {
+                it.colorFilter = android.graphics.PorterDuffColorFilter(accentColor, android.graphics.PorterDuff.Mode.SRC_IN)
+                it.setBounds(icLeft, icTop, icLeft + iconSz, icTop + iconSz)
+                it.draw(c)
+            }
+            x -= (iconSz + iconGap)
+            nameP.textAlign = Paint.Align.RIGHT
+            c.drawText(name, x, topBaseline, nameP)
+            x -= (nameW + timeGap)
+            if (atW > 0f) {
+                atP.textAlign = Paint.Align.RIGHT
+                c.drawText(at, x, topBaseline, atP)
+            }
+            remP.textAlign = Paint.Align.RIGHT
+            c.drawText(remaining, right - padH, bottomBaseline, remP)
+        } else {
+            var x = left + padH
+            val icLeft = x.toInt()
+            val icTop = 10
+            icon?.let {
+                it.colorFilter = android.graphics.PorterDuffColorFilter(accentColor, android.graphics.PorterDuff.Mode.SRC_IN)
+                it.setBounds(icLeft, icTop, icLeft + iconSz, icTop + iconSz)
+                it.draw(c)
+            }
+            x += iconSz + iconGap
+            nameP.textAlign = Paint.Align.LEFT
+            c.drawText(name, x, topBaseline, nameP)
+            x += nameW + timeGap
+            if (atW > 0f) {
+                atP.textAlign = Paint.Align.LEFT
+                c.drawText(at, x, topBaseline, atP)
+            }
+            remP.textAlign = Paint.Align.LEFT
+            c.drawText(remaining, left + padH, bottomBaseline, remP)
+        }
+    }
+
+    companion object {
+        const val H = 60
     }
 }
 

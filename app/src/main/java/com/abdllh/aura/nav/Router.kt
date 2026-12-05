@@ -97,6 +97,15 @@ object Router {
      * After [NO_ANSWER_YET]: [again] runs on the main thread once nobody is waiting for a route. Asked again at once, two askers would
      * end each other's wait for good on a unit where a route takes longer than the pause between them.
      */
+    /** Fast single-route recalculation while off-route (alternates = 0). */
+    fun reroute(from: LatLon, to: LatLon, heading: Double?, whenFound: (Route?, String?) -> Unit) {
+        val asked = android.os.SystemClock.elapsedRealtime()
+        com.abdllh.aura.nav.route.RouteChain.reroute(from, to, heading) { r, e ->
+            if (e != NO_ANSWER_YET) com.abdllh.aura.diag.TripRecorder.route("reroute", android.os.SystemClock.elapsedRealtime() - asked, r != null)
+            whenFound(r, e)
+        }
+    }
+
     fun afterOthers(again: () -> Unit) {
         main.postDelayed(object : Runnable {
             override fun run() { if (com.abdllh.aura.nav.route.RouteChain.asking) main.postDelayed(this, AFTER_OTHERS_MS) else again() }

@@ -67,6 +67,14 @@ internal class PlaceCard(ctx: Context) : SurfaceCard(ctx, Surface.CARD) {
         icon(R.drawable.ic_nav, 32)
         setText(R.string.maps_go)
     }
+    /** Optional 1-tap handoff to Google Maps navigation when Google Maps is installed on the head unit. */
+    val gmaps = ABtn(ctx).apply {
+        kind = ABtn.Kind.TONAL
+        size = ABtn.Size.L
+        sidePad = 10
+        icon(R.drawable.ic_map, 26)
+        visibility = GONE
+    }
 
     /** Which choice he tapped. */
     var onChoice: ((Int) -> Unit)? = null
@@ -92,7 +100,19 @@ internal class PlaceCard(ctx: Context) : SurfaceCard(ctx, Surface.CARD) {
         addView(noRoute, Type.stateBody.box(18, 104, 328).apply { height = 64 })
         addView(retry, at(8, 208, ROW_W, 84))
         addView(go, at(8, 318, ROW_W, 84))
+        addView(gmaps, at(if (arabic) 8 else ROW_W + 8 - GMAPS_W, 318, GMAPS_W, 84))
         showComputing("")
+    }
+
+    private var hasGmaps = false
+
+    /** Shows the 1-tap Google Maps handoff button beside Go when Google Maps app is installed on this unit. */
+    fun setGoogleMapsAvailable(available: Boolean) {
+        hasGmaps = available
+        gmaps.visibility = if (available && go.visibility == VISIBLE) VISIBLE else GONE
+        val goW = if (available) ROW_W - GMAPS_W - 8 else ROW_W
+        val goX = if (available && arabic) 8 + GMAPS_W + 8 else 8
+        go.layoutParams = at(goX, 318, goW, 84)
     }
 
     fun setPlace(title: String, detail: String) {
@@ -120,6 +140,7 @@ internal class PlaceCard(ctx: Context) : SurfaceCard(ctx, Surface.CARD) {
         noRoute.visibility = GONE
         retry.visibility = GONE
         go.visibility = VISIBLE
+        gmaps.visibility = if (hasGmaps) VISIBLE else GONE
         goOn(false)
     }
 
@@ -146,6 +167,7 @@ internal class PlaceCard(ctx: Context) : SurfaceCard(ctx, Surface.CARD) {
         arrive.requestLayout()
         arrive.visibility = VISIBLE
         go.visibility = VISIBLE
+        gmaps.visibility = if (hasGmaps) VISIBLE else GONE
         goOn(true)
     }
 
@@ -187,6 +209,7 @@ internal class PlaceCard(ctx: Context) : SurfaceCard(ctx, Surface.CARD) {
         noRoute.visibility = VISIBLE
         retry.visibility = VISIBLE
         go.visibility = GONE
+        gmaps.visibility = GONE
     }
 
     /** Go answers, or stands at .4 until the route is there. Coming on, a fade: the first thing the eye should go to. */
@@ -207,6 +230,7 @@ internal class PlaceCard(ctx: Context) : SurfaceCard(ctx, Surface.CARD) {
         const val TEXT_W = 222
         const val ROW_W = 348
         const val ROW_H = 84
+        const val GMAPS_W = 84
         const val ARRIVE_TOP_TWO = 276
         const val ARRIVE_TOP_ONE = 186
     }

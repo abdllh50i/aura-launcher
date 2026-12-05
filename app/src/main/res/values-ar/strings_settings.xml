@@ -49,6 +49,15 @@
     <string name="st_lyrics_listen_sub">يرسل صوت من مايك السيارة لخادمك</string>
     <string name="st_saved">محفوظ</string>
     <string name="st_not_set">مو محدد</string>
+    <string name="st_live_map">تحديث الخريطة أونلاين</string>
+    <string name="st_live_map_sub">يجلب أحدث خرائط أسبوعية عند وجود نت، والباك أوفلاين عند انقطاعه</string>
+    <string name="st_gmaps_title">خرائط وتوجيه قوقل (Google)</string>
+    <string name="st_gmaps_on">مفعّل</string>
+    <string name="st_gmaps_key_label">مفتاح Google Maps API</string>
+    <string name="st_gmaps_key_hint">AIza…</string>
+    <string name="st_gmaps_clear">حذف المفتاح</string>
+    <string name="st_gmaps_active_hint">مفعّل: خرائط قوقل، أسرع مسار بالزحمة الحية، وبحث أماكن قوقل شغالة الآن. وعند انقطاع النت يرجع تلقائياً لخرائط الأوفلاين.</string>
+    <string name="st_gmaps_empty_hint">اختياري: أضف مفتاح Google Cloud المجاني (Routes API و Places API و Map Tiles API) هنا أو الصقه بسهولة من جوالك عبر صفحة ربط عمري.</string>
 
     <string name="st_wake">كلمة «عمري»</string>
     <string name="st_six_times">6 مرات</string>

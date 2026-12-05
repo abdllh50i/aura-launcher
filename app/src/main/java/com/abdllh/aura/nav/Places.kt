@@ -155,14 +155,28 @@ object Places {
         }
     }
 
-    /** Photon's answer, ranked; null when it could not be reached. Off the main thread. */
+    /** Live online place search: official Google Places API (New) when configured, else Photon + Nominatim OSM Arabic. */
     private fun photonRanked(query: String, near: LatLon?, arabic: Boolean, current: () -> Boolean): List<Place>? {
-        val variants = listOfNotNull(query.trim(), ArabicQuery.latin(query)).distinct()
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        if (GoogleMapsApi.hasKey) {
+            val g = GoogleMapsApi.searchPlaces(trimmed, near, arabic)
+            if (!g.isNullOrEmpty()) return g
+        }
+        val variants = listOfNotNull(trimmed, ArabicQuery.latin(query)).distinct()
         val found = ArrayList<Place>()
         var failed = 0
         for (q in variants) {
             if (!current()) return null
             try { found += photon(q, near, arabic) } catch (_: Throwable) { failed++ }
+        }
+        // Supplement with live OpenStreetMap Nominatim Arabic search for freshly mapped Saudi places & businesses
+        if (current()) {
+            val nom = GoogleMapsApi.searchNominatim(trimmed, near, arabic)
+            if (nom.isNotEmpty()) {
+                found += nom
+                if (failed == variants.size) failed = 0
+            }
         }
         // the strong pull towards the car fills the list with local namesakes ("Jeddah Street" in Jubail): the
         // engine's best answers anywhere are asked for too, so a far city or airport is still at the list's end
@@ -170,7 +184,7 @@ object Places {
         if (near != null && failed < variants.size && current()) {
             try { wide = photon(variants[0], null, arabic, 3) } catch (_: Throwable) { }
         }
-        return if (failed == variants.size) null else rank(found, wide, query, variants.getOrNull(1), near)
+        return if (failed == variants.size && found.isEmpty()) null else rank(found, wide, query, variants.getOrNull(1), near)
     }
 
     /**

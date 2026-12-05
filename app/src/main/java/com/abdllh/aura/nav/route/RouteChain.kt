@@ -76,6 +76,19 @@ internal object RouteChain {
         }
     }
 
+    /** Fast off-route recalculation: requests 0 alternates for 2-3x faster rerouting while moving. */
+    fun reroute(from: LatLon, to: LatLon, heading: Double?, done: (Route?, String?) -> Unit) {
+        ask(RouteRequest(from, to, heading, alternates = 0, arabic = Locale.getDefault().language == "ar", avoidHaram = avoidHaramOn)) { a ->
+            val c = OfflineMaps.context
+            done(a.route, when {
+                a.route != null -> null
+                a.status == RouteAnswer.CANCELLED -> Router.NO_ANSWER_YET
+                a.status == RouteAnswer.NOT_HONOURED && c != null -> a.userMessage(c)
+                else -> a.message
+            })
+        }
+    }
+
     /** Main thread, and [done] on it, always once. */
     fun ask(req: RouteRequest, done: (RouteAnswer) -> Unit) {
         val c = OfflineMaps.context
@@ -124,6 +137,19 @@ internal object RouteChain {
                 it.roadIgnored = q.startRoad != null
                 it.haramInside = haramInside
                 NavNote.add("route by $engine")
+            }
+        }
+        if (online && com.abdllh.aura.nav.GoogleMapsApi.hasKey) {
+            val gRoutes = com.abdllh.aura.nav.GoogleMapsApi.computeRoutes(q)
+                .filter { r -> q.avoid.none { RingCheck.crosses(r.line.points, it) } }
+            if (gRoutes.isNotEmpty()) {
+                RouteGuard.note(c, "google: ${gRoutes.first().distance.toInt()} m, ${gRoutes.first().duration.toInt()} s (traffic)")
+                return RouteAnswer(RouteAnswer.OK, routes = gRoutes).also {
+                    it.engine = RouteAnswer.GOOGLE
+                    it.roadIgnored = q.startRoad != null
+                    it.haramInside = haramInside
+                    NavNote.add("route by ${RouteAnswer.GOOGLE}")
+                }
             }
         }
         if (!inside && online && others) theirs(osrm(c, q, "abroad"), RouteAnswer.OSRM)?.let { return it }

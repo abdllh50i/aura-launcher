@@ -82,6 +82,13 @@ object TileServer {
     /** The pack's places: a source of their own, a tile layer no other server has. */
     val placesUrl: String get() = "http://127.0.0.1:$port/p/{z}/{x}/{y}.pbf"
     val glyphsUrl: String get() = "http://127.0.0.1:$port/f/{fontstack}/{range}.pbf"
+    fun googleTilesUrl(dark: Boolean, arabic: Boolean): String =
+        "http://127.0.0.1:$port/g/${if (dark) "d" else "l"}/${if (arabic) "ar" else "en"}/{z}/{x}/{y}.png"
+
+    /** Small in-memory LRU cache for official Google 2D raster PNG tiles (~4 MB max). */
+    private val googleCache = object : java.util.LinkedHashMap<String, ByteArray>(96, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ByteArray>?): Boolean = size > 72
+    }
     /** OpenFreeMap has just failed (no internet, a stalled hotspot): what is outside the Kingdom comes from the pack for now. */
     val offline: Boolean get() = upstreamDown()
 
@@ -142,6 +149,7 @@ object TileServer {
             val out = s.getOutputStream()
             val fetchIt = when {
                 path.startsWith("/t/") -> tile(path, out)
+                path.startsWith("/g/") -> googleTile(path, out)
                 path.startsWith("/p/") -> { places(path, out); null }
                 path.startsWith("/f/") -> glyphs(path, out)
                 else -> { write(out, Reply(404, cache = false)); null }
@@ -186,17 +194,60 @@ object TileServer {
         if (z == null || x == null || y == null || z !in 0..22 || x !in 0 until (1 shl z) || y !in 0 until (1 shl z)) { write(out, Reply(404, cache = false)); return null }
         // (not stored twice: see MapStyle.afterLoad; without a date of expiry MapLibre has no reason to ask for it again)
         fun fromPack(): Reply? = PackTiles.base(z, x, y)?.let { if (it.isEmpty()) Reply(204, cache = false) else Reply(200, it, cache = false) }
-        if (PackTiles.present && KsaOutline.touchesTile(z, x, y)) fromPack()?.let { write(out, it); return null }
-        store?.let { st -> try { st.tile(TileMath.key(z, x, y)) } catch (_: Throwable) { null } }?.let {
-            write(out, if (it.isEmpty()) Reply(204) else Reply(200, it)); return null
+        val liveOnline = com.abdllh.aura.nav.GoogleMapsApi.liveMapOnline && !upstreamDown() &&
+            com.abdllh.aura.nav.offline.OfflineMaps.context?.let { com.abdllh.aura.nav.route.RouteChain.online(it) } == true
+        if (!liveOnline && PackTiles.present && KsaOutline.touchesTile(z, x, y)) fromPack()?.let { write(out, it); return null }
+        if (!liveOnline) {
+            store?.let { st -> try { st.tile(TileMath.key(z, x, y)) } catch (_: Throwable) { null } }?.let {
+                write(out, if (it.isEmpty()) Reply(204) else Reply(200, it)); return null
+            }
         }
-        val none = { fromPack() ?: Reply(503, cache = false) }
+        val none = { fromPack() ?: store?.let { st -> try { st.tile(TileMath.key(z, x, y)) } catch (_: Throwable) { null } }?.let { if (it.isEmpty()) Reply(204) else Reply(200, it) } ?: Reply(503, cache = false) }
         if (upstreamDown()) { write(out, none()); return null }
         return {
             val t = tileTemplate()
             if (t == null || upstreamDown()) write(out, none())
             else stream(t.replace("{z}", "$z").replace("{x}", "$x").replace("{y}", "$y"), out, none)
         }
+    }
+
+    /** /g/{d|l}/{ar|en}/{z}/{x}/{y}.png: official Google Map Tiles API when configured & online; 204 offline so offline vector tiles show seamlessly. */
+    private fun googleTile(path: String, out: OutputStream): (() -> Unit)? {
+        if (!com.abdllh.aura.nav.GoogleMapsApi.hasKey) { writePng(out, null); return null }
+        val p = path.removePrefix("/g/").removeSuffix(".png").split('/')
+        if (p.size != 5) { writePng(out, null); return null }
+        val dark = p[0] == "d"
+        val arabic = p[1] == "ar"
+        val z = p[2].toIntOrNull()
+        val x = p[3].toIntOrNull()
+        val y = p[4].toIntOrNull()
+        if (z == null || x == null || y == null || z !in 0..21) { writePng(out, null); return null }
+        val cacheKey = "${p[0]}_${p[1]}_$z/$x/$y"
+        synchronized(googleCache) { googleCache[cacheKey] }?.let { writePng(out, it); return null }
+        if (upstreamDown()) { writePng(out, null); return null }
+        return {
+            val data = com.abdllh.aura.nav.GoogleMapsApi.fetchMapTile(z, x, y, dark, arabic)
+            if (data != null && data.isNotEmpty()) {
+                synchronized(googleCache) { googleCache[cacheKey] = data }
+                writePng(out, data)
+            } else {
+                writePng(out, null)
+            }
+        }
+    }
+
+    private fun writePng(out: OutputStream, data: ByteArray?) {
+        val sb = StringBuilder()
+        if (data == null || data.isEmpty()) {
+            sb.append("HTTP/1.1 204 No Content\r\nContent-Length: 0\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
+            out.write(sb.toString().toByteArray(Charsets.US_ASCII))
+            out.flush()
+            return
+        }
+        sb.append("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: ${data.size}\r\nCache-Control: max-age=3600\r\nConnection: close\r\n\r\n")
+        out.write(sb.toString().toByteArray(Charsets.US_ASCII))
+        out.write(data)
+        out.flush()
     }
 
     /** /p/z/x/y.pbf: the pack's places, the only place they are; nothing here is an empty tile, the map draws without them. */

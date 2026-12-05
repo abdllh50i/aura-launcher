@@ -639,6 +639,21 @@ internal class BrowseCards(panel: MapsPanel) : MapsPart(panel) {
         afterStart()
     }
 
+    /** Launches Google Maps turn-by-turn navigation directly to the selected place when installed on the unit. */
+    private fun openInGoogleMaps() {
+        val p = selected ?: return
+        try {
+            val uri = android.net.Uri.parse("google.navigation:q=${p.pos.lat},${p.pos.lon}&mode=d")
+            val intent = android.content.Intent(android.content.Intent.ACTION_VIEW, uri).apply {
+                setPackage("com.google.android.apps.maps")
+                addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            startActivity(intent)
+        } catch (_: Throwable) {
+            panel.toast(getString(R.string.err_app_missing))
+        }
+    }
+
     /** A trip has started: from the card to the trip's panels. */
     private fun afterStart() {
         if (BuildConfig.DEBUG && simulate) NavSim.start(70.0)
@@ -805,6 +820,9 @@ internal class BrowseCards(panel: MapsPanel) : MapsPart(panel) {
         placeCard.onChoice = { i -> choose(i) }
         placeCard.go.setOnClickListener { go() }
         if (BuildConfig.DEBUG) placeCard.go.setOnLongClickListener { simulate = true; go(); true }
+        val gmapsInstalled = try { packageManager.getLaunchIntentForPackage("com.google.android.apps.maps") != null } catch (_: Throwable) { false }
+        placeCard.setGoogleMapsAvailable(gmapsInstalled)
+        placeCard.gmaps.setOnClickListener { openInGoogleMaps() }
         placeCard.retry.setOnClickListener { resetRouteRetry(); requestRoute() }
 
         phoneCard = FromPhoneCard(this).apply { visibility = View.GONE }

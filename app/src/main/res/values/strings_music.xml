@@ -37,6 +37,15 @@
     <string name="music_timing_auto">Auto-synced</string>
     <string name="music_timing_synced_val">Timing set (%1$s s)</string>
     <string name="music_timing_reset_btn">Reset</string>
+    <string name="music_tap_seek_title">Tap line to seek</string>
+    <string name="music_tap_seek_on">Jumps song to tapped line</string>
+    <string name="music_tap_seek_off">Syncs lyrics timing</string>
+    <string name="music_tap_seek_no_bt">Seek by lyric line works with Naghm, USB, or YouTube</string>
+    <string name="music_auto_listen_title">Auto-sync by listening</string>
+    <string name="music_auto_listen_on">Listens &amp; aligns drift automatically</string>
+    <string name="music_auto_listen_off">Off — tap or adjust manually</string>
+    <string name="music_auto_listen_listening">Listening to sync lyrics…</string>
+    <string name="music_auto_listen_locked">Auto-synced lyrics (%1$s s)</string>
     <string name="music_synced">Set</string>
     <string name="music_bt_lost">Bluetooth lost</string>
     <string name="music_tab_artists">Artists</string>

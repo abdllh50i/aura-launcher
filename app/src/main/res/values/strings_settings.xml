@@ -49,6 +49,15 @@
     <string name="st_lyrics_listen_sub">Sends car microphone audio to your server</string>
     <string name="st_saved">Saved</string>
     <string name="st_not_set">Not set</string>
+    <string name="st_live_map">Live updated map online</string>
+    <string name="st_live_map_sub">Uses fresh weekly map tiles when online, offline pack when offline</string>
+    <string name="st_gmaps_title">Google Maps &amp; Traffic</string>
+    <string name="st_gmaps_on">Active</string>
+    <string name="st_gmaps_key_label">Google Maps API Key</string>
+    <string name="st_gmaps_key_hint">AIza…</string>
+    <string name="st_gmaps_clear">Clear API Key</string>
+    <string name="st_gmaps_active_hint">Active: live Google Maps tiles, live traffic fastest routing, and Google Places search are enabled. Offline pack takes over automatically without internet.</string>
+    <string name="st_gmaps_empty_hint">Optional: add your free-tier Google Cloud Maps API key (Routes API, Places API New, Map Tiles API) here or paste it easily from your iPhone via Amri Link.</string>
 
     <string name="st_wake">Wake word</string>
     <string name="st_six_times">6 times</string>

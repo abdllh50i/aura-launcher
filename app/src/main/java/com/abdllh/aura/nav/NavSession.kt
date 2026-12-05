@@ -193,7 +193,7 @@ object NavSession {
         if (dest != null) TripMemory.beat(dest, l)
         // leaving the route ([OffRouteWatch]) while moving; retries back off while the car stays off it
         if (!off) rerouteStreak = 0
-        if (watch.leaving && speed > 5 && !rerouting && SystemClock.elapsedRealtime() >= nextRerouteAt) reroute(here, l)
+        if (watch.leaving && speed > 3 && !rerouting && SystemClock.elapsedRealtime() >= nextRerouteAt) reroute(here, l)
         // (while the assistant has the car's voice a prompt is not even looked at: the fix after it ends decides, with the
         // distance of that moment, so nothing is said late and nothing that has been passed is said at all. But a turn close
         // by does not wait for a wake nobody has spoken into: a bump must not cost the exit)
@@ -303,8 +303,9 @@ object NavSession {
     private fun reroute(here: LatLon, l: Location) {
         val dest = destination ?: return
         rerouting = true
-        // 8 s, 16 s, 32 s, then every 64 s while the car stays off the route
-        nextRerouteAt = SystemClock.elapsedRealtime() + (8_000L shl rerouteStreak.coerceAtMost(3))
+        // Fast smart rerouting backoff: 3.5 s, 6 s, 10 s, 16 s while off-route
+        val backoff = longArrayOf(3_500L, 6_000L, 10_000L, 16_000L)[rerouteStreak.coerceIn(0, 3)]
+        nextRerouteAt = SystemClock.elapsedRealtime() + backoff
         if (rerouteStreak == 0) { // once per detour
             say(if (ttsArabic) "جارٍ تحديث المسار" else "Rerouting")
             NavNote.add("left the route: ${watch.why}, ${(if (l.hasSpeed()) l.speed * 3.6f else 0f).toInt()} km/h")
@@ -312,13 +313,11 @@ object NavSession {
         rerouteStreak++
         changed()
         val t = trip
-        val moving = l.hasSpeed() && l.speed > 2f // a heading at walking pace is noise: it could pick the wrong road
-        val asked = SystemClock.elapsedRealtime()
-        Router.route(here, dest.pos, if (l.hasBearing() && moving) l.bearing.toDouble() else null) { nr, err ->
-            if (err != Router.NO_ANSWER_YET) com.abdllh.aura.diag.TripRecorder.route("reroute", SystemClock.elapsedRealtime() - asked, nr != null) // (only while it records)
-            if (t != trip) return@route // that trip has ended (or another one started)
+        val moving = l.hasSpeed() && l.speed > 1.5f // a heading at walking pace is noise: it could pick the wrong road
+        Router.reroute(here, dest.pos, if (l.hasBearing() && moving) l.bearing.toDouble() else null) { nr, err ->
+            if (t != trip) return@reroute // that trip has ended (or another one started)
             rerouting = false
-            if (state != State.NAVIGATING) return@route
+            if (state != State.NAVIGATING) return@reroute
             // (another asker took the engine: no answer yet, so a fix in a moment asks again, without the pause of a failure)
             if (err == Router.NO_ANSWER_YET) nextRerouteAt = SystemClock.elapsedRealtime() + NO_ANSWER_RETRY_MS
             if (nr != null) {

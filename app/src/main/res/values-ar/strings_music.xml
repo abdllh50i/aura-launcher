@@ -37,6 +37,15 @@
     <string name="music_timing_auto">متزامن تلقائياً</string>
     <string name="music_timing_synced_val">تم ضبط التوقيت (%1$s ث)</string>
     <string name="music_timing_reset_btn">تصفير</string>
+    <string name="music_tap_seek_title">الانتقال للسطر بالضغط</string>
+    <string name="music_tap_seek_on">يقدّم الأغنية لوقت السطر</string>
+    <string name="music_tap_seek_off">يضبط توقيت الكلمات</string>
+    <string name="music_tap_seek_no_bt">تقديم الأغنية بالسطر يعمل مع نغم أو USB أو يوتيوب</string>
+    <string name="music_auto_listen_title">ضبط التوقيت تلقائياً بالصوت</string>
+    <string name="music_auto_listen_on">تسمع الشاشة الأغنية وتضبط التأخير</string>
+    <string name="music_auto_listen_off">متوقف — اضبط يدوياً</string>
+    <string name="music_auto_listen_listening">تسمع الشاشة لضبط الكلمات…</string>
+    <string name="music_auto_listen_locked">تم ضبط التوقيت تلقائياً (%1$s ث)</string>
     <string name="music_synced">تم الضبط</string>
     <string name="music_bt_lost">انقطع البلوتوث</string>
     <string name="music_tab_artists">الفنانين</string>

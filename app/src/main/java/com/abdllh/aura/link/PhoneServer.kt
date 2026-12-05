@@ -456,6 +456,7 @@ object PhoneServer {
             p == "/v1/places" -> if (isGet) placesGet(c, r) else if (isPut) placesPut(c, r) else wrong(c)
             p == "/v1/remote" -> if (isPost) remote(c, r) else wrong(c)
             p == "/v1/notify" -> if (isPost) notifyPhone(c, r) else wrong(c)
+            p == "/v1/config" -> if (isGet) configGet(c, r) else if (isPost) configPost(c, r) else wrong(c)
             p == "/v1/diag" -> if (isGet) diag(c, r) else wrong(c)
             BuildConfig.DEBUG && p.startsWith("/debug/") && debugProp().isNotEmpty() -> debugRoute(c, r)
             else -> reply(c, 404, reason("not_found"))
@@ -508,6 +509,32 @@ object PhoneServer {
     private fun ping(c: Conn) {
         reply(c, 200, JSONObject().put("app", "AMRI").put("unit", Pairing.unit).put("name", Device.model)
             .put("version", BuildConfig.VERSION_NAME).put("proto", PROTO))
+    }
+
+    private fun configGet(c: Conn, r: Request) {
+        if (!needTokenOrGateway(c, r)) return
+        val g = com.abdllh.aura.nav.GoogleMapsApi
+        reply(c, 200, JSONObject()
+            .put("hasGoogleMapsKey", g.hasKey)
+            .put("maskedGoogleMapsKey", g.maskedKey)
+            .put("liveMapOnline", g.liveMapOnline))
+    }
+
+    private fun configPost(c: Conn, r: Request) {
+        if (!needTokenOrGateway(c, r)) return
+        val b = bodyOf(c, r) ?: return
+        val g = com.abdllh.aura.nav.GoogleMapsApi
+        if (b.has("googleMapsApiKey")) {
+            g.apiKey = b.optString("googleMapsApiKey", "").trim().take(128)
+        }
+        if (b.has("liveMapOnline")) {
+            g.liveMapOnline = b.optBoolean("liveMapOnline", true)
+        }
+        reply(c, 200, JSONObject()
+            .put("ok", true)
+            .put("hasGoogleMapsKey", g.hasKey)
+            .put("maskedGoogleMapsKey", g.maskedKey)
+            .put("liveMapOnline", g.liveMapOnline))
     }
 
     private fun pair(c: Conn, r: Request) {

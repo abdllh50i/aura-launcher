@@ -218,6 +218,8 @@ object LyricsSync {
     // ------------------------------------------------------------------------------------------ the microphone
     private var capturing = OFF
     private var own: Recorder? = null
+    /** True while LyricsSync owns or taps the microphone (used by [OnDeviceAudioSync] to avoid conflicts). */
+    val busyMic: Boolean get() = capturing != OFF
     /** A recording of our own that could not start (the microphone busy, refused): tried again 10 s later. */
     private var ownRetryAt = 0L
     private val tap: (ShortArray, Int, Int) -> Unit = { buf, n, rate -> feed(buf, n, rate) }

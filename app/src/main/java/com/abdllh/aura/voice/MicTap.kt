@@ -9,8 +9,15 @@ package com.abdllh.aura.voice
  */
 object MicTap {
     @Volatile var listener: ((ShortArray, Int, Int) -> Unit)? = null
+    /** Secondary low-overhead tap for on-device acoustic lyrics auto-sync (copies or aggregates immediately). */
+    @Volatile var autoSyncListener: ((ShortArray, Int, Int) -> Unit)? = null
 
     /** The assistant's microphone is recording now. */
     @Volatile var active = false
         internal set
+
+    fun dispatch(buf: ShortArray, n: Int, rate: Int) {
+        listener?.invoke(buf, n, rate)
+        autoSyncListener?.invoke(buf, n, rate)
+    }
 }

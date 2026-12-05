@@ -141,4 +141,28 @@ object Prayer {
     }
 
     private fun minutesTo(at: Long, now: Long) = ceil((at - now) / 60_000.0).toInt().coerceAtLeast(1)
+
+    /** True when the next prayer is close enough (<= 15 min) to highlight in warm amber beside the clock. */
+    fun soon(minutes: Int): Boolean = minutes in 1..15
+
+    /** Compact remaining-time text in Western digits for the clock badge (both Home and Strip). */
+    fun formatCountdown(minutes: Int, arabic: Boolean): String {
+        val clamped = minutes.coerceAtLeast(1)
+        val h = clamped / 60
+        val m = clamped % 60
+        return if (arabic) {
+            when {
+                clamped == 1 -> "بعد دقيقة"
+                h == 0 -> "بعد $m د"
+                m == 0 -> "بعد $h س"
+                else -> "بعد $h س $m د"
+            }
+        } else {
+            when {
+                h == 0 -> "in ${m}m"
+                m == 0 -> "in ${h}h"
+                else -> "in ${h}h ${m}m"
+            }
+        }
+    }
 }

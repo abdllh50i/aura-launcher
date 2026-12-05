@@ -92,7 +92,7 @@ open class RouteRequest(
         }
         append(',')
         location(to, "\"type\":\"break\",\"search_cutoff\":1000")
-        append("],\"costing\":\"auto\",\"costing_options\":{\"auto\":{\"top_speed\":160,\"use_distance\":0.5,\"use_tolls\":0.5,\"use_tracks\":0.0}},")
+        append("],\"costing\":\"auto\",\"costing_options\":{\"auto\":{\"top_speed\":160,\"use_distance\":0.0,\"use_highways\":0.85,\"use_tolls\":0.5,\"use_tracks\":0.0,\"maneuver_penalty\":10,\"service_penalty\":25}},")
         append("\"format\":\"osrm\",\"shape_format\":\"geojson\",\"alternates\":").append(alternates)
         append(",\"units\":\"kilometers\",\"language\":\"en-US\",\"turn_lanes\":true")
         if (avoid.isNotEmpty()) {

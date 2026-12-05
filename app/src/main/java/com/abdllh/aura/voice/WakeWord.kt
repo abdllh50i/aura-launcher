@@ -917,7 +917,7 @@ internal class MicLoop(
                 if (n < 0) { if (running) onError("mic read $n"); break }
                 if (n > 0 && running) {
                     sink.feed(buf, n)
-                    MicTap.listener?.invoke(buf, n, Features.RATE)
+                    MicTap.dispatch(buf, n, Features.RATE)
                 }
             }
         } catch (t: Throwable) {

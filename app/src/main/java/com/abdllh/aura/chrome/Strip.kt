@@ -3,7 +3,10 @@ package com.abdllh.aura.chrome
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffColorFilter
 import android.graphics.RectF
+import android.graphics.drawable.Drawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -37,12 +40,14 @@ internal class Strip(ctx: Context, onControls: () -> Unit, onNight: () -> Unit) 
         gravity = Gravity.RIGHT or Gravity.TOP
         textAlignment = TEXT_ALIGNMENT_GRAVITY
     }
+    val prayer = StripPrayer(ctx)
     val speed = StripSpeed(ctx)
 
     init {
         addView(status, at(0, 0, AFTER_ICONS, 48))
         addView(badge, at(AFTER_ICONS, 5, 30, 30))
         addView(speed, at(AFTER_ICONS, 2, 320, 36))
+        addView(prayer, at(PRAYER_X, 5, PRAYER_W, StripPrayer.H))
         addView(time, Type.stripTime.box(TIME_RIGHT - TIME_W, 0, TIME_W))
     }
 
@@ -56,7 +61,12 @@ internal class Strip(ctx: Context, onControls: () -> Unit, onNight: () -> Unit) 
 
     fun setTime(s: CharSequence) {
         if (s != time.text) time.text = s
+        val timeW = time.paint.measureText(s.toString())
+        val rightInStrip = (TIME_RIGHT - timeW - PRAYER_GAP).coerceIn(PRAYER_X + 160f, (TIME_RIGHT - 48).toFloat())
+        prayer.anchorRight(rightInStrip - PRAYER_X)
     }
+
+    fun setPrayer(name: String, countdown: String, soon: Boolean) = prayer.set(name, countdown, soon)
 
     override fun hasOverlappingRendering() = false
 
@@ -65,6 +75,9 @@ internal class Strip(ctx: Context, onControls: () -> Unit, onNight: () -> Unit) 
         const val AFTER_BADGE = 40f
         const val TIME_RIGHT = 1008
         const val TIME_W = 220
+        const val PRAYER_X = 480
+        const val PRAYER_W = 470
+        const val PRAYER_GAP = 14f
     }
 }
 
@@ -269,5 +282,130 @@ internal class StripSpeed(ctx: Context) : FrameLayout(ctx), Recolours {
     private companion object {
         const val AFTER_SIGN = 42f
         const val SAHER_GAP = 14f
+    }
+}
+
+/**
+ * Compact next-prayer capsule placed directly beside the strip clock on every non-Home screen:
+ * crescent glyph, prayer name and remaining countdown. Glows softly in warm amber within 15 minutes of prayer.
+ */
+internal class StripPrayer(ctx: Context) : View(ctx), Recolours {
+    private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1f }
+    private val nameP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        Fonts.tune(this)
+        typeface = Fonts.of(Type.stripTime)
+        textSize = 18f
+    }
+    private val sepP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        Fonts.tune(this)
+        typeface = Fonts.of(Type.stripTime)
+        textSize = 18f
+    }
+    private val remP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        Fonts.tune(this)
+        typeface = Fonts.of(Type.rowLabel)
+        textSize = 17f
+    }
+    private val icon: Drawable? = ctx.getDrawable(R.drawable.ic_prayer)?.mutate()
+    private val rect = RectF()
+    private var name = ""
+    private var remaining = ""
+    private var soon = false
+    private var rightX = 430f
+
+    fun set(prayerName: String, countdown: String, isSoon: Boolean) {
+        if (prayerName == name && countdown == remaining && isSoon == soon) return
+        name = prayerName
+        remaining = countdown
+        soon = isSoon
+        invalidate()
+    }
+
+    fun anchorRight(localRight: Float) {
+        if (kotlin.math.abs(localRight - rightX) < 1f) return
+        rightX = localRight
+        invalidate()
+    }
+
+    override fun onLook() = invalidate()
+
+    override fun hasOverlappingRendering() = false
+
+    override fun onDraw(c: Canvas) {
+        if (name.isEmpty() || remaining.isEmpty()) return
+        val arabic = Fonts.arabicUi
+        val iconSz = 14
+        val iconGap = 6f
+        val dotGap = 6f
+        val padH = 11f
+        val dot = "·"
+
+        val nameW = nameP.measureText(name)
+        val dotW = sepP.measureText(dot)
+        val remW = remP.measureText(remaining)
+        val contentW = iconSz + iconGap + nameW + dotGap + dotW + dotGap + remW
+        val pillW = (contentW + padH * 2f).coerceAtMost(rightX.coerceAtLeast(120f))
+        val left = (rightX - pillW).coerceAtLeast(0f)
+        val right = left + pillW
+
+        rect.set(left, 1f, right, (H - 1).toFloat())
+        val r = H / 2f
+        bg.color = if (soon) {
+            Palette.withAlpha(Palette.warn, if (Palette.dark) 0.16f else 0.14f)
+        } else {
+            Palette.fill
+        }
+        c.drawRoundRect(rect, r, r, bg)
+        border.color = if (soon) Palette.withAlpha(Palette.warn, 0.45f) else Palette.line
+        c.drawRoundRect(rect, r, r, border)
+
+        val accentColor = if (soon) Palette.warn else Palette.accentInk
+        nameP.color = Palette.ink
+        sepP.color = Palette.ink3
+        remP.color = if (soon) Palette.warn else Palette.ink2
+
+        val baseline = H / 2f + 0.34f * nameP.textSize
+        val icTop = (H - iconSz) / 2
+
+        if (arabic) {
+            var x = right - padH
+            val icLeft = (x - iconSz).toInt()
+            icon?.let {
+                it.colorFilter = PorterDuffColorFilter(accentColor, PorterDuff.Mode.SRC_IN)
+                it.setBounds(icLeft, icTop, icLeft + iconSz, icTop + iconSz)
+                it.draw(c)
+            }
+            x -= (iconSz + iconGap)
+            nameP.textAlign = Paint.Align.RIGHT
+            c.drawText(name, x, baseline, nameP)
+            x -= (nameW + dotGap)
+            sepP.textAlign = Paint.Align.RIGHT
+            c.drawText(dot, x, baseline, sepP)
+            x -= (dotW + dotGap)
+            remP.textAlign = Paint.Align.RIGHT
+            c.drawText(remaining, x, baseline, remP)
+        } else {
+            var x = left + padH
+            val icLeft = x.toInt()
+            icon?.let {
+                it.colorFilter = PorterDuffColorFilter(accentColor, PorterDuff.Mode.SRC_IN)
+                it.setBounds(icLeft, icTop, icLeft + iconSz, icTop + iconSz)
+                it.draw(c)
+            }
+            x += iconSz + iconGap
+            nameP.textAlign = Paint.Align.LEFT
+            c.drawText(name, x, baseline, nameP)
+            x += nameW + dotGap
+            sepP.textAlign = Paint.Align.LEFT
+            c.drawText(dot, x, baseline, sepP)
+            x += dotW + dotGap
+            remP.textAlign = Paint.Align.LEFT
+            c.drawText(remaining, x, baseline, remP)
+        }
+    }
+
+    companion object {
+        const val H = 30
     }
 }

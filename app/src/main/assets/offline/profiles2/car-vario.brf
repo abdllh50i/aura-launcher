@@ -231,11 +231,18 @@ assign town_penalty
      switch estimated_town_class=5  14
      switch estimated_town_class=6  16 99 0
 
+assign shortcut_penalty =
+  switch highway=service 2.5
+  switch isresidentialorliving 0.8
+  switch highway=unclassified 0.35
+  0
+
 assign costfactor =
   if ( equal maxspeed 0 ) then 10000
   else if is_avoided_toll_road then 10000
   else if is_avoided_motorway then 10
   else min 9999
+  add shortcut_penalty
   add town_penalty
   add no_forest_penalty
   add no_river_penalty

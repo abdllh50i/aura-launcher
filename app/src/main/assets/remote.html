@@ -125,6 +125,17 @@ button.danger { background: transparent; color: var(--bad); border: 1px solid va
   </div>
 </section>
 
+<section id="gmapsBox" class="hidden">
+  <h2>خرائط قوقل (اختياري)</h2>
+  <div class="card">
+    <div class="note" id="gmapsState" style="margin:0 0 8px">لخرائط وتوجيه قوقل بالزحمة الحية الصق مفتاح Google Maps API هنا.</div>
+    <div class="row">
+      <input id="gmapsKey" autocomplete="off" autocapitalize="off" autocorrect="off" placeholder="AIza…" aria-label="مفتاح قوقل ماب">
+      <button id="gmapsSave" class="primary" style="flex:0 0 96px">حفظ</button>
+    </div>
+  </div>
+</section>
+
 <script>
 "use strict";
 // AMRI Link v2, the web remote. What the status line says comes from the unit's own answers and events, nothing else:
@@ -469,10 +480,35 @@ function start() {
       onNav(s.json.nav);
       onMusic(s.json.music);
       refreshPlaces();
+      refreshGmaps();
       stream();
     });
   });
 }
+
+function refreshGmaps() {
+  $("gmapsBox").classList.remove("hidden");
+  call("GET", "/v1/config").then(function (r) {
+    if (r.status === 200 && r.json) {
+      $("gmapsState").textContent = r.json.hasGoogleMapsKey
+        ? ("مفعّل (" + r.json.maskedGoogleMapsKey + ") — اتركه فارغاً واضغط حفظ لحذفه")
+        : "لخرائط وتوجيه قوقل بالزحمة الحية الصق مفتاح Google Maps API هنا.";
+    }
+  });
+}
+
+$("gmapsSave").addEventListener("click", function () {
+  var k = $("gmapsKey").value.trim();
+  call("POST", "/v1/config", {googleMapsApiKey: k}).then(function (r) {
+    if (r.status === 200) {
+      $("gmapsKey").value = "";
+      say(r.json.hasGoogleMapsKey ? "تم حفظ مفتاح خرائط قوقل" : "تم حذف مفتاح خرائط قوقل", null, "ok");
+      refreshGmaps();
+    } else {
+      say("تعذر حفظ المفتاح", r.json && r.json.reason, "warn");
+    }
+  });
+});
 
 $("send").addEventListener("click", submit);
 $("box").addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); submit(); } });

@@ -167,8 +167,8 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
      * and per-song offsets sync 1:1 between iPhone Naghm and the car screen.
      */
     private val lyricsShift: Long get() = when {
-        !bt || lyricsSong?.bt != true -> 0L
-        else -> lyricsOffset - BtMusic.effectiveDelayMs
+        bt && lyricsSong?.bt == true -> lyricsOffset - BtMusic.effectiveDelayMs
+        else -> lyricsOffset
     }
     /** A line just tapped on Naghm's song stays lit until its sound, which comes the delay later, catches up. */
     private var tapLitMs = 0L
@@ -299,6 +299,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         if (Lyrics.onTimed === timedListener) Lyrics.onTimed = null
         if (LyricsSync.onStatus === syncStatus) LyricsSync.onStatus = null
         LyricsSync.end()
+        OnDeviceAudioSync.end()
         lyricsView.removeCallbacks(lyricsRetry)
         lyricsView.removeCallbacks(lyricsLoading)
         lyricsView.removeCallbacks(naghmWaitFallback)
@@ -731,6 +732,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         if (s?.key == lyricsKey && lyricsKey != null) return
         // another song: what listened to the one before stops (its timing goes on being made, and is kept)
         LyricsSync.end()
+        OnDeviceAudioSync.end()
         lyrics { it.note(null) }
         lyricsKey = s?.key
         lyricsSong = s
@@ -830,7 +832,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
                     val keepPrev = same && lyricsOffset != 0L && r.offsetMs == 0L
                     if (!keepPrev) {
                         val s0 = lyricsSong
-                        lyricsOffset = if (s0?.bt == true) {
+                        lyricsOffset = if (s0 != null) {
                             if (r.offsetMs != 0L) r.offsetMs else Lyrics.savedOffset(this, s0.title, s0.artist)
                         } else 0L
                     }
@@ -846,6 +848,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
                 lyricsShown = key
                 lyrics { it.needSync = unknown; it.at(at) }
                 listenFor(r)
+                startAutoAudioSync(r, force = false)
                 if (r.synced && lyricsSong?.bt == true) offerDelayHint()
                 if (fullWaits) { fullWaits = false; showFull(true, remember = false) }
             }
@@ -938,9 +941,10 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
             holdSeek(l.ms)
             lyrics { it.at(l.ms) }
         } else if (bt && BtMusic.canSeek) {
-            if (!BtMusic.playing) {
-                BtMusic.seekTo(l.ms - lyricsOffset)
-                BtMusic.control(BtMusic.PLAY)
+            if (lyricsTapSeek || !BtMusic.playing) {
+                val targetSongMs = (l.ms - lyricsOffset).coerceAtLeast(0L)
+                BtMusic.seekTo(targetSongMs)
+                if (!BtMusic.playing) BtMusic.control(BtMusic.PLAY)
                 tapLitMs = l.ms
                 tapLitUntil = SystemClock.uptimeMillis() + BtMusic.effectiveDelayMs + TAP_LIT_SLACK_MS
                 lyrics { it.needSync = false; it.at(l.ms) }
@@ -958,6 +962,10 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
                 applySongOffset(s, r, newOffset, notifyPhone = true, showSnack = true)
             }
         } else if (bt) {
+            if (lyricsTapSeek) {
+                Snack.show(this, R.string.music_tap_seek_no_bt, aboveDp = snackAbove)
+                return
+            }
             val target = l.ms + TAP_REACTION_MS
             val s = lyricsSong
             val r = lyricsResult
@@ -1205,17 +1213,79 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
     internal val lyricsAreOff: Boolean get() = lyricsOff
     /** Off is for a song, and with none to be had for this one there is nothing to turn off. */
     internal val lyricsCanGoOff: Boolean get() = lyricsSong != null && (lyricsOff || lyricsResult != null)
-    /** Quick timing controls in MoreSheet: available on any Bluetooth/Naghm song with synced lyrics. */
-    internal val lyricsCanAdjustTiming: Boolean get() = bt && fullLyricsOk && lyricsResult?.synced == true
+    /** Quick timing controls in MoreSheet: available on any song with synced lyrics (BT, Naghm, YouTube, USB). */
+    internal val lyricsCanAdjustTiming: Boolean get() = fullLyricsOk && lyricsResult?.synced == true
     internal val lyricsTimingSub: String get() =
         if (lyricsOffset == 0L) getString(R.string.music_timing_auto)
         else "${formatSignedSec(lyricsOffset)} s"
     internal val lyricsHasOffset: Boolean get() = lyricsOffset != 0L
+    internal val lyricsTapSeek: Boolean get() = Prefs.raw.getBoolean(PREF_TAP_SEEK, false)
+    internal val lyricsAutoListen: Boolean get() = Prefs.raw.getBoolean(PREF_AUTO_LISTEN, true)
+
+    internal fun setLyricsTapSeek(on: Boolean) {
+        Prefs.raw.edit().putBoolean(PREF_TAP_SEEK, on).apply()
+        moreSheet?.takeIf { it.isOpen }?.refresh()
+    }
+
+    internal fun setLyricsAutoListen(on: Boolean) {
+        Prefs.raw.edit().putBoolean(PREF_AUTO_LISTEN, on).apply()
+        if (on) {
+            lyricsResult?.let { startAutoAudioSync(it, force = true) }
+        } else {
+            stopAutoAudioSync()
+        }
+        moreSheet?.takeIf { it.isOpen }?.refresh()
+    }
+
+    private fun startAutoAudioSync(r: Lyrics.Result, force: Boolean = false) {
+        val s = lyricsSong
+        if (!lyricsAutoListen || s == null || !r.synced || r.instrumental || lyricsOff) {
+            OnDeviceAudioSync.end()
+            return
+        }
+        // Skip songs already manually offset unless the user explicitly re-enabled auto-listen
+        if (!force && lyricsOffset != 0L) return
+        // Skip tracks already audio-aligned by Naghm Cloud
+        if (LyricsAutoSyncMath.isAlreadyAudioAligned(r.source)) return
+
+        val heardPos: () -> Long? = {
+            if (isGone || lyricsKey != s.key) null
+            else when {
+                s.bt -> if (bt && BtMusic.connected && BtMusic.playing && BtMusic.positionKnown && BtMusic.title == s.title)
+                    (BtMusic.positionMs() - BtMusic.effectiveDelayMs).coerceAtLeast(0L) else null
+                s.track != null -> if (src == Src.LOCAL && Player.playing && Player.current?.id == s.track.id) Player.position() else null
+                else -> if (yt && ytPlaying) MediaMonitor.appPosition(YtMusic.players) else null
+            }
+        }
+        OnDeviceAudioSync.begin(
+            ctx = this,
+            key = s.key,
+            result = r,
+            currentOffset = { lyricsOffset },
+            heardPosMs = heardPos,
+            onLocked = { detectedOffset ->
+                if (!isGone && lyricsKey == s.key && lyricsResult === r) {
+                    applySongOffset(s, r, detectedOffset, notifyPhone = isNaghmSong(s), showSnack = false)
+                    Snack.show(this, getString(R.string.music_auto_listen_locked, formatSignedSec(detectedOffset)), aboveDp = snackAbove)
+                }
+            },
+            onListeningChanged = { listening ->
+                if (!isGone && !LyricsSync.busyMic) {
+                    lyrics { it.note(if (listening) getString(R.string.music_auto_listen_listening) else null, R.drawable.ic_mic) }
+                }
+            }
+        )
+    }
+
+    private fun stopAutoAudioSync() {
+        OnDeviceAudioSync.end()
+        if (!LyricsSync.busyMic) lyrics { it.note(null) }
+    }
 
     internal fun nudgeLyricsOffset(deltaMs: Long) {
         val s = lyricsSong ?: return
         val r = lyricsResult ?: return
-        if (!bt || !r.synced) return
+        if (!r.synced) return
         val next = (lyricsOffset + deltaMs).coerceIn(-15_000L, 15_000L)
         applySongOffset(s, r, next, notifyPhone = isNaghmSong(s), showSnack = false)
     }
@@ -1223,7 +1293,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
     internal fun resetLyricsOffset() {
         val s = lyricsSong ?: return
         val r = lyricsResult ?: return
-        if (!bt || !r.synced) return
+        if (!r.synced) return
         applySongOffset(s, r, 0L, notifyPhone = isNaghmSong(s), showSnack = true)
     }
 
@@ -2166,6 +2236,8 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         /** A tapped line stays lit this much past the delay (Naghm's word that it moved takes a moment over the air). */
         private const val TAP_LIT_SLACK_MS = 400L
         private const val DELAY_HINT_KEY = "btDelayHinted"
+        private const val PREF_TAP_SEEK = "lyricsTapSeek"
+        private const val PREF_AUTO_LISTEN = "lyricsAutoListen"
 
         /** The cover beside the lyrics, and the big one with no lyrics. */
         private const val COVER = 232
