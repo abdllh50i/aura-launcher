@@ -36,9 +36,9 @@ import kotlin.math.sqrt
  * Any set of blocks then gives a lag curve: all of them, the even ones, the odd ones. The noise of a curve comes from
  * Bartlett's formula (the feature's and the template's own autocorrelation), so every lag reads as a z-score.
  *
- * The decision ([Detector.decide]): a new offset only when the peak of all blocks is far above the noise, alone (no
- * other peak near its height more than 0.4 s away), clearly above the current offset, at least [Params.minMoveMs] from
- * it, and the even blocks and the odd blocks each find it again on their own. The current offset is confirmed when
+ * The decision ([Detector.decide]): a new offset only when the peak of all blocks is far above the noise (more so for a
+ * far move), alone (no other peak near its height more than 0.4 s away), clearly above the current offset, at least
+ * [Params.minMoveMs] from it, and the even blocks and the odd blocks each find it again on their own. The current offset is confirmed when
  * the peak lies within [Params.minMoveMs] of it on the same terms. Nothing here keeps or sends any sound: the frames'
  * numbers are dropped as their block is summed.
  *
@@ -72,6 +72,10 @@ object LyricsAutoSyncMath {
         val agreeMs: Double = 200.0,
         val minMoveMs: Double = 250.0,
         val zConfirm: Double = 5.0,
+        /** A far move needs up to this much more z: from [farFromMs] away, all of it [farSpanMs] further. */
+        val zFar: Double = 1.5,
+        val farFromMs: Double = 1000.0,
+        val farSpanMs: Double = 5000.0,
         val wOnset: Double = 0.7,
         val smooth: Int = 5,
         val lrcSigmaMs: Double = 150.0,
@@ -523,7 +527,8 @@ object LyricsAutoSyncMath {
                 return if (ev.zBest >= p.zConfirm && agree && sep >= p.zSep) d(Kind.RIGHT, "confirmed")
                 else d(Kind.NONE, "near the current")
             }
-            if (ev.zBest < p.zLock) return d(Kind.NONE, "weak")
+            val need = p.zLock + p.zFar * ((move - p.farFromMs) / p.farSpanMs).coerceIn(0.0, 1.0)
+            if (ev.zBest < need) return d(Kind.NONE, "weak")
             if (sep < p.zSep) return d(Kind.NONE, "second peak")
             if (ev.zBest - ev.zCur < p.zGain) return d(Kind.NONE, "no gain")
             if (!agree) return d(Kind.NONE, "halves disagree")
@@ -563,8 +568,7 @@ object LyricsAutoSyncMath {
         /** PCM waiting for the worker (the microphone's thread only copies). */
         private var pending = ShortArray(RATE * 4)
         private var pendingN = 0
-        /** Samples of this stretch handed to the front end, and fed (pending included). */
-        private var processed = 0L
+        /** Samples fed in this stretch (pending included). */
         private var fedTotal = 0L
         /** This stretch's clock: (sample, heard ms) of each poll. */
         private val polls = ArrayList<Pair<Long, Long>>()
@@ -614,7 +618,6 @@ object LyricsAutoSyncMath {
                 if (!b.isNaN()) lastB = b
                 pendingN = 0
                 fedTotal = 0
-                processed = 0
                 polls.clear()
             }
             front = Front(p)
@@ -681,7 +684,6 @@ object LyricsAutoSyncMath {
             }
             for (i in 0 until n) { val v = chunk[i].toDouble(); sumSq += v * v }
             sumN += n
-            processed += n
             return closed
         }
 

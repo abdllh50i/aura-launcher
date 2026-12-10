@@ -66,8 +66,6 @@ object OnDeviceAudioSync {
         var stretches = 0
         var modes = LinkedHashSet<String>()
         var endedBy = ""
-        var applied: Long? = null
-        var undone = false
         /** The decision's moments: (heard s, best ms, z) after each block. */
         val timeline = ArrayList<DoubleArray>()
     }
@@ -137,7 +135,7 @@ object OnDeviceAudioSync {
         main.post { s.onListeningChanged(false) }
     }
 
-    /** The session of [key] (the screen's song) and that it decided [applied] and the owner took it back. */
+    /** The owner took back what the last session of [key] (the screen's song) applied (its summary says so). */
     fun noteUndone(key: String) {
         val c = appCtx ?: return
         worker.execute { markUndone(c, key) }
@@ -431,8 +429,6 @@ object OnDeviceAudioSync {
         val tl = JSONArray()
         for (t in s.timeline) tl.put(JSONArray().put(round1(t[0])).put(Math.round(t[1])).put(round1(t[2])))
         o.put("timeline", tl)
-        s.applied?.let { o.put("applied", it) }
-        if (s.undone) o.put("undone", true)
         return o
     }
 

@@ -19,9 +19,9 @@ Pearson's r of the feature with the template moved by that lag (and of the rise 
 gives a lag curve in O(lags): all of them, the even ones, the odd ones. The curve's noise comes from Bartlett's
 formula (the feature's and the template's own autocorrelation), so every lag reads as a z-score.
 
-The decision: a new offset only when the peak of all blocks is far above the noise, alone (no other peak near its
-height more than 0.4 s away), clearly above the current offset, at least min_move from it, and the even blocks and
-the odd blocks, each on their own, peak within agree_ms of it with a z of their own. The current offset is confirmed
+The decision: a new offset only when the peak of all blocks is far above the noise (more so for a far move), alone (no
+other peak near its height more than 0.4 s away), clearly above the current offset, at least min_move from it, and the
+even blocks and the odd blocks, each on their own, peak within agree_ms of it with a z of their own. The current offset is confirmed
 (and listening stops) when the peak is within min_move of it on the same terms.
 """
 import math
@@ -40,6 +40,7 @@ DEFAULT = dict(
     lo_hz=300.0, hi_hz=3400.0, ht=12, hf=4, thr_db=2.0, norm_frames=500,
     max_lag_ms=8000, min_blocks=4, max_listen_s=150.0,
     z_lock=6.0, z_sep=1.5, z_gain=3.0, z_half=3.0, agree_ms=200, min_move_ms=250, z_confirm=5.0,
+    z_far=1.5, far_from_ms=1000.0, far_span_ms=5000.0,
     w_onset=0.7, smooth=5, lrc_sigma_ms=150, word_sigma_ms=60, word_weight=0.5,
 )
 
@@ -346,7 +347,9 @@ class Detector:
             if ev["z_best"] >= p["z_confirm"] and agree and sep >= p["z_sep"]:
                 return "right", "confirmed", ev
             return None, "near the current", ev
-        if ev["z_best"] < p["z_lock"]:
+        # (a far move needs more: up to z_far more from far_from_ms to far_from_ms + far_span_ms away)
+        need = p["z_lock"] + p["z_far"] * min(max((move - p["far_from_ms"]) / p["far_span_ms"], 0.0), 1.0)
+        if ev["z_best"] < need:
             return None, "weak", ev
         if sep < p["z_sep"]:
             return None, "second peak", ev

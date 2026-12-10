@@ -1,109 +1,255 @@
 package com.abdllh.aura.music
 
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.min
 import kotlin.math.sin
 
+/**
+ * The on-device timing by listening (beta 11, [LyricsAutoSyncMath]): the voice feature on made-up signals, the
+ * templates, the matcher on known offsets end to end, the two halves' agreement, and that an offset that is already
+ * right is left alone. (The harness's cabin renderings: tools/autosync and AutoSyncHarnessTest.)
+ */
 class OnDeviceAudioSyncTest {
+    private val rate = LyricsAutoSyncMath.RATE
 
-    private fun sampleLyrics(): List<Lyrics.Line> = listOf(
-        Lyrics.Line(ms = 3_000L, text = "أول سطر في الأغنية", endMs = 5_800L),
-        Lyrics.Line(ms = 8_000L, text = "ثاني سطر بعد وقفة موسيقية", endMs = 10_600L),
-        Lyrics.Line(ms = 13_500L, text = "ثالث سطر بصوت واضح", endMs = 16_000L),
-        Lyrics.Line(ms = 19_000L, text = "رابع سطر يكمل اللحن", endMs = 21_800L),
-        Lyrics.Line(ms = 24_500L, text = "خامس سطر في المقطع", endMs = 27_200L)
-    )
+    // ------------------------------------------------------------------------------------------ the front end
+    @Test
+    fun fftMatchesAPlainDft() {
+        val n = 64
+        val fft = LyricsAutoSyncMath.Fft(n)
+        val x = DoubleArray(n) { sin(0.37 * it) + 0.5 * cos(1.9 * it + 0.2) }
+        val re = x.copyOf()
+        val im = DoubleArray(n)
+        fft.run(re, im)
+        for (k in 0 until n) {
+            var r = 0.0
+            var i = 0.0
+            for (t in 0 until n) { r += x[t] * cos(-2 * PI * k * t / n); i += x[t] * sin(-2 * PI * k * t / n) }
+            assertEquals(r, re[k], 1e-9)
+            assertEquals(i, im[k], 1e-9)
+        }
+    }
 
-    /**
-     * Synthesizes 16 kHz mono car-cabin PCM containing steady low-frequency engine rumble (110 Hz)
-     * plus 950 Hz vocal formant singing during each lyric line shifted by [actualDriftMs]:
-     *   - positive [actualDriftMs]: singing happens EARLIER than LRC timestamps (lyrics are LATE -> need +offset).
-     *   - negative [actualDriftMs]: singing happens LATER than LRC timestamps (lyrics are EARLY -> need -offset).
-     */
-    private fun synthesizeCabinAudio(
-        lines: List<Lyrics.Line>,
-        startMs: Long,
-        durationMs: Long,
-        actualDriftMs: Long
-    ): Pair<Long, FloatArray> {
-        val rate = 16_000
-        val tracker = LyricsAutoSyncMath.VocalEnvelopeTracker(rate)
-        val chunkSamples = rate / 10 // 100ms chunks
-        val buf = ShortArray(chunkSamples)
-        var tMs = startMs
-        var sampleIdx = 0L
-        while (tMs < startMs + durationMs) {
-            val lyricTimeMs = tMs + actualDriftMs
-            val singing = lines.any { lyricTimeMs in it.ms..it.endMs }
-            for (i in 0 until chunkSamples) {
-                val sec = (sampleIdx + i).toDouble() / rate
-                // Steady 110 Hz engine/AC rumble (~-26 dBFS)
-                var v = 0.05 * sin(2.0 * PI * 110.0 * sec)
-                // Singing formants (780 Hz + 1450 Hz) when vocalist sings
-                if (singing) {
-                    v += 0.24 * sin(2.0 * PI * 780.0 * sec) + 0.14 * sin(2.0 * PI * 1450.0 * sec)
+    private fun voxMean(pcm: ShortArray): Double {
+        val front = LyricsAutoSyncMath.Front()
+        val out = ArrayList<Double>()
+        front.feed(pcm, 0, pcm.size) { out.add(it) }
+        val mid = out.subList(15, out.size - 15)
+        return mid.average()
+    }
+
+    private fun shorts(seconds: Double, f: (Double) -> Double): ShortArray {
+        var seed = 99L
+        return ShortArray((seconds * rate).toInt()) { i ->
+            seed = (seed * 1103515245L + 12345L) and 0x7FFFFFFFL
+            val noise = 0.003 * ((seed.toDouble() / 0x7FFFFFFF) * 2 - 1)
+            (Math.rint((f(i.toDouble() / rate) + noise) * 32767.0)).coerceIn(-32768.0, 32767.0).toInt().toShort()
+        }
+    }
+
+    @Test
+    fun voiceFeatureFollowsAMovingPitchNotAHeldChordOrDrums() {
+        val steady = shorts(3.0) { t -> 0.05 * (sin(2 * PI * 220 * t) + sin(2 * PI * 277 * t) + sin(2 * PI * 330 * t)) }
+        val pitches = doubleArrayOf(180.0, 220.0, 200.0, 240.0, 190.0, 230.0, 210.0, 250.0, 185.0, 225.0)
+        var ph = 0.0
+        val sung = shorts(3.0) { t ->
+            val f = pitches[(t / 0.3).toInt() % pitches.size] * (1 + 0.01 * sin(2 * PI * 5.5 * t))
+            ph += 2 * PI * f / rate
+            val env = min(1.0, (t % 0.3) / 0.03) * min(1.0, (0.3 - t % 0.3) / 0.05)
+            var v = 0.0
+            for (h in 1..8) v += 0.06 / h * sin(h * ph)
+            v * env
+        }
+        val clicks = shorts(3.0) { t -> val k = (t * rate).toInt() % 4000; if (k < 40) 0.3 * (1 - k / 40.0) else 0.0 }
+        val vs = voxMean(steady)
+        val vg = voxMean(sung)
+        val vc = voxMean(clicks)
+        assertTrue("singing $vg vs held chord $vs", vg > 1.6 * vs)
+        assertTrue("singing $vg vs clicks $vc", vg > 1.6 * vc)
+    }
+
+    // ------------------------------------------------------------------------------------------ the templates
+    @Test
+    fun anLrcLineIsSungAtItsStartAndUnknownAfter() {
+        val lines = listOf(Lyrics.Line(10_000L, "first"), Lyrics.Line(16_000L, "second"), Lyrics.Line(25_000L, ""),
+            Lyrics.Line(30_000L, "third"))
+        val t = LyricsAutoSyncMath.templates(lines, 0.0, 2000)
+        fun at(ms: Int) = ms / 20
+        // before the first line: known, not sung
+        assertEquals(1.0, t.known[at(5_000)], 0.0); assertEquals(0.0, t.mask[at(5_000)], 0.0)
+        // its first 1.2 s: sung
+        assertEquals(1.0, t.mask[at(10_500)], 0.0); assertEquals(1.0, t.known[at(10_500)], 0.0)
+        // later in the line: the LRC does not say
+        assertEquals(0.0, t.known[at(13_000)], 0.0)
+        // just before the second line (6 s after the first): not sung
+        assertEquals(1.0, t.known[at(15_700)], 0.0); assertEquals(0.0, t.mask[at(15_700)], 0.0)
+        // after the blank stamp until the third line: not sung
+        assertEquals(1.0, t.known[at(27_000)], 0.0); assertEquals(0.0, t.mask[at(27_000)], 0.0)
+        // a bump at each sung start, none at the blank one
+        assertTrue(t.onsets[at(16_000)] > 0.9)
+        assertTrue(t.onsets[at(25_000)] < 0.01)
+    }
+
+    @Test
+    fun wordTimedLinesAreKnownEverywhere() {
+        val lines = listOf(
+            Lyrics.Line(10_000L, "a b", longArrayOf(10_000L, 10_600L), longArrayOf(10_400L, 11_300L)),
+            Lyrics.Line(14_000L, "c d", longArrayOf(14_000L, 14_500L), longArrayOf(14_400L, 15_000L)))
+        val t = LyricsAutoSyncMath.templates(lines, 0.0, 1000)
+        assertTrue(t.known.all { it == 1.0 })
+        assertEquals(1.0, t.mask[10_200 / 20], 0.0)
+        assertEquals(0.0, t.mask[10_500 / 20], 0.0)   // between the two words
+        assertEquals(1.0, t.mask[11_000 / 20], 0.0)
+        assertEquals(0.0, t.mask[12_500 / 20], 0.0)   // between the lines
+    }
+
+    // ------------------------------------------------------------------------------------------ end to end
+    /** Sung stretches of a made-up song (ms on the song's clock): irregular lines and gaps. */
+    private val sungAt: List<Pair<Long, Long>> = run {
+        val out = ArrayList<Pair<Long, Long>>()
+        var t = 6_000L
+        val lens = longArrayOf(2600, 3100, 2200, 3400, 2800, 1900, 3000, 2500, 3300, 2100, 2700, 3200)
+        val gaps = longArrayOf(900, 1500, 700, 1200, 2600, 800, 1100, 1900, 600, 1400, 1000, 4200)
+        var k = 0
+        while (t < 115_000L) {
+            out.add(t to t + lens[k % lens.size])
+            t += lens[k % lens.size] + gaps[k % gaps.size]
+            k++
+        }
+        out
+    }
+
+    /** What the cabin's microphone hears of it: held chords, the engine, noise, and a voice moving from note to note. */
+    private fun cabinSong(seconds: Int, singing: Boolean): ShortArray {
+        var seed = 7L
+        var ph = 0.0
+        val notes = doubleArrayOf(196.0, 220.0, 247.0, 208.0, 233.0, 185.0, 262.0, 214.0)
+        val chords = arrayOf(doubleArrayOf(131.0, 165.0, 196.0), doubleArrayOf(147.0, 175.0, 220.0), doubleArrayOf(123.0, 156.0, 185.0))
+        return ShortArray(seconds * rate) { i ->
+            val t = i.toDouble() / rate
+            val ms = (t * 1000).toLong()
+            val ch = chords[(t / 4).toInt() % chords.size]
+            var v = 0.0
+            for (f in ch) { v += 0.03 * sin(2 * PI * f * t); v += 0.012 * sin(2 * PI * 2 * f * t) }
+            v += 0.08 * sin(2 * PI * 90 * t)
+            seed = (seed * 1103515245L + 12345L) and 0x7FFFFFFFL
+            v += 0.01 * ((seed.toDouble() / 0x7FFFFFFF) * 2 - 1)
+            if (singing) {
+                val line = sungAt.firstOrNull { ms >= it.first && ms < it.second }
+                if (line != null) {
+                    val u = (ms - line.first) / 1000.0
+                    val f = notes[((ms - line.first) / 280 + line.first / 1000).toInt() % notes.size] * (1 + 0.012 * sin(2 * PI * 5.5 * u))
+                    ph += 2 * PI * f / rate
+                    val syl = (ms - line.first) % 280 / 1000.0
+                    val env = min(1.0, syl / 0.03) * min(1.0, (0.28 - syl) / 0.05)
+                    for (h in 1..8) v += 0.035 / h * sin(h * ph) * env
                 }
-                buf[i] = (v.coerceIn(-0.98, 0.98) * 32767.0).toInt().toShort()
             }
-            tracker.feed(buf, chunkSamples, tMs)
-            sampleIdx += chunkSamples
-            tMs += 100L
+            Math.rint(v * 32767.0).coerceIn(-32768.0, 32767.0).toInt().toShort()
         }
-        return tracker.snapshot()
     }
 
-    @Test
-    fun detectsLateLyricsEvenWithEngineRumble() {
-        val lines = sampleLyrics()
-        val (winStart, env) = synthesizeCabinAudio(lines, startMs = 0L, durationMs = 24_000L, actualDriftMs = +2_400L)
-        val est = LyricsAutoSyncMath.estimateOffset(winStart, env, lines, currentOffsetMs = 0L, minCleanMs = 11_000L)
-        assertNotNull("Expected late-lyrics drift to be detected", est)
-        assertTrue("Expected offset near +2400ms, got ${est!!.offsetMs}ms", abs(est.offsetMs - 2_400L) <= 200L)
-    }
+    /** The lyrics of the made-up song as a source gives them: each line's start, [offsetMs] off the song's clock. */
+    private fun lrc(offsetMs: Long) = sungAt.mapIndexed { i, (a, _) -> Lyrics.Line(a + offsetMs, "line $i") }
 
-    @Test
-    fun detectsEarlyLyricsCleanly() {
-        val lines = sampleLyrics()
-        val (winStart, env) = synthesizeCabinAudio(lines, startMs = 0L, durationMs = 24_000L, actualDriftMs = -1_800L)
-        val est = LyricsAutoSyncMath.estimateOffset(winStart, env, lines, currentOffsetMs = 0L, minCleanMs = 11_000L)
-        assertNotNull("Expected early-lyrics drift to be detected", est)
-        assertTrue("Expected offset near -1800ms, got ${est!!.offsetMs}ms", abs(est.offsetMs - (-1_800L)) <= 200L)
-    }
-
-    @Test
-    fun alreadySyncedLyricsAreNotDisturbed() {
-        val lines = sampleLyrics()
-        val (winStart, env) = synthesizeCabinAudio(lines, startMs = 0L, durationMs = 24_000L, actualDriftMs = 0L)
-        val est = LyricsAutoSyncMath.estimateOffset(winStart, env, lines, currentOffsetMs = 0L, minCleanMs = 11_000L)
-        assertNull("Already-synced lyrics must not be shifted", est)
-    }
-
-    @Test
-    fun pureCabinEngineNoiseProducesZeroFalsePositives() {
-        val lines = sampleLyrics()
-        val rate = 16_000
-        val tracker = LyricsAutoSyncMath.VocalEnvelopeTracker(rate)
-        val chunkSamples = rate / 10
-        val buf = ShortArray(chunkSamples)
-        for (bin in 0 until 220) {
-            for (i in 0 until chunkSamples) {
-                val sec = (bin * chunkSamples + i).toDouble() / rate
-                val v = 0.08 * sin(2.0 * PI * 115.0 * sec) + 0.03 * sin(2.0 * PI * 210.0 * sec)
-                buf[i] = (v * 32767.0).toInt().toShort()
+    /** A listening as the app runs it: 40 ms buffers, a poll each second, the worker after each poll. */
+    private fun listen(pcm: ShortArray, lines: List<Lyrics.Line>, cur: Long): LyricsAutoSyncMath.Decision? {
+        val l = LyricsAutoSyncMath.Listener(lines, cur)
+        var fed = 0
+        var nextPoll = 0
+        val chunk = 640
+        while (fed < pcm.size) {
+            val n = min(chunk, pcm.size - fed)
+            l.feed(pcm.copyOfRange(fed, fed + n), n)
+            fed += n
+            if (fed >= nextPoll) {
+                l.clock(fed.toLong(), fed * 1000L / rate)
+                nextPoll += rate
+                val d = l.work()
+                if (d != null && d.kind != LyricsAutoSyncMath.Kind.NONE) return d
             }
-            tracker.feed(buf, chunkSamples, bin * 100L)
         }
-        val (winStart, env) = tracker.snapshot()
-        val est = LyricsAutoSyncMath.estimateOffset(winStart, env, lines, currentOffsetMs = 0L, minCleanMs = 11_000L)
-        assertNull("Pure road/engine noise must return null", est)
+        return null
     }
 
     @Test
-    fun skipsNaghmCloudAlignedSource() {
+    fun locksAKnownOffsetFromTheCabin() {
+        val pcm = cabinSong(110, singing = true)
+        for (offset in longArrayOf(1_800L, -2_600L)) {
+            val d = listen(pcm, lrc(offset), cur = 0L)
+            assertNotNull("offset $offset: no decision", d)
+            assertEquals(LyricsAutoSyncMath.Kind.LOCK, d!!.kind)
+            assertTrue("offset $offset: locked ${d.offsetMs}", abs(d.offsetMs - offset) <= 100L)
+        }
+    }
+
+    @Test
+    fun anOffsetThatIsAlreadyRightIsLeftAlone() {
+        val pcm = cabinSong(110, singing = true)
+        for (offset in longArrayOf(0L, 1_300L)) {
+            val d = listen(pcm, lrc(offset), cur = offset)
+            if (d != null) assertNotEquals("offset $offset moved to ${d.offsetMs}", LyricsAutoSyncMath.Kind.LOCK, d.kind)
+        }
+    }
+
+    @Test
+    fun noSingingNoChange() {
+        val pcm = cabinSong(110, singing = false)
+        val d = listen(pcm, lrc(1_500L), cur = 0L)
+        assertTrue("locked on chords and noise: ${d?.offsetMs}", d == null || d.kind != LyricsAutoSyncMath.Kind.LOCK)
+    }
+
+    // ------------------------------------------------------------------------------------------ the agreement rule
+    /** Blocks whose feature follows the word-timed template moved by [lagEven] (even blocks) and [lagOdd] (odd). */
+    private fun crafted(lagEven: Double, lagOdd: Double, blocks: Int = 14): LyricsAutoSyncMath.Detector {
+        val lines = sungAt.mapIndexed { i, (a, b) ->
+            val words = LongArray(4) { a + it * (b - a) / 4 }
+            val ends = LongArray(4) { a + (it + 1) * (b - a) / 4 - 60 }
+            Lyrics.Line(a, "w $i", words, ends)
+        }
+        val det = LyricsAutoSyncMath.Detector(lines, 0L)
+        val tpl = LyricsAutoSyncMath.templates(lines, -20_000.0, 10_000)
+        var seed = 3L
+        for (k in 0 until blocks) {
+            val lag = if (k % 2 == 0) lagEven else lagOdd
+            val song = DoubleArray(LyricsAutoSyncMath.BLOCK) { 4_000.0 + k * 5_000.0 + it * 20.0 }
+            val f = DoubleArray(song.size) { i ->
+                seed = (seed * 1103515245L + 12345L) and 0x7FFFFFFFL
+                val g = tpl.mask[((song[i] + lag + 20_000.0) / 20.0).toInt()]
+                0.6 * g + 0.8 * (seed.toDouble() / 0x7FFFFFFF)
+            }
+            val r = DoubleArray(song.size) { i -> if (i >= 3) maxOf(0.0, f[i] - f[i - 3]) else 0.0 }
+            det.addBlock(f, r, song)
+        }
+        return det
+    }
+
+    @Test
+    fun halvesThatDisagreeDoNotLock() {
+        val det = crafted(1_200.0, -2_400.0)
+        val d = det.decide()
+        assertNotEquals(LyricsAutoSyncMath.Kind.LOCK, d.kind)
+        assertTrue("even ${d.even?.bestMs}", abs(d.even!!.bestMs - 1_200.0) <= 60.0)
+        assertTrue("odd ${d.odd?.bestMs}", abs(d.odd!!.bestMs + 2_400.0) <= 60.0)
+    }
+
+    @Test
+    fun halvesThatAgreeLock() {
+        val det = crafted(1_200.0, 1_200.0)
+        val d = det.decide()
+        assertEquals(LyricsAutoSyncMath.Kind.LOCK, d.kind)
+        assertTrue("locked ${d.offsetMs}", abs(d.offsetMs - 1_200L) <= 40L)
+    }
+
+    @Test
+    fun skipsLyricsAlreadyTimedOnTheRecording() {
         assertTrue(LyricsAutoSyncMath.isAlreadyAudioAligned("naghm-cloud"))
         assertTrue(LyricsAutoSyncMath.isAlreadyAudioAligned("aligned"))
         assertTrue(!LyricsAutoSyncMath.isAlreadyAudioAligned("lrclib"))

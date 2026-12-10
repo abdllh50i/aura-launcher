@@ -525,6 +525,8 @@ object ScreenCheck {
         if (deaths.length() > 0) r.put("processDeaths", deaths)
         DiagFiles.read(RouteProbe.resultFile(app))?.let { r.put("n_route", it) }
         r.put("o_maps", part { mapsNow(app) })
+        // the lyrics' timing by listening (beta 11): the last sessions' numbers (no song name, no sound)
+        r.put("p_autosync", part { com.abdllh.aura.music.OnDeviceAudioSync.report(app) })
         val trip = TripRecorder.recorded(app)
         if (trip.length() > 0) r.put("trip", trip)
         write(app, r)
