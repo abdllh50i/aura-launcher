@@ -116,3 +116,14 @@ dependencies {
     // JVM tests of the pure logic (src/test; no Android classes there): gradlew --offline testDebugUnitTest
     testImplementation("junit:junit:4.13.2")
 }
+
+// The lyrics auto-sync harness (tools/autosync): its cabin renderings live outside the repository and are read only
+// when given, e.g. -PautosyncCases=D:\k2501-work\tmp\v2\scratch\autosync\cases (AutoSyncHarnessTest is skipped otherwise)
+tasks.withType<Test>().configureEach {
+    (project.findProperty("autosyncCases") as String?)?.let { systemProperty("autosync.cases", it) }
+    (project.findProperty("autosyncLimit") as String?)?.let { systemProperty("autosync.limit", it) }
+    if (project.hasProperty("autosyncCases")) {
+        maxHeapSize = "2g"
+        testLogging { showStandardStreams = true }
+    }
+}

@@ -37,9 +37,14 @@ object Snack {
     fun show(ctx: Context, msg: Int, long: Boolean = false, icon: Int = 0, aboveDp: Int = ABOVE_DP, outlives: Boolean = false) =
         show(ctx, ctx.getString(msg), long, icon, aboveDp, outlives)
 
-    fun show(ctx: Context, msg: CharSequence, long: Boolean = false, icon: Int = 0, @Suppress("UNUSED_PARAMETER") aboveDp: Int = ABOVE_DP, outlives: Boolean = false) {
+    /**
+     * [action] (beta 11): a word on the pill's end that answers a tap while the message shows ([ACTION_MS]), as
+     * «تراجع» after the lyrics' timing was set by listening; the rest of the pill still lets touches through.
+     */
+    fun show(ctx: Context, msg: CharSequence, long: Boolean = false, icon: Int = 0, @Suppress("UNUSED_PARAMETER") aboveDp: Int = ABOVE_DP,
+             outlives: Boolean = false, action: CharSequence? = null, onAction: (() -> Unit)? = null) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
-            main.post { show(ctx, msg, long, icon, aboveDp, outlives) }
+            main.post { show(ctx, msg, long, icon, aboveDp, outlives, action, onAction) }
             return
         }
         val a = if (outlives) null else activityOf(ctx)?.takeIf { !it.isFinishing && !it.isDestroyed }
@@ -50,7 +55,7 @@ object Snack {
         }
         if (waitFor?.invoke() == true) {
             // (a message older than a sentence is not worth showing)
-            main.postDelayed({ show(ctx, msg, long, icon, aboveDp, false) }, WAIT_MS)
+            main.postDelayed({ show(ctx, msg, long, icon, aboveDp, false, action, onAction) }, WAIT_MS)
             return
         }
         // (the shell has one slot for it, under the Night Panel, the Flyer and the Ghost; an old screen that is still an activity gets one of its own)
@@ -60,11 +65,14 @@ object Snack {
             content.addView(it, flp(MATCH, MATCH))
         }
         if (slot == null && content.getChildAt(content.childCount - 1) !== host) host.bringToFront()
-        host.say(msg, icon, if (long) LONG_MS else SHORT_MS)
+        host.say(msg, icon, if (action != null && onAction != null) ACTION_MS else if (long) LONG_MS else SHORT_MS,
+            if (onAction != null) action else null, onAction)
     }
 
     private const val SHORT_MS = 2500L
     private const val LONG_MS = 4000L
+    /** How long a message with an action stays (time to read it and reach for it). */
+    const val ACTION_MS = 7000L
     private const val WAIT_MS = 600L
 
     private fun activityOf(ctx: Context): Activity? {
@@ -90,7 +98,24 @@ class SnackHost(a: Context) : FrameLayout(a), Recolours {
         addView(pill, FrameLayout.LayoutParams(WRAP, HEIGHT + 2 * o, Gravity.LEFT or Gravity.TOP).apply { topMargin = Y - o })
     }
 
-    override fun dispatchTouchEvent(e: MotionEvent) = false
+    /** Touches go through, except on the action's word while it shows. */
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        val act = pill.actionView
+        if (visibility != VISIBLE || act.visibility != VISIBLE || pill.onAction == null) return false
+        val r = android.graphics.Rect()
+        act.getHitRect(r)
+        r.offset(pill.left, pill.top)
+        r.inset(-12, -12) // (a finger's room around the word)
+        if (e.actionMasked == MotionEvent.ACTION_DOWN && !r.contains(e.x.toInt(), e.y.toInt())) return false
+        if (e.actionMasked == MotionEvent.ACTION_UP && r.contains(e.x.toInt(), e.y.toInt())) {
+            val cb = pill.onAction
+            pill.onAction = null
+            removeCallbacks(hide)
+            post(hide)
+            cb?.invoke()
+        }
+        return true
+    }
 
     override fun onLook() = Unit
 
@@ -117,9 +142,11 @@ class SnackHost(a: Context) : FrameLayout(a), Recolours {
         pill.exit(dy = 8f, dur = Tokens2.MS_cardOut) { visibility = GONE }
     }
 
-    fun say(msg: CharSequence, icon: Int, ms: Long) {
+    fun say(msg: CharSequence, icon: Int, ms: Long, action: CharSequence? = null, onAction: (() -> Unit)? = null) {
         val coming = visibility != View.VISIBLE || pill.getTag(R.id.aura_exiting) == true
         visibility = VISIBLE
+        pill.onAction = onAction
+        pill.setAction(action)
         pill.change(msg, icon, fade = !coming)
         if (coming) pill.enter(dy = 8f, dur = IN_MS)
         pill.announceForAccessibility(msg)
@@ -130,6 +157,9 @@ class SnackHost(a: Context) : FrameLayout(a), Recolours {
     private inner class Pill(a: Context) : LinearLayout(a), Recolours {
         private val img = ImageView(a)
         private val text = a.label(Type.chip, { Palette.ink })
+        /** The action's word (beta 11), in the accent's ink at the pill's end. */
+        val actionView = a.label(Type.chip, { Palette.accentInk })
+        var onAction: (() -> Unit)? = null
         private val plate = SurfaceBackground(a, Surface.PILL)
 
         init {
@@ -141,6 +171,13 @@ class SnackHost(a: Context) : FrameLayout(a), Recolours {
             img.visibility = GONE
             addView(img, lp(26, 26).apply { marginEnd = 10 })
             addView(text, lp(WRAP, Type.chip.viewH))
+            actionView.visibility = GONE
+            addView(actionView, lp(WRAP, Type.chip.viewH).apply { marginStart = 22 })
+        }
+
+        fun setAction(action: CharSequence?) {
+            actionView.text = action ?: ""
+            actionView.visibility = if (action.isNullOrEmpty()) GONE else VISIBLE
         }
 
         override fun onLook() {
@@ -155,7 +192,7 @@ class SnackHost(a: Context) : FrameLayout(a), Recolours {
 
         private fun set(msg: CharSequence, icon: Int) {
             text.text = msg
-            text.maxWidth = MAX_W - 44 - if (icon != 0) 36 else 0
+            text.maxWidth = MAX_W - 44 - (if (icon != 0) 36 else 0) - (if (actionView.visibility == VISIBLE) 140 else 0)
             if (icon != 0) { img.icon(icon, Palette.ink2); img.visibility = VISIBLE } else img.visibility = GONE
         }
     }

@@ -46,6 +46,9 @@
     <string name="music_auto_listen_off">Off — tap or adjust manually</string>
     <string name="music_auto_listen_listening">Listening to sync lyrics…</string>
     <string name="music_auto_listen_locked">Auto-synced lyrics (%1$s s)</string>
+    <string name="music_auto_listen_undo">Undo</string>
+    <string name="music_auto_listen_undone">Timing put back as it was</string>
+    <string name="music_timing_by_ear">%1$s s · by listening</string>
     <string name="music_synced">Set</string>
     <string name="music_bt_lost">Bluetooth lost</string>
     <string name="music_tab_artists">Artists</string>

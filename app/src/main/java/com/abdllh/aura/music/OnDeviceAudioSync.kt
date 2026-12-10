@@ -2,517 +2,286 @@ package com.abdllh.aura.music
 
 import android.content.Context
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioTimestamp
 import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
+import com.abdllh.aura.BuildConfig
 import com.abdllh.aura.voice.Amri
 import com.abdllh.aura.voice.AmriService
 import com.abdllh.aura.voice.MicTap
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.util.Locale
 import java.util.concurrent.Executors
-import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.max
-import kotlin.math.min
-import kotlin.math.roundToInt
-import kotlin.math.roundToLong
-import kotlin.math.sqrt
 
 /**
- * Pure-Kotlin acoustic DSP math for on-device lyrics auto-sync.
+ * The lyrics' timing by listening, on the unit (2.0 beta 11): while a song with timed lyrics plays on the music screen,
+ * the car's microphone hears it for up to 2.5 minutes and [LyricsAutoSyncMath] works out how far the lyrics are from
+ * what the speakers play. Nothing of the sound is kept or sent: the samples become a few numbers per frame on the
+ * spot, and those are dropped once their 5 s block is summed.
  *
- * Isolates the human singing formant band (350–2800 Hz), rejects low-frequency car engine/AC rumble,
- * subtracts the adaptive cabin noise floor, and cross-correlates the resulting vocal activity envelope
- * against the song's synced lyrics mask across [-8 s, +8 s].
+ * The microphone is never fought for. The assistant's recording is shared when it runs ([MicTap]); the owner's server
+ * listening ([LyricsSync]) shares its own recording ([LyricsSync.shareListener]) and takes the microphone first when it
+ * wants one ([yieldMic]); only when neither records does this record by itself, and it stops at once (checked at every
+ * read) when the assistant listens or answers, Settings records, a call or the reverse gear comes. A stretch of
+ * listening ends with the song paused, its place unknown or the microphone lent; the next one goes on with the same
+ * song's blocks while the song's clock goes on as it was ([LyricsAutoSyncMath.Listener]).
  *
- * Sign convention matches [MusicPanel.lyricsOffset] and Naghm `LyricsStore.offset`:
- *   `effectiveLyricTimeMs = heardSongTimeMs + offsetMs`
- *   - Positive `offsetMs`: lyrics were LATE (advances lyrics earlier to match singing).
- *   - Negative `offsetMs`: lyrics were EARLY (delays lyrics later to match singing).
- */
-object LyricsAutoSyncMath {
-    const val STEP_MS = 100L
-    const val MAX_WINDOW_BINS = 320 // 32 seconds at 10 Hz
-
-    data class Estimate(val offsetMs: Long, val confidence: Double)
-
-    fun isAlreadyAudioAligned(source: String): Boolean {
-        val s = source.lowercase()
-        return s.contains("cloud") || s.contains("aligned")
-    }
-
-    /**
-     * Stateful 10 Hz vocal-prominence envelope extractor for mono 16-bit PCM (typically 16 kHz car mic).
-     * Rejects steady cabin road/engine rumble via 350–2800 Hz bandpass + vocal-to-rumble ratio.
-     */
-    class VocalEnvelopeTracker(private val sampleRate: Int = 16_000) {
-        private val bins = FloatArray(MAX_WINDOW_BINS) { -1f }
-        private var windowStartMs = -1L
-        private var maxFilledBin = -1
-        private var lastChunkEndMs = -1L
-
-        // 1-pole high-pass (~350 Hz) + 1-pole low-pass (~2800 Hz)
-        private val dt = 1f / max(8000, sampleRate)
-        private val rcHp = 1f / (2f * PI.toFloat() * 350f)
-        private val alphaHp = rcHp / (rcHp + dt)
-        private val rcLp = 1f / (2f * PI.toFloat() * 2800f)
-        private val alphaLp = dt / (rcLp + dt)
-        private var hpPrevX = 0f
-        private var hpPrevY = 0f
-        private var lpPrevY = 0f
-
-        fun reset() {
-            bins.fill(-1f)
-            windowStartMs = -1L
-            maxFilledBin = -1
-            lastChunkEndMs = -1L
-            hpPrevX = 0f
-            hpPrevY = 0f
-            lpPrevY = 0f
-        }
-
-        /** Feeds a PCM chunk whose first sample corresponds to [chunkStartSongMs] on the speaker timeline. */
-        fun feed(pcm: ShortArray, count: Int, chunkStartSongMs: Long) {
-            if (count <= 0 || chunkStartSongMs < 0L) return
-            val chunkDurMs = count * 1000L / max(8000, sampleRate)
-            // If playback jumped (seek/pause/track restart), cleanly restart the analysis window here.
-            if (windowStartMs < 0L || (lastChunkEndMs >= 0L && abs(chunkStartSongMs - lastChunkEndMs) > 1300L)) {
-                reset()
-                windowStartMs = (chunkStartSongMs / STEP_MS) * STEP_MS
-            }
-            lastChunkEndMs = chunkStartSongMs + chunkDurMs
-
-            val samplesPerBin = max(1, (sampleRate * STEP_MS / 1000L).toInt())
-            var off = 0
-            while (off < count) {
-                val end = min(count, off + samplesPerBin)
-                val n = end - off
-                var sumFullSq = 0.0
-                var sumVocalSq = 0.0
-                for (i in off until end) {
-                    val x = pcm[i] / 32768f
-                    sumFullSq += x * x
-                    val hp = alphaHp * (hpPrevY + x - hpPrevX)
-                    hpPrevX = x
-                    hpPrevY = hp
-                    val bp = lpPrevY + alphaLp * (hp - lpPrevY)
-                    lpPrevY = bp
-                    sumVocalSq += bp * bp
-                }
-                val fullRms = sqrt(sumFullSq / n).toFloat()
-                val vocalRms = sqrt(sumVocalSq / n).toFloat()
-                val rumbleRms = sqrt(max(0.0, sumFullSq / n - sumVocalSq / n)).toFloat()
-                // Vocal prominence: strong inside 350–2800 Hz relative to engine/road bass rumble
-                val prominence = vocalRms / max(0.008f, rumbleRms * 0.70f + 0.004f)
-                val score = if (fullRms < 0.0012f) 0f else (vocalRms * 8f).coerceAtMost(2.0f) * prominence.coerceAtMost(1.8f)
-
-                val sampleMs = chunkStartSongMs + (off * 1000L / max(8000, sampleRate))
-                val bin = ((sampleMs - windowStartMs) / STEP_MS).toInt()
-                if (bin in 0 until MAX_WINDOW_BINS) {
-                    bins[bin] = if (bins[bin] < 0f) score else (bins[bin] + score) * 0.5f
-                    if (bin > maxFilledBin) maxFilledBin = bin
-                }
-                off = end
-            }
-        }
-
-        val collectedMs: Long
-            get() = if (windowStartMs < 0L || maxFilledBin < 0) 0L else (maxFilledBin + 1) * STEP_MS
-
-        fun snapshot(): Pair<Long, FloatArray> {
-            if (windowStartMs < 0L || maxFilledBin < 0) return -1L to FloatArray(0)
-            val len = maxFilledBin + 1
-            val out = FloatArray(len)
-            var last = 0f
-            for (i in 0 until len) {
-                val v = bins[i]
-                if (v >= 0f) {
-                    last = v
-                    out[i] = v
-                } else {
-                    out[i] = last
-                }
-            }
-            return windowStartMs to out
-        }
-    }
-
-    /**
-     * Subtracts steady cabin background noise (20th-percentile floor) and applies gentle 300ms smoothing.
-     * Returns null if the signal is too flat/quiet (pure silence or constant cabin noise with no singing).
-     */
-    fun denoiseAndSmooth(raw: FloatArray): FloatArray? {
-        val n = raw.size
-        if (n < 40) return null
-        val sorted = raw.copyOf()
-        sorted.sort()
-        val floor = sorted[(n * 0.20).toInt().coerceIn(0, n - 1)]
-        val p92 = sorted[(n * 0.92).toInt().coerceIn(0, n - 1)]
-        val span = p92 - floor
-        // Guard against pure silence or flat steady road/AC noise with no vocal bursts
-        if (p92 < 0.015f || span < max(0.012f, floor * 0.45f)) return null
-
-        val clean = FloatArray(n) { i -> max(0f, raw[i] - floor) / span }
-        val smooth = FloatArray(n)
-        for (i in 0 until n) {
-            val lo = max(0, i - 1)
-            val hi = min(n - 1, i + 1)
-            var s = 0f
-            for (j in lo..hi) s += clean[j]
-            smooth[i] = (s / (hi - lo + 1)).coerceAtMost(1.8f)
-        }
-        return smooth
-    }
-
-    /**
-     * Builds a 10 Hz lyric vocal-activity mask starting at [maskStartMs] with [frameCount] bins.
-     */
-    fun lyricsMask(lines: List<Lyrics.Line>, maskStartMs: Long, frameCount: Int): FloatArray {
-        val mask = FloatArray(frameCount)
-        if (frameCount <= 0 || lines.isEmpty()) return mask
-        val sung = ArrayList<Pair<Long, Long>>(lines.size)
-        for (l in lines) {
-            val t = l.text.trim()
-            if (t.isEmpty() || t == "♪" || t == "♫" || t == "..." || t == "•••") continue
-            val start = l.ms
-            val wordEnd = l.words?.lastOrNull()?.takeIf { it > start }
-            val end = when {
-                l.endMs > start -> l.endMs
-                wordEnd != null -> wordEnd
-                else -> start + 3200L
-            }
-            sung.add(start to max(start + 350L, end))
-        }
-        if (sung.isEmpty()) return mask
-        for (idx in sung.indices) {
-            val (start, rawEnd) = sung[idx]
-            val nextStart = if (idx + 1 < sung.size) sung[idx + 1].first else start + 4000L
-            val end = min(rawEnd, max(start + 350L, nextStart - 50L))
-            val a = ((start - maskStartMs) / STEP_MS).toInt().coerceIn(0, frameCount - 1)
-            val b = ((end - maskStartMs + STEP_MS - 1) / STEP_MS).toInt().coerceIn(0, frameCount - 1)
-            if (end >= maskStartMs && start <= maskStartMs + frameCount * STEP_MS && a <= b) {
-                for (i in a..b) mask[i] = 1f
-            }
-        }
-        return mask
-    }
-
-    /**
-     * Estimates the absolute [MusicPanel.lyricsOffset] (ms) needed to align [lines] to the heard vocal [envelope]
-     * captured starting at [windowStartMs]. Returns null unless confidence, margin over [currentOffsetMs],
-     * and unimodal peak clarity all pass strict guards.
-     */
-    fun estimateOffset(
-        windowStartMs: Long,
-        envelope: FloatArray,
-        lines: List<Lyrics.Line>,
-        currentOffsetMs: Long = 0L,
-        maxLagMs: Long = 8000L,
-        minCleanMs: Long = 11_000L
-    ): Estimate? {
-        val n = envelope.size
-        if (windowStartMs < 0L || n * STEP_MS < minCleanMs || lines.size < 2) return null
-        val smooth = denoiseAndSmooth(envelope) ?: return null
-
-        val maxLag = (maxLagMs / STEP_MS).toInt()
-        val maskStartMs = windowStartMs - maxLag * STEP_MS
-        val maskLen = n + 2 * maxLag + 4
-        val mask = lyricsMask(lines, maskStartMs, maskLen)
-
-        // Check that the lyric mask actually contains alternating sung lines and pauses in this window
-        var maskSum = 0.0
-        for (i in 0 until n) maskSum += mask[i + maxLag]
-        val activeFrac = maskSum / n
-        if (activeFrac < 0.12 || activeFrac > 0.88) return null
-
-        val minOverlap = (minCleanMs * 0.72 / STEP_MS).toInt().coerceAtLeast(60)
-        fun corrAt(offsetBins: Int): Double {
-            // Compare smooth[i] (audio at windowStartMs + i*STEP) with mask at (windowStartMs + i*STEP + offsetBins*STEP)
-            val baseMaskIdx = maxLag + offsetBins
-            var sumA = 0.0
-            var sumB = 0.0
-            var count = 0
-            for (i in 0 until n) {
-                val mi = baseMaskIdx + i
-                if (mi in 0 until maskLen) {
-                    sumA += smooth[i]
-                    sumB += mask[mi]
-                    count++
-                }
-            }
-            if (count < minOverlap) return -1.0
-            val meanA = sumA / count
-            val meanB = sumB / count
-            var num = 0.0
-            var denA = 0.0
-            var denB = 0.0
-            for (i in 0 until n) {
-                val mi = baseMaskIdx + i
-                if (mi in 0 until maskLen) {
-                    val da = smooth[i] - meanA
-                    val db = mask[mi] - meanB
-                    num += da * db
-                    denA += da * da
-                    denB += db * db
-                }
-            }
-            val denom = sqrt(denA * denB)
-            return if (denom > 1e-6) num / denom else 0.0
-        }
-
-        val totalLags = maxLag * 2 + 1
-        val scores = DoubleArray(totalLags)
-        var bestIdx = maxLag
-        var bestScore = -2.0
-        for (k in 0 until totalLags) {
-            val lag = k - maxLag
-            val c = corrAt(lag)
-            scores[k] = c
-            if (c > bestScore) {
-                bestScore = c
-                bestIdx = k
-            }
-        }
-
-        val curBins = (currentOffsetMs.toDouble() / STEP_MS).roundToInt().coerceIn(-maxLag, maxLag)
-        val curScore = scores[curBins + maxLag]
-
-        // Strict confidence & improvement guards so already-synced lyrics are NEVER disturbed
-        if (bestScore < 0.40) return null
-        if (bestScore - curScore < 0.14) return null
-
-        // Unimodal peak check: no competing peak outside +/- 1.0s within 0.06 of bestScore
-        val excl = (1000L / STEP_MS).toInt()
-        var secondBest = -2.0
-        for (k in 0 until totalLags) {
-            if (abs(k - bestIdx) > excl && scores[k] > secondBest) secondBest = scores[k]
-        }
-        if (bestScore - secondBest < 0.06) return null
-
-        // 3-point parabolic sub-frame peak refinement for ~50ms accuracy
-        var refinedLag = (bestIdx - maxLag).toDouble()
-        if (bestIdx in 1 until (totalLags - 1)) {
-            val y0 = scores[bestIdx - 1]
-            val y1 = scores[bestIdx]
-            val y2 = scores[bestIdx + 1]
-            val denom = (y0 - 2.0 * y1 + y2)
-            if (abs(denom) > 1e-6) {
-                val delta = (0.5 * (y0 - y2) / denom).coerceIn(-0.5, 0.5)
-                refinedLag += delta
-            }
-        }
-
-        val rawMs = refinedLag * STEP_MS
-        val roundedMs = ((rawMs / 50.0).roundToLong() * 50L).coerceIn(-maxLagMs, maxLagMs)
-        if (abs(roundedMs - currentOffsetMs) < 450L) return null
-
-        return Estimate(offsetMs = roundedMs, confidence = bestScore)
-    }
-}
-
-/**
- * 100% on-device acoustic lyrics auto-sync controller for AMRI OS.
- *
- * Listens briefly (12–28 s) to the car speakers via the head unit's existing safe microphone channel
- * ([MicTap] when Amri wake-word is active, or its own short-lived [AudioRecord] when Amri is off),
- * detects whether synced lyrics are running early or late for ANY audio source (Bluetooth, Naghm,
- * YouTube Music, or USB), locks the exact offset automatically, and releases the mic immediately.
+ * The decision goes to the screen ([Session.onDecision]): LOCK (a new offset, when the evidence is strong and found
+ * again by both halves of what was heard), RIGHT (the current offset confirmed), or nothing at the end. Every session
+ * leaves a summary in files/diag/autosync.json (no song name, no sound) for the Screen check ([report]).
  */
 object OnDeviceAudioSync {
     private const val TAG = "AuraAutoSync"
-    private const val RATE = 16_000
-    private const val FAST_CHECK_MS = 12_000L
-    private const val FULL_CHECK_MS = 22_000L
-    private const val GIVE_UP_MS = 30_000L
+    private const val RATE = LyricsAutoSyncMath.RATE
     private const val POLL_MS = 1000L
+    private const val KEEP_SESSIONS = 8
 
-    private class Session(
+    /** What the screen is told: what was decided, and the session's own numbers. */
+    class Outcome(val decision: LyricsAutoSyncMath.Decision, val heardSec: Double)
+
+    /** One song's listening as the screen asked for it. [kind]: "first", "refine" or "recheck" (diagnostics). */
+    class Session(
         val key: String,
-        val lines: List<Lyrics.Line>,
-        val currentOffset: () -> Long,
+        val result: Lyrics.Result,
+        val curOffset: Long,
+        val kind: String,
+        val source: String,
+        val clockKind: String,
         val heardPosMs: () -> Long?,
-        val onLocked: (Long) -> Unit,
+        val onDecision: (Outcome) -> Unit,
         val onListeningChanged: (Boolean) -> Unit
     ) {
-        val tracker = LyricsAutoSyncMath.VocalEnvelopeTracker(RATE)
+        val listener = LyricsAutoSyncMath.Listener(result.lines, curOffset, params)
+        val startedAt = System.currentTimeMillis()
         @Volatile var stopped = false
-        var fastChecked = false
-        var fullChecked = false
+        var stretches = 0
+        var modes = LinkedHashSet<String>()
+        var endedBy = ""
+        var applied: Long? = null
+        var undone = false
+        /** The decision's moments: (heard s, best ms, z) after each block. */
+        val timeline = ArrayList<DoubleArray>()
     }
+
+    /** The detector's tunables (the harness's numbers: tools/autosync, docs/DEV.md). */
+    val params = LyricsAutoSyncMath.Params()
 
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "lyrics-autosync").apply { isDaemon = true } }
-    private val lock = Any()
 
     @Volatile private var session: Session? = null
-    @Volatile private var capturingMode = 0 // 0=off, 1=MicTap, 2=own AudioRecord
-    @Volatile private var ownRec: OwnRecorder? = null
-    @Volatile private var appCtx: Context? = null
-    @Volatile private var lastClockPos = -1L
-    @Volatile private var lastClockAt = 0L
+    private var appCtx: Context? = null
 
-    private val tapCallback: (ShortArray, Int, Int) -> Unit = { buf, n, rate ->
-        if (rate == RATE) ingestPcm(buf, n)
-    }
+    // the capture: 0 off, TAP the assistant's recording, SHARED LyricsSync's, OWN a recording of ours, FEED (debug) a file
+    private const val OFF = 0
+    private const val TAP = 1
+    private const val SHARED = 2
+    private const val OWN = 3
+    private const val FEED = 4
+    @Volatile private var mode = OFF
+    @Volatile private var own: Recorder? = null
+    @Volatile private var feeder: Feeder? = null
+    /** The last samples' arrival (elapsedRealtimeNanos) and how many of this stretch had come by then. */
+    @Volatile private var lastAt = 0L
+    @Volatile private var lastCount = 0L
+    /** From our own recording: the frame position and its time as the audio system tells it (more exact). */
+    @Volatile private var tsFrame = -1L
+    @Volatile private var tsNanos = 0L
 
-    val active: Boolean get() = session != null && capturingMode != 0
+    private val tapCallback: (ShortArray, Int, Int) -> Unit = { buf, n, rate -> if (mode == TAP && rate == RATE) take(buf, n) }
+    private val shareCallback: (ShortArray, Int, Int) -> Unit = { buf, n, rate -> if (mode == SHARED && rate == RATE) take(buf, n) }
 
-    fun begin(
-        ctx: Context,
-        key: String,
-        result: Lyrics.Result,
-        currentOffset: () -> Long,
-        heardPosMs: () -> Long?,
-        onLocked: (Long) -> Unit,
-        onListeningChanged: (Boolean) -> Unit
-    ) {
-        end()
-        if (!result.synced || result.instrumental || result.lines.size < 2) return
-        if (LyricsAutoSyncMath.isAlreadyAudioAligned(result.source)) return
+    /** A song's listening is under way (hearing now or waiting for the song to play, the microphone to be free). */
+    val active: Boolean get() = session != null
+
+    /** The microphone is heard now. */
+    val hearing: Boolean get() = session != null && mode != OFF
+
+    fun runningFor(key: String): Boolean = session?.key == key
+
+    /**
+     * Listen to [s]'s song. The screen calls it once its lyrics are up; a session for another song ends first.
+     */
+    fun begin(ctx: Context, s: Session) {
+        end("another song")
+        if (!s.result.synced || s.result.instrumental || s.result.lines.size < 2) return
+        if (LyricsAutoSyncMath.isAlreadyAudioAligned(s.result.source)) return
         if (!Amri.hasMicPermission(ctx)) return
-
         appCtx = ctx.applicationContext
-        val s = Session(key, result.lines, currentOffset, heardPosMs, onLocked, onListeningChanged)
+        debugHook(ctx)
         session = s
-        lastClockPos = -1L
-        lastClockAt = 0L
-        main.removeCallbacks(pollTick)
-        main.postDelayed(pollTick, 350L)
+        Log.i(TAG, "listening (${s.kind}, ${s.source}, ${s.clockKind}, offset ${s.curOffset} ms, ${s.result.lines.size} lines)")
+        main.removeCallbacks(poll)
+        main.postDelayed(poll, 350L)
     }
 
-    fun end() {
-        main.removeCallbacks(pollTick)
-        val prev = session
+    /** Listening stops (another song, the screen gone, the switch off, the owner's own timing): its summary is kept. */
+    fun end(why: String = "stopped") {
+        main.removeCallbacks(poll)
+        val s = session ?: run { stopCapture(); return }
         session = null
-        if (prev != null) {
-            prev.stopped = true
+        s.stopped = true
+        stopCapture()
+        if (s.endedBy.isEmpty()) s.endedBy = why
+        val c = appCtx
+        if (c != null) worker.execute { keep(c, s) }
+        main.post { s.onListeningChanged(false) }
+    }
+
+    /** The session of [key] (the screen's song) and that it decided [applied] and the owner took it back. */
+    fun noteUndone(key: String) {
+        val c = appCtx ?: return
+        worker.execute { markUndone(c, key) }
+    }
+
+    /**
+     * LyricsSync is about to record by itself: our own recording lets go first (it then hears through LyricsSync's).
+     * Main thread.
+     */
+    fun yieldMic() {
+        if (mode == OWN || own != null || mode == FEED) {
             stopCapture()
-            main.post { prev.onListeningChanged(false) }
-        } else {
-            stopCapture()
+            session?.listener?.gap()
         }
     }
 
-    private val pollTick = object : Runnable {
+    // ------------------------------------------------------------------------------------------ the clock and the steps
+    private val poll = object : Runnable {
         override fun run() {
             val s = session ?: return
             if (s.stopped) return
             val ctx = appCtx ?: return
-
             val pos = s.heardPosMs()
-            val canUseMic = pos != null &&
-                Amri.state == Amri.State.IDLE &&
-                !Amri.enrolling &&
-                !Amri.inCall &&
-                !Amri.reversing &&
-                !LyricsSync.busyMic
-
-            if (!canUseMic) {
-                if (capturingMode != 0) {
+            val want = if (pos == null || !micFree(ctx)) OFF else wanted()
+            if (want == OFF) {
+                if (mode != OFF) {
                     stopCapture()
+                    s.listener.gap()
                     s.onListeningChanged(false)
                 }
                 main.postDelayed(this, POLL_MS)
                 return
             }
-
-            // Refresh monotonic speaker-clock anchor for the audio thread
-            lastClockPos = pos!!
-            lastClockAt = SystemClock.elapsedRealtime()
-
-            val wantMode = if (MicTap.active) 1 else 2
-            if (capturingMode != wantMode || (wantMode == 2 && ownRec?.isAlive != true)) {
-                startCapture(ctx, wantMode)
-                s.onListeningChanged(capturingMode != 0)
+            if (mode != want || (want == OWN && own?.isAlive != true) || (want == FEED && feeder?.isAlive != true)) {
+                if (mode != OFF) s.listener.gap()
+                startCapture(ctx, want, s)
+                s.stretches++
+                s.modes.add(modeName(want))
+                s.onListeningChanged(true)
             }
-
-            val collected = synchronized(lock) { s.tracker.collectedMs }
-            if (!s.fastChecked && collected >= FAST_CHECK_MS) {
-                s.fastChecked = true
-                evaluateAsync(s, minCleanMs = 11_000L, finalPass = false)
-            } else if (!s.fullChecked && collected >= FULL_CHECK_MS) {
-                s.fullChecked = true
-                evaluateAsync(s, minCleanMs = 19_000L, finalPass = true)
-            } else if (collected >= GIVE_UP_MS) {
-                Log.i(TAG, "already in sync or low SNR after ${collected}ms — releasing mic")
+            // where in this stretch's samples "now" is: the audio system's timestamp when we record, else the last
+            // buffer's arrival
+            val now = SystemClock.elapsedRealtimeNanos()
+            val sample = if (mode == OWN && tsFrame >= 0) tsFrame + (now - tsNanos) / 62_500L
+                else lastCount + (if (lastAt > 0) (now - lastAt) / 62_500L else 0L)
+            s.listener.clock(sample.coerceAtLeast(0L), pos!!)
+            if (s.listener.clockJumped()) {
+                // the song was moved, or its clock read anew: a new stretch (the listener starts over if it must)
+                Log.i(TAG, "the song's clock jumped: a new stretch")
+                stopCapture()
+                s.listener.gap()
+            }
+            worker.execute { step(s) }
+            if (s.listener.heardSec >= params.maxListenS) {
+                // nothing sure enough in all that was heard: the screen is told (an old offset re-checked is left)
+                s.endedBy = "listened out"
+                val d = s.listener.lastDecision ?: LyricsAutoSyncMath.Decision(LyricsAutoSyncMath.Kind.NONE, "short",
+                    s.curOffset, null, null, null, 0)
+                val none = if (d.kind == LyricsAutoSyncMath.Kind.NONE) d else LyricsAutoSyncMath.Decision(
+                    LyricsAutoSyncMath.Kind.NONE, d.why, s.curOffset, d.ev, d.even, d.odd, d.blocks)
+                val heard = s.listener.heardSec
+                val cb = s.onDecision
                 end()
+                cb(Outcome(none, heard))
                 return
             }
-
             main.postDelayed(this, POLL_MS)
         }
     }
 
-    private fun evaluateAsync(s: Session, minCleanMs: Long, finalPass: Boolean) {
-        val snap = synchronized(lock) { s.tracker.snapshot() }
-        val curOff = s.currentOffset()
-        worker.execute {
-            if (s.stopped || session !== s) return@execute
-            val est = LyricsAutoSyncMath.estimateOffset(
-                windowStartMs = snap.first,
-                envelope = snap.second,
-                lines = s.lines,
-                currentOffsetMs = curOff,
-                minCleanMs = minCleanMs
-            )
-            main.post {
-                if (s.stopped || session !== s) return@post
-                if (est != null) {
-                    Log.i(TAG, "auto-locked lyrics offset=${est.offsetMs}ms (conf=${"%.2f".format(est.confidence)}) for ${s.key}")
-                    val cb = s.onLocked
-                    end()
-                    cb(est.offsetMs)
-                } else if (finalPass) {
-                    Log.i(TAG, "no confident drift detected on final pass — releasing mic")
-                    end()
-                }
-            }
+    /** The worker: the samples waiting are worked on; a decision after each block. */
+    private fun step(s: Session) {
+        if (s.stopped || session !== s) return
+        val d = try { s.listener.work() } catch (t: Throwable) { Log.w(TAG, "work: $t"); null } ?: return
+        d.ev?.let { s.timeline.add(doubleArrayOf(s.listener.heardSec, it.bestMs, it.zBest)) }
+        if (d.kind == LyricsAutoSyncMath.Kind.NONE) return
+        main.post {
+            if (s.stopped || session !== s) return@post
+            Log.i(TAG, "decided ${d.kind} (${d.why}): ${d.offsetMs} ms, z ${"%.1f".format(Locale.ROOT, d.ev?.zBest ?: 0.0)}, " +
+                "${"%.0f".format(Locale.ROOT, s.listener.heardSec)} s heard")
+            s.endedBy = d.kind.name.lowercase()
+            val cb = s.onDecision
+            end()
+            cb(Outcome(d, s.listener.heardSec))
         }
     }
 
-    private fun ingestPcm(buf: ShortArray, n: Int) {
+    private fun micFree(c: Context): Boolean {
+        if (Amri.state != Amri.State.IDLE || Amri.enrolling || Amri.inCall || Amri.reversing) return false
+        if (!Amri.hasMicPermission(c)) return false
+        val m = (c.getSystemService(Context.AUDIO_SERVICE) as AudioManager).mode
+        return !(m == AudioManager.MODE_IN_CALL || m == AudioManager.MODE_IN_COMMUNICATION || m == AudioManager.MODE_RINGTONE)
+    }
+
+    /** How to hear now: the assistant's recording, LyricsSync's, or one of our own (debug: the file, or LyricsSync's). */
+    private fun wanted(): Int = when {
+        BuildConfig.DEBUG && debugWav != null -> if (LyricsSync.busyMic) SHARED else FEED
+        MicTap.active -> TAP
+        LyricsSync.busyMic -> SHARED
+        else -> OWN
+    }
+
+    private fun modeName(m: Int) = when (m) { TAP -> "tap"; SHARED -> "shared"; OWN -> "own"; FEED -> "feed"; else -> "off" }
+
+    // ------------------------------------------------------------------------------------------ the microphone
+    private fun take(buf: ShortArray, n: Int) {
         val s = session ?: return
         if (s.stopped || n <= 0) return
-        val basePos = lastClockPos
-        val baseAt = lastClockAt
-        if (basePos < 0L || baseAt <= 0L) return
-        val elapsed = (SystemClock.elapsedRealtime() - baseAt).coerceIn(0L, 2500L)
-        val chunkDurMs = n * 1000L / RATE
-        val startMs = (basePos + elapsed - chunkDurMs).coerceAtLeast(0L)
-        synchronized(lock) {
-            if (!s.stopped && session === s) {
-                s.tracker.feed(buf, n, startMs)
-            }
-        }
+        s.listener.feed(buf, n)
+        lastCount = s.listener.samples
+        lastAt = SystemClock.elapsedRealtimeNanos()
     }
 
-    private fun startCapture(ctx: Context, mode: Int) {
+    private fun startCapture(c: Context, m: Int, s: Session) {
         stopCapture()
-        if (mode == 1) {
-            MicTap.autoSyncListener = tapCallback
-            capturingMode = 1
-        } else {
-            val rec = OwnRecorder(ctx)
-            ownRec = rec
-            capturingMode = 2
-            rec.start()
+        lastAt = 0L
+        lastCount = 0L
+        tsFrame = -1L
+        mode = m
+        when (m) {
+            TAP -> MicTap.autoSyncListener = tapCallback
+            SHARED -> LyricsSync.shareListener = shareCallback
+            OWN -> own = Recorder(c).also { it.start() }
+            FEED -> feeder = Feeder(debugWav ?: return, s).also { it.start() }
         }
+        Log.i(TAG, "hearing through ${modeName(m)}")
     }
 
     private fun stopCapture() {
         if (MicTap.autoSyncListener === tapCallback) MicTap.autoSyncListener = null
-        ownRec?.let {
-            it.quit()
-            try { it.join(250) } catch (_: InterruptedException) { }
-        }
-        ownRec = null
-        capturingMode = 0
+        if (LyricsSync.shareListener === shareCallback) LyricsSync.shareListener = null
+        own?.let { it.quit(); try { it.join(300) } catch (_: InterruptedException) { } }
+        own = null
+        feeder?.running = false
+        feeder = null
+        mode = OFF
     }
 
-    private class OwnRecorder(private val ctx: Context) : Thread("autosync-mic") {
+    /**
+     * Our own recording, only while neither the assistant nor LyricsSync records: the owner's chosen microphone, as the
+     * assistant records it. It stops at once (checked at every read) when the assistant needs the microphone, a call
+     * or the reverse gear comes, or another recording of ours starts.
+     */
+    private class Recorder(private val c: Context) : Thread("autosync-mic") {
         @Volatile private var running = true
         @Volatile private var rec: AudioRecord? = null
 
@@ -521,45 +290,212 @@ object OnDeviceAudioSync {
             try { rec?.stop() } catch (_: Throwable) { }
         }
 
-        private fun free() = Amri.state == Amri.State.IDLE &&
-            !Amri.enrolling && !Amri.inCall && !Amri.reversing &&
+        private fun free() = Amri.state == Amri.State.IDLE && !Amri.enrolling && !Amri.inCall && !Amri.reversing &&
             !MicTap.active && !LyricsSync.busyMic
 
         override fun run() {
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
             if (!free()) return
-            val minBuf = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
+            val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val r = try {
-                AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                    RATE,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    max(minBuf, RATE)
-                )
+                AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT, max(min, RATE))
             } catch (t: Throwable) {
-                Log.w(TAG, "mic init: $t"); return
+                Log.w(TAG, "mic: $t"); return
             }
             try {
                 if (r.state != AudioRecord.STATE_INITIALIZED) return
-                AmriService.device(ctx, Amri.micId)?.let { r.preferredDevice = it }
+                AmriService.device(c, Amri.micId)?.let { r.preferredDevice = it }
                 rec = r
                 if (!running || !free()) return
                 r.startRecording()
                 if (r.recordingState != AudioRecord.RECORDSTATE_RECORDING) return
-                val buf = ShortArray(RATE / 10)
+                val buf = ShortArray(RATE / 25) // 40 ms
+                val ts = AudioTimestamp()
                 while (running && free()) {
                     val n = r.read(buf, 0, buf.size)
                     if (n < 0) break
-                    if (n > 0 && running) ingestPcm(buf, n)
+                    if (n > 0 && running) {
+                        take(buf, n)
+                        if (r.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS) {
+                            tsFrame = ts.framePosition
+                            tsNanos = ts.nanoTime
+                        }
+                    }
                 }
             } catch (t: Throwable) {
-                Log.w(TAG, "mic read: $t")
+                Log.w(TAG, "mic: $t")
             } finally {
                 rec = null
                 try { r.stop() } catch (_: Throwable) { }
                 r.release()
             }
         }
+    }
+
+    // ------------------------------------------------------------------------------------------ debug builds
+    // What the microphone would hear, from a file (the emulator's microphone hears nothing): the same broadcast as
+    // LyricsSync's, a 16 kHz mono 16-bit WAV of the whole song played in real time from where the song is heard.
+    //   am broadcast -a com.abdllh.aura.debug.LYRICS_FEED --es wav /sdcard/Download/song.wav   (--es wav "" : the mic)
+    @Volatile private var debugWav: String? = null
+    private var debugReceiver = false
+
+    private fun debugHook(c: Context) {
+        if (!BuildConfig.DEBUG || debugReceiver) return
+        debugReceiver = true
+        try {
+            c.applicationContext.registerReceiver(object : android.content.BroadcastReceiver() {
+                override fun onReceive(ctx: Context, i: android.content.Intent) {
+                    debugWav = i.getStringExtra("wav")?.takeIf { it.isNotBlank() }
+                    Log.i(TAG, "debug feed: $debugWav")
+                    main.post { if (mode == FEED || debugWav != null) { stopCapture(); session?.listener?.gap() } }
+                }
+            }, android.content.IntentFilter("com.abdllh.aura.debug.LYRICS_FEED"))
+        } catch (_: Throwable) { }
+    }
+
+    private class Feeder(private val path: String, private val s: Session) : Thread("autosync-wav") {
+        @Volatile var running = true
+
+        override fun run() {
+            val pcm = try { readWav(File(path)) } catch (t: Throwable) { Log.w(TAG, "debug feed: $t"); return } ?: return
+            val start = s.heardPosMs() ?: return
+            var at = (start * RATE / 1000).toInt().coerceIn(0, pcm.size)
+            val buf = ShortArray(RATE / 25)
+            var next = SystemClock.elapsedRealtime()
+            while (running && at < pcm.size) {
+                val n = minOf(buf.size, pcm.size - at)
+                System.arraycopy(pcm, at, buf, 0, n)
+                at += n
+                next += n * 1000L / RATE
+                val wait = next - SystemClock.elapsedRealtime()
+                if (wait > 0) try { sleep(wait) } catch (_: InterruptedException) { return }
+                if (running) take(buf, n)
+            }
+        }
+
+        private fun readWav(f: File): ShortArray? {
+            val b = f.readBytes()
+            var i = 12
+            while (i + 8 <= b.size) {
+                val id = String(b, i, 4, Charsets.US_ASCII)
+                val n = (b[i + 4].toInt() and 255) or ((b[i + 5].toInt() and 255) shl 8) or ((b[i + 6].toInt() and 255) shl 16) or ((b[i + 7].toInt() and 255) shl 24)
+                if (id == "data") {
+                    val d = i + 8
+                    val size = minOf(n, b.size - d)
+                    return ShortArray(size / 2) { k -> ((b[d + 2 * k].toInt() and 255) or (b[d + 2 * k + 1].toInt() shl 8)).toShort() }
+                }
+                i += 8 + n
+            }
+            return null
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------ diagnostics
+    private fun file(c: Context) = File(File(c.filesDir, "diag").apply { mkdirs() }, "autosync.json")
+
+    /** A session in short: numbers only, no song name and no sound. */
+    private fun summary(s: Session): JSONObject {
+        val l = s.listener
+        val d = l.lastDecision
+        val o = JSONObject()
+            .put("at", s.startedAt)
+            .put("song", s.key.hashCode().toString(16))   // (only to tell sessions of the same song apart)
+            .put("kind", s.kind)
+            .put("source", s.source)
+            .put("clock", s.clockKind)
+            .put("lyrics", s.result.source)
+            .put("wordTimed", s.result.wordsCovered >= 0.9f)
+            .put("lines", s.result.lines.size)
+            .put("cur", s.curOffset)
+            .put("heardSec", round1(l.heardSec))
+            .put("levelDb", round1(l.levelDb))
+            .put("stretches", s.stretches)
+            .put("restarts", l.restarts)
+            .put("mic", JSONArray(s.modes.toList()))
+            .put("blocks", l.detector.blocks.size)
+            .put("endedBy", s.endedBy)
+        if (d != null) {
+            o.put("decision", d.kind.name.lowercase()).put("why", d.why)
+            d.ev?.let { e ->
+                o.put("best", Math.round(e.bestMs)).put("z", round1(e.zBest)).put("zSecond", round1(e.zSecond))
+                    .put("secondAt", if (e.secondMs.isNaN()) JSONObject.NULL else Math.round(e.secondMs)).put("zCur", round1(e.zCur))
+            }
+            d.even?.let { o.put("even", JSONArray().put(Math.round(it.bestMs)).put(round1(it.zBest))) }
+            d.odd?.let { o.put("odd", JSONArray().put(Math.round(it.bestMs)).put(round1(it.zBest))) }
+        }
+        // each block's own peak (where the lag curve of 5 s alone points, and how high)
+        val peaks = JSONArray()
+        for (b in l.detector.blocks) peaks.put(JSONArray().put(if (b.peakMs.isNaN()) 0 else Math.round(b.peakMs)).put(round1(b.peakZ)))
+        o.put("blockPeaks", peaks)
+        val tl = JSONArray()
+        for (t in s.timeline) tl.put(JSONArray().put(round1(t[0])).put(Math.round(t[1])).put(round1(t[2])))
+        o.put("timeline", tl)
+        s.applied?.let { o.put("applied", it) }
+        if (s.undone) o.put("undone", true)
+        return o
+    }
+
+    private fun round1(v: Double): Double = if (v.isNaN() || v.isInfinite()) 0.0 else Math.round(v * 10.0) / 10.0
+
+    @Synchronized private fun keep(c: Context, s: Session) {
+        try {
+            val f = file(c)
+            val arr = try { if (f.isFile) JSONArray(f.readText()) else JSONArray() } catch (_: Throwable) { JSONArray() }
+            arr.put(summary(s))
+            val out = JSONArray()
+            for (i in max(0, arr.length() - KEEP_SESSIONS) until arr.length()) out.put(arr.get(i))
+            val tmp = File(f.path + ".tmp")
+            tmp.writeText(out.toString())
+            if (!tmp.renameTo(f)) { f.delete(); tmp.renameTo(f) }
+        } catch (t: Throwable) {
+            Log.w(TAG, "diag: $t")
+        }
+    }
+
+    /** The last session of [key] was applied and then undone by the owner. */
+    @Synchronized private fun markUndone(c: Context, key: String) {
+        try {
+            val f = file(c)
+            if (!f.isFile) return
+            val arr = JSONArray(f.readText())
+            val tag = key.hashCode().toString(16)
+            for (i in arr.length() - 1 downTo 0) {
+                val o = arr.getJSONObject(i)
+                if (o.optString("song") == tag) { o.put("undone", true); break }
+            }
+            f.writeText(arr.toString())
+        } catch (_: Throwable) { }
+    }
+
+    /** Marks the last kept session of [key] as applied with [offset] (the screen applied the lock). */
+    fun noteApplied(key: String, offset: Long) {
+        val c = appCtx ?: return
+        worker.execute {
+            try {
+                synchronized(this) {
+                    val f = file(c)
+                    if (!f.isFile) return@execute
+                    val arr = JSONArray(f.readText())
+                    val tag = key.hashCode().toString(16)
+                    for (i in arr.length() - 1 downTo 0) {
+                        val o = arr.getJSONObject(i)
+                        if (o.optString("song") == tag) { o.put("applied", offset); break }
+                    }
+                    f.writeText(arr.toString())
+                }
+            } catch (_: Throwable) { }
+        }
+    }
+
+    /** The Screen check's part: the last sessions' summaries, the switch, and the detector's numbers. */
+    fun report(c: Context): JSONObject {
+        val arr = try { file(c).takeIf { it.isFile }?.let { JSONArray(it.readText()) } } catch (_: Throwable) { null } ?: JSONArray()
+        return JSONObject()
+            .put("sessions", arr)
+            .put("params", JSONObject().put("zLock", params.zLock).put("zConfirm", params.zConfirm).put("zSep", params.zSep)
+                .put("zGain", params.zGain).put("zHalf", params.zHalf).put("agreeMs", params.agreeMs).put("minMoveMs", params.minMoveMs)
+                .put("maxListenS", params.maxListenS))
+            .put("now", JSONObject().put("session", active).put("hearing", hearing).put("mode", modeName(mode)))
     }
 }

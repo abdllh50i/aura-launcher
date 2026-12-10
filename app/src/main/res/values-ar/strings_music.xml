@@ -46,6 +46,9 @@
     <string name="music_auto_listen_off">متوقف — اضبط يدوياً</string>
     <string name="music_auto_listen_listening">تسمع الشاشة لضبط الكلمات…</string>
     <string name="music_auto_listen_locked">تم ضبط التوقيت تلقائياً (%1$s ث)</string>
+    <string name="music_auto_listen_undo">تراجع</string>
+    <string name="music_auto_listen_undone">رجع التوقيت مثل ما كان</string>
+    <string name="music_timing_by_ear">%1$s ث · بالسمع</string>
     <string name="music_synced">تم الضبط</string>
     <string name="music_bt_lost">انقطع البلوتوث</string>
     <string name="music_tab_artists">الفنانين</string>

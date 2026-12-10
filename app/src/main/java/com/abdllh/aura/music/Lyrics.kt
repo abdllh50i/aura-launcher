@@ -272,6 +272,10 @@ object Lyrics {
         offsetFile(c).getLong(offsetKey(title, artist), 0L)
 
     private fun offsetFile(c: Context) = c.applicationContext.getSharedPreferences("aura_lyrics_offset", Context.MODE_PRIVATE)
+
+    /** The key a song's timing correction is kept by (and where it came from, [SyncOrigin]). */
+    fun songKey(title: String, artist: String): String = offsetKey(title, artist)
+
     private fun offsetKey(title: String, artist: String): String {
         val s = "${title.trim().lowercase()}|${artist.trim().lowercase()}"
         return MessageDigest.getInstance("SHA-1").digest(s.toByteArray()).joinToString("") { "%02x".format(it) }

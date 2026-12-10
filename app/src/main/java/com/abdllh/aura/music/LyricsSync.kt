@@ -220,6 +220,13 @@ object LyricsSync {
     private var own: Recorder? = null
     /** True while LyricsSync owns or taps the microphone (used by [OnDeviceAudioSync] to avoid conflicts). */
     val busyMic: Boolean get() = capturing != OFF
+
+    /**
+     * Every buffer this hears, lent on (beta 11): the on-device timing ([OnDeviceAudioSync]) hears through it while
+     * this records by itself, so the microphone is never opened twice. Called on the recording's thread: it must copy
+     * what it keeps and return at once.
+     */
+    @Volatile var shareListener: ((ShortArray, Int, Int) -> Unit)? = null
     /** A recording of our own that could not start (the microphone busy, refused): tried again 10 s later. */
     private var ownRetryAt = 0L
     private val tap: (ShortArray, Int, Int) -> Unit = { buf, n, rate -> feed(buf, n, rate) }
@@ -232,6 +239,8 @@ object LyricsSync {
         if (mode == OWN && now < ownRetryAt) return
         capturing = mode
         val wav = debugWav
+        // (the on-device timing's own recording lets go first: it hears through this one's from now on)
+        if (mode == OWN || (BuildConfig.DEBUG && wav != null)) OnDeviceAudioSync.yieldMic()
         if (BuildConfig.DEBUG && wav != null) { feeder = Feeder(wav).also { it.start() }; Log.i(TAG, "listening to $wav (debug)"); return }
         if (mode == TAP) MicTap.listener = tap
         else own = Recorder(c, Amri.enabled).also { it.start() }
@@ -375,6 +384,7 @@ object LyricsSync {
 
     /** The microphone's samples (its own thread): into the current piece, which goes when it is full. */
     private fun feed(buf: ShortArray, n: Int, rate: Int) {
+        shareListener?.invoke(buf, n, rate)
         if (rate != RATE || n <= 0) return
         val c = clock ?: return
         synchronized(lock) {
