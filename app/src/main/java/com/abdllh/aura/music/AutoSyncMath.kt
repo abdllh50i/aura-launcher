@@ -609,8 +609,17 @@ object LyricsAutoSyncMath {
         private var frameOut = 0
         var restarts = 0
             private set
+        /**
+         * The stretch's number (under [lock]): [gap] and [restart] come on the main thread while the worker may be in
+         * [work], so they only count it up, and the worker starts its own state afresh (front end, block, and for a
+         * restart the detector) when it sees a new number; a block it was closing as the stretch ended is dropped.
+         */
+        private var generation = 0
+        private var restartPending = false
+        /** The stretch the worker's own state belongs to (worker only). */
+        private var workerGen = 0
         /** Seconds of sound worked on, over all stretches. */
-        var heardSec = 0.0
+        @Volatile var heardSec = 0.0
             private set
         /** The level of what was heard (dBFS, RMS of the last stretch). */
         private var sumSq = 0.0
@@ -641,10 +650,15 @@ object LyricsAutoSyncMath {
 
         /** Everything heard so far counts for nothing (the sound was not the song's): a new detector and stretch. */
         fun restart() {
-            gap()
-            detector = Detector(lines, cur, p)
-            lastB = Double.NaN
-            heardSec = 0.0
+            synchronized(lock) {
+                pendingN = 0
+                fedTotal = 0
+                polls.clear()
+                lastB = Double.NaN
+                generation++
+                restartPending = true
+            }
+            heardSec = 0.0 // (at once for the poll's count; the worker sets it again with its new detector)
         }
 
         /** The microphone stops for a while (or the clock jumped): the next samples begin a new stretch. */
@@ -655,11 +669,8 @@ object LyricsAutoSyncMath {
                 pendingN = 0
                 fedTotal = 0
                 polls.clear()
+                generation++
             }
-            front = Front(p)
-            post = Post(p)
-            inBlock = 0
-            frameOut = 0
         }
 
         /** The clock's offset of this stretch: median of (heard ms - sample ms), NaN with no poll. */
@@ -685,18 +696,37 @@ object LyricsAutoSyncMath {
             val chunk: ShortArray
             val n: Int
             val b: Double
+            val lb: Double
+            val gen: Int
+            val restartNow: Boolean
             synchronized(lock) {
                 n = pendingN
                 chunk = pending.copyOf(n)
                 pendingN = 0
                 b = clockB()
+                lb = lastB
+                gen = generation
+                restartNow = restartPending
+                restartPending = false
+            }
+            if (gen != workerGen) {
+                // a new stretch since the last step: its frames start afresh (all over after a restart)
+                workerGen = gen
+                front = Front(p)
+                post = Post(p)
+                inBlock = 0
+                frameOut = 0
+                if (restartNow) {
+                    detector = Detector(lines, cur, p)
+                    heardSec = 0.0
+                }
             }
             if (n == 0) return null
             // a stretch that does not continue the clock of the one before: start over
-            if (!lastB.isNaN() && !b.isNaN() && abs(b - lastB) > 600.0) {
+            if (!lb.isNaN() && !b.isNaN() && abs(b - lb) > 600.0) {
                 detector = Detector(lines, cur, p)
                 restarts++
-                lastB = Double.NaN
+                synchronized(lock) { if (generation == gen) lastB = Double.NaN }
             }
             var closed: Decision? = null
             front.feed(chunk, 0, n) { v ->
@@ -708,7 +738,8 @@ object LyricsAutoSyncMath {
                     frameOut++
                     if (inBlock == BLOCK) {
                         inBlock = 0
-                        val bb = synchronized(lock) { clockB() }
+                        // (a stretch that ended while this was worked on: its block is dropped)
+                        val bb = synchronized(lock) { if (generation != gen) Double.NaN else clockB() }
                         if (!bb.isNaN()) {
                             val song = DoubleArray(BLOCK) { bb + (blockFirstFrame + it).toLong() * HOP * 1000.0 / RATE + FRAME / 2 * 1000.0 / RATE }
                             detector.addBlock(blockF.copyOf(), blockR.copyOf(), song)

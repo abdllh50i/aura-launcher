@@ -32,13 +32,14 @@ $aapt = Get-ChildItem "E:\Android\Sdk\build-tools" -Recurse -Filter aapt.exe | S
 $privileged = @("INSTALL_PACKAGES", "DELETE_PACKAGES", "WRITE_SECURE_SETTINGS", "MEDIA_CONTENT_CONTROL",
     "START_ACTIVITIES_FROM_BACKGROUND", "CAPTURE_AUDIO_OUTPUT", "MODIFY_AUDIO_ROUTING", "CAPTURE_MEDIA_OUTPUT",
     "READ_PRIVILEGED_PHONE_STATE", "MANAGE_USERS", "INTERACT_ACROSS_USERS", "BLUETOOTH_PRIVILEGED", "REBOOT")
-if ($aapt) {
-    $asked = & $aapt.FullName dump permissions $apk | Select-String "uses-permission: name='android.permission.([A-Z_]+)'" |
-        ForEach-Object { $_.Matches[0].Groups[1].Value }
-    $listed = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "system\etc\permissions\privapp-permissions-aura.xml"))
-    $missing = $asked | Where-Object { $privileged -contains $_ -and $listed -notmatch "android.permission.$_`"" }
-    if ($missing) { throw "privileged permissions asked for but not in privapp-permissions-aura.xml: $($missing -join ', ') (an enforcing unit would not boot)" }
-}
+# (no aapt, no ROM: the check must not be skipped)
+if (-not $aapt) { throw "aapt.exe not found under E:\Android\Sdk\build-tools: the privileged permissions cannot be checked" }
+$asked = & $aapt.FullName dump permissions $apk | Select-String "uses-permission: name='android.permission.([A-Z_]+)'" |
+    ForEach-Object { $_.Matches[0].Groups[1].Value }
+if (-not $asked) { throw "aapt listed no permissions for $apk: the privileged permissions cannot be checked" }
+$listed = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "system\etc\permissions\privapp-permissions-aura.xml"))
+$missing = $asked | Where-Object { $privileged -contains $_ -and $listed -notmatch "android.permission.$_`"" }
+if ($missing) { throw "privileged permissions asked for but not in privapp-permissions-aura.xml: $($missing -join ', ') (an enforcing unit would not boot)" }
 
 # ---- stage
 $stage = Join-Path $PSScriptRoot "stage"
