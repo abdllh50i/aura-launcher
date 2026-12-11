@@ -60,3 +60,19 @@ class SyncOriginTest {
         assertEquals(SyncOrigin.Kind.LEGACY_AUTO, SyncOrigin.resolve(o(SyncOrigin.Kind.MANUAL, 700L), 1_500L).kind)
     }
 }
+
+/** Which sample the speakers play now (beta 11): the system's own copy is ahead of them by the output's latency. */
+class SampleHeardAtTest {
+    @Test
+    fun theSystemCopyIsAheadOfTheSpeakers() {
+        val now = 10_000_000_000L
+        // the recording's timestamp: sample 32 000 taken 0.5 s ago -> 8 000 more by now
+        assertEquals(40_000L, LyricsAutoSyncMath.sampleHeardAt(now, 32_000L, now - 500_000_000L, 0L, 0L))
+        // the system's copy, 60 ms ahead of the speakers: what they play now was 960 samples earlier
+        assertEquals(39_040L, LyricsAutoSyncMath.sampleHeardAt(now, 32_000L, now - 500_000_000L, 0L, 0L, aheadMs = 60))
+        // no timestamp: from the last buffer's arrival
+        assertEquals(16_640L, LyricsAutoSyncMath.sampleHeardAt(now, -1L, 0L, 16_000L, now - 40_000_000L))
+        // nothing heard yet: before the stretch's first sample, not clamped (a clamp reads as the clock jumping)
+        assertEquals(-960L, LyricsAutoSyncMath.sampleHeardAt(now, -1L, 0L, 0L, 0L, aheadMs = 60))
+    }
+}

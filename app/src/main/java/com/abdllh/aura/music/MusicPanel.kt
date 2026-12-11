@@ -1276,6 +1276,9 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
             return
         }
         if (!force && OnDeviceAudioSync.runningFor(s.key)) return
+        // (a listening of this song that came to its end a moment ago — the screen shown again, Naghm's lyrics once more —
+        // is not started over in the same play)
+        if (!force && autoDoneKey == s.key && SystemClock.elapsedRealtime() - autoDoneAt < AUTO_AGAIN_AFTER_MS) return
         val heardPos: () -> Long? = {
             if (isGone || lyricsKey != s.key) null
             else when {
@@ -1306,6 +1309,8 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
      * listening could not decide is left as it was and not listened to again.
      */
     private fun autoOutcome(s: LyricSong, r: Lyrics.Result, was: SyncOrigin.Origin, out: OnDeviceAudioSync.Outcome) {
+        autoDoneKey = s.key
+        autoDoneAt = SystemClock.elapsedRealtime()
         if (isGone || lyricsKey != s.key || lyricsResult !== r) return
         val d = out.decision
         val now = System.currentTimeMillis()
@@ -1338,6 +1343,10 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
             }
         }
     }
+
+    /** The song whose listening came to its end last, and when (see [startAutoAudioSync]). */
+    private var autoDoneKey: String? = null
+    private var autoDoneAt = 0L
 
     private fun stopAutoAudioSync() {
         OnDeviceAudioSync.end("switch off")
@@ -2302,6 +2311,8 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         private const val PREF_AUTO_LISTEN = "lyricsAutoListen"
         /** An old automatic offset (beta 10's) listened to this long with no decision is left as it is for good. */
         private const val RECHECK_ENOUGH_S = 60.0
+        /** A song listened to to the end is not listened to again in this long (the same play). */
+        private const val AUTO_AGAIN_AFTER_MS = 8 * 60_000L
 
         /** The cover beside the lyrics, and the big one with no lyrics. */
         private const val COVER = 232

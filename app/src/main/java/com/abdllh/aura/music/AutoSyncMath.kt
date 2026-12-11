@@ -76,6 +76,10 @@ object LyricsAutoSyncMath {
         val zFar: Double = 1.5,
         val farFromMs: Double = 1000.0,
         val farSpanMs: Double = 5000.0,
+        /** Lyrics with line times only (an LRC: good to about a quarter of a second) need this much more z... */
+        val lrcZ: Double = 0.5,
+        /** ...and move at least this far. */
+        val lrcMinMoveMs: Double = 400.0,
         val wOnset: Double = 0.7,
         val smooth: Int = 5,
         val lrcSigmaMs: Double = 150.0,
@@ -389,6 +393,10 @@ object LyricsAutoSyncMath {
         val blocks = ArrayList<Block>()
         private var tpl: Templates? = null
         private val curL = (Math.rint(cur / STEP_MS).toInt()).coerceIn(-maxLag, maxLag)
+        /** Word-timed lyrics as the templates take them (90 % of the sung lines with word times). */
+        val wordTimed: Boolean = lines.filter { sung(it) }.let { sl ->
+            sl.isNotEmpty() && sl.count { it.words != null && it.words.isNotEmpty() } >= 0.9 * sl.size
+        }
 
         val templates: Templates? get() = tpl
 
@@ -523,11 +531,14 @@ object LyricsAutoSyncMath {
             val move = abs(ev.bestMs - cur)
             fun d(kind: Kind, why: String) = Decision(kind, why, if (kind == Kind.LOCK) Math.rint(ev.bestMs).toLong() else cur,
                 ev, even, odd, blocks.size)
-            if (move < p.minMoveMs) {
+            // (an LRC's lines are only good to about a quarter of a second: no smaller move from them, more evidence)
+            val minMove = if (wordTimed) p.minMoveMs else max(p.minMoveMs, p.lrcMinMoveMs)
+            val zLock = if (wordTimed) p.zLock else p.zLock + p.lrcZ
+            if (move < minMove) {
                 return if (ev.zBest >= p.zConfirm && agree && sep >= p.zSep) d(Kind.RIGHT, "confirmed")
                 else d(Kind.NONE, "near the current")
             }
-            val need = p.zLock + p.zFar * ((move - p.farFromMs) / p.farSpanMs).coerceIn(0.0, 1.0)
+            val need = zLock + p.zFar * ((move - p.farFromMs) / p.farSpanMs).coerceIn(0.0, 1.0)
             if (ev.zBest < need) return d(Kind.NONE, "weak")
             if (sep < p.zSep) return d(Kind.NONE, "second peak")
             if (ev.zBest - ev.zCur < p.zGain) return d(Kind.NONE, "no gain")
@@ -549,6 +560,23 @@ object LyricsAutoSyncMath {
             if (abs(d) > 1e-12) return k + (0.5 * (y[k - 1] - y[k + 1]) / d).coerceIn(-0.5, 0.5)
         }
         return k.toDouble()
+    }
+
+    /**
+     * Which sample of a stretch is heard from the speakers at [nowNs] (elapsedRealtimeNanos): from the recording's own
+     * timestamp (sample [tsFrame] was taken at [tsNs]) when there is one, else from the last buffer's arrival ([count]
+     * samples had come at [lastAtNs]). [aheadMs]: how far the samples are ahead of the speakers (the system's own copy
+     * is taken at the mixer, the output's latency before the speakers; the microphone's are not ahead: 0).
+     */
+    fun sampleHeardAt(nowNs: Long, tsFrame: Long, tsNs: Long, count: Long, lastAtNs: Long, aheadMs: Int = 0): Long {
+        val t = nowNs - aheadMs * 1_000_000L
+        // (it may be before the stretch's first sample: the clock's offset is worked out all the same, never clamped,
+        // which would read as a jump of the song's clock)
+        return when {
+            tsFrame >= 0 -> tsFrame + (t - tsNs) / 62_500L
+            lastAtNs > 0 -> count + (t - lastAtNs) / 62_500L
+            else -> count - aheadMs * 16L
+        }
     }
 
     // ------------------------------------------------------------------------------------------ a listening
@@ -609,6 +637,14 @@ object LyricsAutoSyncMath {
         /** A poll: at [sample] (of this stretch) the song was heard at [heardMs]. */
         fun clock(sample: Long, heardMs: Long) {
             synchronized(lock) { polls.add(sample to heardMs) }
+        }
+
+        /** Everything heard so far counts for nothing (the sound was not the song's): a new detector and stretch. */
+        fun restart() {
+            gap()
+            detector = Detector(lines, cur, p)
+            lastB = Double.NaN
+            heardSec = 0.0
         }
 
         /** The microphone stops for a while (or the clock jumped): the next samples begin a new stretch. */

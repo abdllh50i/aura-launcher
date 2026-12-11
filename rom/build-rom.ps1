@@ -24,6 +24,22 @@ if (-not $SkipGradle) {
 $apk = Join-Path $proj "app\build\outputs\apk\release\app-release.apk"
 if (-not (Test-Path $apk)) { throw "release APK not found: $apk" }
 
+# ---- every privileged permission the APK asks for must be in the privapp XML: on a unit with
+# ro.control_privapp_permissions=enforce, a system-image app asking for one that is not listed stops the boot
+# (system_server throws at systemReady). beta.11 asks for CAPTURE_AUDIO_OUTPUT and MODIFY_AUDIO_ROUTING (the lyrics'
+# timing from the system's own sound); listing them is the owner's decision (docs/DEV.md), so the build stops here.
+$aapt = Get-ChildItem "E:\Android\Sdk\build-tools" -Recurse -Filter aapt.exe | Sort-Object FullName | Select-Object -Last 1
+$privileged = @("INSTALL_PACKAGES", "DELETE_PACKAGES", "WRITE_SECURE_SETTINGS", "MEDIA_CONTENT_CONTROL",
+    "START_ACTIVITIES_FROM_BACKGROUND", "CAPTURE_AUDIO_OUTPUT", "MODIFY_AUDIO_ROUTING", "CAPTURE_MEDIA_OUTPUT",
+    "READ_PRIVILEGED_PHONE_STATE", "MANAGE_USERS", "INTERACT_ACROSS_USERS", "BLUETOOTH_PRIVILEGED", "REBOOT")
+if ($aapt) {
+    $asked = & $aapt.FullName dump permissions $apk | Select-String "uses-permission: name='android.permission.([A-Z_]+)'" |
+        ForEach-Object { $_.Matches[0].Groups[1].Value }
+    $listed = [IO.File]::ReadAllText((Join-Path $PSScriptRoot "system\etc\permissions\privapp-permissions-aura.xml"))
+    $missing = $asked | Where-Object { $privileged -contains $_ -and $listed -notmatch "android.permission.$_`"" }
+    if ($missing) { throw "privileged permissions asked for but not in privapp-permissions-aura.xml: $($missing -join ', ') (an enforcing unit would not boot)" }
+}
+
 # ---- stage
 $stage = Join-Path $PSScriptRoot "stage"
 if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }

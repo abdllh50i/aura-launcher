@@ -14,6 +14,10 @@
         <receiver
             android:name=".debug.HomeProbe"
             android:exported="true" />
+        <!-- The system's own sound heard for a while (SysCaptureProbe.kt): am broadcast -n com.abdllh.aura/.debug.SysCaptureProbe -->
+        <receiver
+            android:name=".debug.SysCaptureProbe"
+            android:exported="true" />
         <activity
             android:name=".debug.CarBakerActivity"
             android:exported="true"

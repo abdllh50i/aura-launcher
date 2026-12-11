@@ -25,6 +25,14 @@
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
     <uses-permission android:name="android.permission.MEDIA_CONTENT_CONTROL" />
     <uses-permission android:name="android.permission.START_ACTIVITIES_FROM_BACKGROUND" />
+    <!-- beta.11, the lyrics' timing from the system's own sound (music/SystemAudio.kt): a privileged AudioPolicy that
+         copies the media playback (LOOP_BACK|RENDER, the music stays on the speakers). An update gets these only if the
+         system partition's copy of AMRI asks for them too (and an enforcing unit's privapp XML lists them); without them
+         the microphone is used. Not in privapp-permissions-aura.xml: that is the owner's decision (docs/DEV.md). -->
+    <uses-permission android:name="android.permission.CAPTURE_AUDIO_OUTPUT"
+        xmlns:tools="http://schemas.android.com/tools" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_ROUTING"
+        xmlns:tools="http://schemas.android.com/tools" tools:ignore="ProtectedPermissions" />
 
     <!-- Android 11+ only shows an app the services it declares here: the speech recogniser and text to speech -->
     <queries>

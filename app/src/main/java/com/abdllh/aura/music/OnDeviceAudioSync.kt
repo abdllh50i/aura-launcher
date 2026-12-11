@@ -28,7 +28,10 @@ import kotlin.math.max
  * what the speakers play. Nothing of the sound is kept or sent: the samples become a few numbers per frame on the
  * spot, and those are dropped once their 5 s block is summed.
  *
- * The microphone is never fought for. The assistant's recording is shared when it runs ([MicTap]); the owner's server
+ * The system's own sound comes first when AMRI may have it ([SystemAudio]: a privileged copy of the media playback, the
+ * music still on the speakers; the copy is ahead of the speakers by the output's latency, which the clock accounts
+ * for). Without it, or when it hears only silence while the song plays (a player it does not get), the microphone:
+ * it is never fought for. The assistant's recording is shared when it runs ([MicTap]); the owner's server
  * listening ([LyricsSync]) shares its own recording ([LyricsSync.shareListener]) and takes the microphone first when it
  * wants one ([yieldMic]); only when neither records does this record by itself, and it stops at once (checked at every
  * read) when the assistant listens or answers, Settings records, a call or the reverse gear comes. A stretch of
@@ -68,6 +71,11 @@ object OnDeviceAudioSync {
         var endedBy = ""
         /** The decision's moments: (heard s, best ms, z) after each block. */
         val timeline = ArrayList<DoubleArray>()
+        /** The system's own sound could not be used for this song (and why), so the microphone was. */
+        @Volatile var systemFailed = false
+        var systemNote = ""
+        var systemOutLatencyMs = -1
+        var systemLeadMs = -1
     }
 
     /** The detector's tunables (the harness's numbers: tools/autosync, docs/DEV.md). */
@@ -79,15 +87,22 @@ object OnDeviceAudioSync {
     @Volatile private var session: Session? = null
     private var appCtx: Context? = null
 
-    // the capture: 0 off, TAP the assistant's recording, SHARED LyricsSync's, OWN a recording of ours, FEED (debug) a file
+    // the capture: 0 off, SYSTEM the system's own media playback (preferred), TAP the assistant's recording, SHARED
+    // LyricsSync's, OWN a recording of ours, FEED (debug) a file
     private const val OFF = 0
     private const val TAP = 1
     private const val SHARED = 2
     private const val OWN = 3
     private const val FEED = 4
+    private const val SYSTEM = 5
+    /** The system's sound heard as nothing but silence for this long while the song plays: the microphone takes over. */
+    private const val SYSTEM_SILENT_MS = 8000L
     @Volatile private var mode = OFF
     @Volatile private var own: Recorder? = null
     @Volatile private var feeder: Feeder? = null
+    @Volatile private var system: SystemAudio.Capture? = null
+    /** Sources whose playback the system capture did not hear in this run of the app (the Bluetooth daemon's, say). */
+    private val systemDeaf = HashSet<String>()
     /** The last samples' arrival (elapsedRealtimeNanos) and how many of this stretch had come by then. */
     @Volatile private var lastAt = 0L
     @Volatile private var lastCount = 0L
@@ -113,7 +128,7 @@ object OnDeviceAudioSync {
         end("another song")
         if (!s.result.synced || s.result.instrumental || s.result.lines.size < 2) return
         if (LyricsAutoSyncMath.isAlreadyAudioAligned(s.result.source)) return
-        if (!Amri.hasMicPermission(ctx)) return
+        if (!Amri.hasMicPermission(ctx) && !SystemAudio.granted(ctx)) return
         appCtx = ctx.applicationContext
         debugHook(ctx)
         session = s
@@ -159,7 +174,14 @@ object OnDeviceAudioSync {
             if (s.stopped) return
             val ctx = appCtx ?: return
             val pos = s.heardPosMs()
-            val want = if (pos == null || !micFree(ctx)) OFF else wanted()
+            // the system's own sound when it can be had (no microphone then), else the microphone when it is free
+            systemCheck(s)
+            val want = when {
+                pos == null -> OFF
+                systemUsable(ctx, s) -> SYSTEM
+                !micFree(ctx) -> OFF
+                else -> wanted()
+            }
             if (want == OFF) {
                 if (mode != OFF) {
                     stopCapture()
@@ -169,7 +191,8 @@ object OnDeviceAudioSync {
                 main.postDelayed(this, POLL_MS)
                 return
             }
-            if (mode != want || (want == OWN && own?.isAlive != true) || (want == FEED && feeder?.isAlive != true)) {
+            if (mode != want || (want == OWN && own?.isAlive != true) || (want == FEED && feeder?.isAlive != true) ||
+                (want == SYSTEM && system?.isAlive != true)) {
                 if (mode != OFF) s.listener.gap()
                 startCapture(ctx, want, s)
                 s.stretches++
@@ -179,9 +202,15 @@ object OnDeviceAudioSync {
             // where in this stretch's samples "now" is: the audio system's timestamp when we record, else the last
             // buffer's arrival
             val now = SystemClock.elapsedRealtimeNanos()
-            val sample = if (mode == OWN && tsFrame >= 0) tsFrame + (now - tsNanos) / 62_500L
-                else lastCount + (if (lastAt > 0) (now - lastAt) / 62_500L else 0L)
-            s.listener.clock(sample.coerceAtLeast(0L), pos!!)
+            val sys = system
+            val sample = when {
+                // (the system's copy is taken at the mixer: the sample heard now went there the output's latency ago)
+                mode == SYSTEM && sys != null ->
+                    LyricsAutoSyncMath.sampleHeardAt(now, sys.tsFrame, sys.tsNanos, lastCount, lastAt, sys.leadMs)
+                mode == OWN -> LyricsAutoSyncMath.sampleHeardAt(now, tsFrame, tsNanos, lastCount, lastAt)
+                else -> LyricsAutoSyncMath.sampleHeardAt(now, -1L, 0L, lastCount, lastAt)
+            }
+            s.listener.clock(sample, pos!!)
             if (s.listener.clockJumped()) {
                 // the song was moved, or its clock read anew: a new stretch (the listener starts over if it must)
                 Log.i(TAG, "the song's clock jumped: a new stretch")
@@ -238,7 +267,45 @@ object OnDeviceAudioSync {
         else -> OWN
     }
 
-    private fun modeName(m: Int) = when (m) { TAP -> "tap"; SHARED -> "shared"; OWN -> "own"; FEED -> "feed"; else -> "off" }
+    private fun modeName(m: Int) = when (m) {
+        TAP -> "tap"; SHARED -> "shared"; OWN -> "own"; FEED -> "feed"; SYSTEM -> "system"; else -> "off"
+    }
+
+    /** The system's own sound may be used for [s]'s song: granted, not given up on, and not a debug feed. */
+    private fun systemUsable(c: Context, s: Session): Boolean {
+        if (s.systemFailed) return false
+        if (BuildConfig.DEBUG && debugWav != null) return false
+        if (!SystemAudio.granted(c)) {
+            if (s.systemNote.isEmpty()) s.systemNote = "not granted (CAPTURE_AUDIO_OUTPUT, MODIFY_AUDIO_ROUTING)"
+            return false
+        }
+        if (s.source in systemDeaf) {
+            if (s.systemNote.isEmpty()) s.systemNote = "silent for ${s.source} earlier in this run"
+            return false
+        }
+        return true
+    }
+
+    /**
+     * The system capture failed to start, or hears only silence while the song plays (a player it does not get: the
+     * microphone takes over for this song, and for this source until the app starts again).
+     */
+    private fun systemCheck(s: Session) {
+        val sys = system ?: return
+        if (mode != SYSTEM) return
+        if (sys.outLatencyMs > 0) s.systemOutLatencyMs = sys.outLatencyMs
+        s.systemLeadMs = sys.leadMs
+        val err = sys.error
+        val silent = sys.started && sys.silentMs >= SYSTEM_SILENT_MS && s.heardPosMs() != null
+        if (err == null && !silent) return
+        s.systemFailed = true
+        s.systemNote = err ?: "silent ${sys.silentMs / 1000} s while the song played"
+        if (silent) systemDeaf.add(s.source)
+        Log.i(TAG, "the system's sound: ${s.systemNote}; the microphone instead")
+        stopCapture()
+        // (what was heard of the silence counts for nothing)
+        s.listener.restart()
+    }
 
     // ------------------------------------------------------------------------------------------ the microphone
     private fun take(buf: ShortArray, n: Int) {
@@ -260,6 +327,7 @@ object OnDeviceAudioSync {
             SHARED -> LyricsSync.shareListener = shareCallback
             OWN -> own = Recorder(c).also { it.start() }
             FEED -> feeder = Feeder(debugWav ?: return, s).also { it.start() }
+            SYSTEM -> system = SystemAudio.Capture(c) { buf, n -> if (mode == SYSTEM) take(buf, n) }.also { it.start() }
         }
         Log.i(TAG, "hearing through ${modeName(m)}")
     }
@@ -271,6 +339,8 @@ object OnDeviceAudioSync {
         own = null
         feeder?.running = false
         feeder = null
+        system?.let { it.quit(); try { it.join(500) } catch (_: InterruptedException) { } }
+        system = null
         mode = OFF
     }
 
@@ -411,6 +481,9 @@ object OnDeviceAudioSync {
             .put("stretches", s.stretches)
             .put("restarts", l.restarts)
             .put("mic", JSONArray(s.modes.toList()))
+            .put("system", if (s.systemNote.isEmpty()) (if ("system" in s.modes) "used" else "not tried") else s.systemNote)
+            .put("systemOutLatencyMs", s.systemOutLatencyMs)
+            .put("systemLeadMs", s.systemLeadMs)
             .put("blocks", l.detector.blocks.size)
             .put("endedBy", s.endedBy)
         if (d != null) {
@@ -484,11 +557,15 @@ object OnDeviceAudioSync {
         }
     }
 
-    /** The Screen check's part: the last sessions' summaries, the switch, and the detector's numbers. */
+    /**
+     * The Screen check's part: the last sessions' summaries, whether the system's own sound can be had here and why not
+     * ([SystemAudio.status]), and the detector's numbers.
+     */
     fun report(c: Context): JSONObject {
         val arr = try { file(c).takeIf { it.isFile }?.let { JSONArray(it.readText()) } } catch (_: Throwable) { null } ?: JSONArray()
         return JSONObject()
             .put("sessions", arr)
+            .put("systemAudio", try { SystemAudio.status(c) } catch (t: Throwable) { JSONObject().put("error", t.toString()) })
             .put("params", JSONObject().put("zLock", params.zLock).put("zConfirm", params.zConfirm).put("zSep", params.zSep)
                 .put("zGain", params.zGain).put("zHalf", params.zHalf).put("agreeMs", params.agreeMs).put("minMoveMs", params.minMoveMs)
                 .put("maxListenS", params.maxListenS))

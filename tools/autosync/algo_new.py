@@ -21,7 +21,8 @@ formula (the feature's and the template's own autocorrelation), so every lag rea
 
 The decision: a new offset only when the peak of all blocks is far above the noise (more so for a far move), alone (no
 other peak near its height more than 0.4 s away), clearly above the current offset, at least min_move from it, and the
-even blocks and the odd blocks, each on their own, peak within agree_ms of it with a z of their own. The current offset is confirmed
+even blocks and the odd blocks, each on their own, peak within agree_ms of it with a z of their own. Lyrics with
+line times only (an LRC, good to about a quarter of a second) need lrc_z more and move at least lrc_move_ms. The current offset is confirmed
 (and listening stops) when the peak is within min_move of it on the same terms.
 """
 import math
@@ -41,6 +42,7 @@ DEFAULT = dict(
     max_lag_ms=8000, min_blocks=4, max_listen_s=150.0,
     z_lock=6.0, z_sep=1.5, z_gain=3.0, z_half=3.0, agree_ms=200, min_move_ms=250, z_confirm=5.0,
     z_far=1.5, far_from_ms=1000.0, far_span_ms=5000.0,
+    lrc_z=0.5, lrc_move_ms=400,
     w_onset=0.7, smooth=5, lrc_sigma_ms=150, word_sigma_ms=60, word_weight=0.5,
 )
 
@@ -226,6 +228,9 @@ class Detector:
         self.max_lag = int(round(p["max_lag_ms"] / STEP_MS))
         self.lags = np.arange(-self.max_lag, self.max_lag + 1)
         self.blocks = []
+        # (word-timed lyrics as the templates take them: 90 % of the sung lines with word times)
+        sl = [l for l in lines if sung(l)]
+        self.word_timed = bool(sl) and sum(1 for l in sl if l.get("words")) >= 0.9 * len(sl)
         self.t0 = None
         self.mask = None
         self.known = None
@@ -343,12 +348,16 @@ class Detector:
                     for h in halves)
         sep = ev["z_best"] - ev["z_second"]
         move = abs(ev["best_ms"] - self.cur)
-        if move < p["min_move_ms"]:
+        # (an LRC's lines are only good to about a quarter of a second: no smaller move from them, and a little more
+        # evidence for any)
+        min_move = p["min_move_ms"] if self.word_timed else max(p["min_move_ms"], p["lrc_move_ms"])
+        z_lock = p["z_lock"] if self.word_timed else p["z_lock"] + p["lrc_z"]
+        if move < min_move:
             if ev["z_best"] >= p["z_confirm"] and agree and sep >= p["z_sep"]:
                 return "right", "confirmed", ev
             return None, "near the current", ev
         # (a far move needs more: up to z_far more from far_from_ms to far_from_ms + far_span_ms away)
-        need = p["z_lock"] + p["z_far"] * min(max((move - p["far_from_ms"]) / p["far_span_ms"], 0.0), 1.0)
+        need = z_lock + p["z_far"] * min(max((move - p["far_from_ms"]) / p["far_span_ms"], 0.0), 1.0)
         if ev["z_best"] < need:
             return None, "weak", ev
         if sep < p["z_sep"]:

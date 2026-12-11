@@ -38,7 +38,8 @@ class AutoSyncHarnessTest {
         out.append(HarnessTable.render("beta.10 as shipped (skips songs that have an offset)", old)).append('\n')
         out.append(HarnessTable.render("beta.10's detector on every case", oldAll)).append('\n')
         out.append(HarnessTable.render("beta.11", new)).append('\n')
-        out.append("beta.11 confirmed ${new.count { it.confirmed }} of ${new.count { it.case.category == "right" }} already-right songs; " +
+        out.append("beta.11 stopped early on ${new.count { it.confirmed }} confirmations of the current offset " +
+            "(${new.count { it.confirmed && it.case.category == "right" }} of the ${new.count { it.case.category == "right" }} already-right songs); " +
             "JVM time ${"%.1f".format(Locale.ROOT, newNanos / 1e9)} s for ${"%.0f".format(Locale.ROOT, heardSec)} s heard " +
             "(${"%.2f".format(Locale.ROOT, 100.0 * newNanos / 1e9 / heardSec)} % of one desktop core); total ${(System.nanoTime() - t0) / 1_000_000_000} s\n")
         println(out)
