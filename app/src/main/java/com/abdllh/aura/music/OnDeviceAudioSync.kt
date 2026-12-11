@@ -23,30 +23,49 @@ import java.util.concurrent.Executors
 import kotlin.math.max
 
 /**
- * The lyrics' timing by listening, on the unit (2.0 beta 11): while a song with timed lyrics plays on the music screen,
- * the car's microphone hears it for up to 2.5 minutes and [LyricsAutoSyncMath] works out how far the lyrics are from
- * what the speakers play. Nothing of the sound is kept or sent: the samples become a few numbers per frame on the
- * spot, and those are dropped once their 5 s block is summed.
+ * The lyrics' timing by listening, on the unit (2.0 beta 11, beta 12): while a song with timed lyrics plays on the
+ * music screen, the car's microphone hears it for up to 2.5 minutes and [LyricsAutoSyncMath] works out how far the
+ * lyrics are from what the speakers play. Nothing of the sound is kept or sent: the samples become a few numbers per
+ * frame on the spot, and those are dropped once their 5 s block is summed.
  *
- * The system's own sound comes first when AMRI may have it ([SystemAudio]: a privileged copy of the media playback, the
- * music still on the speakers; the copy is ahead of the speakers by the output's latency, which the clock accounts
- * for). Without it, or when it hears only silence while the song plays (a player it does not get), the microphone:
- * it is never fought for. The assistant's recording is shared when it runs ([MicTap]); the owner's server
+ * The microphone is never fought for. The assistant's recording is shared when it runs ([MicTap]); the owner's server
  * listening ([LyricsSync]) shares its own recording ([LyricsSync.shareListener]) and takes the microphone first when it
- * wants one ([yieldMic]); only when neither records does this record by itself, and it stops at once (checked at every
- * read) when the assistant listens or answers, Settings records, a call or the reverse gear comes. A stretch of
- * listening ends with the song paused, its place unknown or the microphone lent; the next one goes on with the same
- * song's blocks while the song's clock goes on as it was ([LyricsAutoSyncMath.Listener]).
+ * wants one ([yieldMic]); only when neither records does this record by itself, and that recording stops (checked at
+ * every read) when the assistant listens or answers, Settings records, a call or the reverse gear comes.
  *
- * The decision goes to the screen ([Session.onDecision]): LOCK (a new offset, when the evidence is strong and found
- * again by both halves of what was heard), RIGHT (the current offset confirmed), or nothing at the end. Every session
- * leaves a summary in files/diag/autosync.json (no song name, no sound) for the Screen check ([report]).
+ * beta 12, from the owner's car: with the lyrics up the music kept cutting out, the screen stuck for a moment with each
+ * cut, and both stopped when he left the music screen. Opening or closing a recording disturbs the music on that unit,
+ * and beta 11 closed and opened its own recording again and again within one song (at every jump of the song's clock,
+ * and every second for a recording that had ended by itself), each time waiting on the main thread for it to let go.
+ * Now our own recording is opened once and kept: across a pause, a jump of the clock, a decision and the end of the
+ * song (the next song's listening takes it over). It closes only when it must: the screen left, the switch off, the
+ * microphone wanted by the assistant, a call or reverse, a song that is not listened to, a long pause, or
+ * [LINGER_MS] with no listening. It is opened only near a song's start ([OPEN_LATEST_MS]), never again in a session
+ * after it failed, and nothing on the main thread ever waits for the audio system. The system's own sound
+ * ([SystemAudio], an audio policy that moves the music's tracks) is not used on its own; its status still goes to the
+ * Screen check. Nothing is shown on the screen while it listens (the owner's wish).
+ *
+ * A stretch of listening ends with the song paused, its place unknown, the microphone lent or the song's clock jumping;
+ * the next one goes on with the same song's blocks while the song's clock goes on as it was
+ * ([LyricsAutoSyncMath.Listener]). The decision goes to the screen ([Session.onDecision]): LOCK (a new offset, when the
+ * evidence is strong and found again by both halves of what was heard), RIGHT (the current offset confirmed), or
+ * nothing at the end. Every session leaves a summary in files/diag/autosync.json (no song name, no sound) for the
+ * Screen check ([report]).
  */
 object OnDeviceAudioSync {
     private const val TAG = "AuraAutoSync"
     private const val RATE = LyricsAutoSyncMath.RATE
     private const val POLL_MS = 1000L
     private const val KEEP_SESSIONS = 8
+
+    /** The system's own sound is not used on its own (beta 12, see above); [SystemAudio] stays for a later decision. */
+    private const val USE_SYSTEM_AUDIO = false
+    /** Our own recording is opened only this far into a song: later, a cut in the music would be heard mid-song. */
+    private const val OPEN_LATEST_MS = 20_000L
+    /** The song's place unknown (paused) for this many polls: the session ends and our recording closes. */
+    private const val PAUSE_END_POLLS = 60
+    /** A recording kept for the next song that no listening took over in this long is closed. */
+    private const val LINGER_MS = 10 * 60_000L
 
     /** What the screen is told: what was decided, and the session's own numbers. */
     class Outcome(val decision: LyricsAutoSyncMath.Decision, val heardSec: Double)
@@ -66,6 +85,11 @@ object OnDeviceAudioSync {
         val listener = LyricsAutoSyncMath.Listener(result.lines, curOffset, params)
         val startedAt = System.currentTimeMillis()
         @Volatile var stopped = false
+        /** What is heard now is not the song's (paused, its place unknown, nothing heard yet): it is dropped. */
+        @Volatile var paused = true
+        var nullPolls = 0
+        /** The song's place was known at least once in this session (a later long unknown is a pause). */
+        var everPlayed = false
         var stretches = 0
         var modes = LinkedHashSet<String>()
         var endedBy = ""
@@ -76,19 +100,30 @@ object OnDeviceAudioSync {
         var systemNote = ""
         var systemOutLatencyMs = -1
         var systemLeadMs = -1
+        /** Recordings of ours opened for this session; [reused]: the one kept from the song before was taken over. */
+        var opens = 0
+        var reused = false
+        var jumps = 0
+        /** Our own recording ended by itself (refused, an error): why; it is not opened again in this session. */
+        var ownError = ""
+        /** Why the microphone was not opened (diagnostics). */
+        var micNote = ""
     }
 
     /** The detector's tunables (the harness's numbers: tools/autosync, docs/DEV.md). */
     val params = LyricsAutoSyncMath.Params()
 
     private val main = Handler(Looper.getMainLooper())
-    private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "lyrics-autosync").apply { isDaemon = true } }
+    // (the detector's work at a background priority: never before the screen or the sound)
+    private val worker = Executors.newSingleThreadExecutor { r ->
+        Thread({ Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND); r.run() }, "lyrics-autosync").apply { isDaemon = true }
+    }
 
     @Volatile private var session: Session? = null
     private var appCtx: Context? = null
 
-    // the capture: 0 off, SYSTEM the system's own media playback (preferred), TAP the assistant's recording, SHARED
-    // LyricsSync's, OWN a recording of ours, FEED (debug) a file
+    // the capture: 0 off, SYSTEM the system's own media playback (not used on its own, see above), TAP the assistant's
+    // recording, SHARED LyricsSync's, OWN a recording of ours, FEED (debug) a file
     private const val OFF = 0
     private const val TAP = 1
     private const val SHARED = 2
@@ -98,20 +133,21 @@ object OnDeviceAudioSync {
     /** The system's sound heard as nothing but silence for this long while the song plays: the microphone takes over. */
     private const val SYSTEM_SILENT_MS = 8000L
     @Volatile private var mode = OFF
+    /** Our own recording, kept open across stretches and songs (see above). Main thread. */
     @Volatile private var own: Recorder? = null
+    /** The last recording of ours asked to close, until it has let go (the next one waits for it on its own thread). */
+    private var closing: Thread? = null
     @Volatile private var feeder: Feeder? = null
     @Volatile private var system: SystemAudio.Capture? = null
     /** Sources whose playback the system capture did not hear in this run of the app (the Bluetooth daemon's, say). */
     private val systemDeaf = HashSet<String>()
-    /** The last samples' arrival (elapsedRealtimeNanos) and how many of this stretch had come by then. */
-    @Volatile private var lastAt = 0L
-    @Volatile private var lastCount = 0L
-    /** From our own recording: the frame position and its time as the audio system tells it (more exact). */
-    @Volatile private var tsFrame = -1L
-    @Volatile private var tsNanos = 0L
 
-    private val tapCallback: (ShortArray, Int, Int) -> Unit = { buf, n, rate -> if (mode == TAP && rate == RATE) take(buf, n) }
-    private val shareCallback: (ShortArray, Int, Int) -> Unit = { buf, n, rate -> if (mode == SHARED && rate == RATE) take(buf, n) }
+    private val tapCallback: (ShortArray, Int, Int) -> Unit = { buf, n, rate ->
+        if (mode == TAP && rate == RATE) take(buf, n, SystemClock.elapsedRealtimeNanos())
+    }
+    private val shareCallback: (ShortArray, Int, Int) -> Unit = { buf, n, rate ->
+        if (mode == SHARED && rate == RATE) take(buf, n, SystemClock.elapsedRealtimeNanos())
+    }
 
     /** A song's listening is under way (hearing now or waiting for the song to play, the microphone to be free). */
     val active: Boolean get() = session != null
@@ -122,33 +158,53 @@ object OnDeviceAudioSync {
     fun runningFor(key: String): Boolean = session?.key == key
 
     /**
-     * Listen to [s]'s song. The screen calls it once its lyrics are up; a session for another song ends first.
+     * Listen to [s]'s song. The screen calls it once its lyrics are up; a session for another song ends first (its
+     * recording, if ours, is taken over).
      */
     fun begin(ctx: Context, s: Session) {
-        end("another song")
-        if (!s.result.synced || s.result.instrumental || s.result.lines.size < 2) return
-        if (LyricsAutoSyncMath.isAlreadyAudioAligned(s.result.source)) return
-        if (!Amri.hasMicPermission(ctx) && !SystemAudio.granted(ctx)) return
+        end("another song", close = false)
+        if (!s.result.synced || s.result.instrumental || s.result.lines.size < 2 ||
+            LyricsAutoSyncMath.isAlreadyAudioAligned(s.result.source) || !Amri.hasMicPermission(ctx)) {
+            release("nothing to hear in this song")
+            return
+        }
         appCtx = ctx.applicationContext
         debugHook(ctx)
+        main.removeCallbacks(lingerOver)
         session = s
         Log.i(TAG, "listening (${s.kind}, ${s.source}, ${s.clockKind}, offset ${s.curOffset} ms, ${s.result.lines.size} lines)")
         main.removeCallbacks(poll)
         main.postDelayed(poll, 350L)
     }
 
-    /** Listening stops (another song, the screen gone, the switch off, the owner's own timing): its summary is kept. */
-    fun end(why: String = "stopped") {
+    /**
+     * Listening stops (another song, the screen gone, the switch off, the owner's own timing, a decision): its summary
+     * is kept. [close]: our own recording closes too; otherwise it is kept for the next song, whose listening takes it
+     * over with no new cut in the music, until [release] or [LINGER_MS].
+     */
+    fun end(why: String = "stopped", close: Boolean = true) {
         main.removeCallbacks(poll)
-        val s = session ?: run { stopCapture(); return }
+        val s = session
         session = null
+        detach()
+        if (close) closeOwn()
+        else if (own != null) { main.removeCallbacks(lingerOver); main.postDelayed(lingerOver, LINGER_MS) }
+        if (s == null) return
         s.stopped = true
-        stopCapture()
         if (s.endedBy.isEmpty()) s.endedBy = why
         val c = appCtx
         if (c != null) worker.execute { keep(c, s) }
         main.post { s.onListeningChanged(false) }
     }
+
+    /** The recording kept for the next song is not wanted (this song is not listened to): it closes now. */
+    fun release(why: String) {
+        if (session != null || own == null) return
+        Log.i(TAG, "own recording let go ($why)")
+        closeOwn()
+    }
+
+    private val lingerOver = Runnable { if (session == null) closeOwn() }
 
     /** The owner took back what the last session of [key] (the screen's song) applied (its summary says so). */
     fun noteUndone(key: String) {
@@ -158,13 +214,12 @@ object OnDeviceAudioSync {
 
     /**
      * LyricsSync is about to record by itself: our own recording lets go first (it then hears through LyricsSync's).
-     * Main thread.
+     * Returns that recording's thread, for LyricsSync's to wait for before it opens the microphone. Main thread.
      */
-    fun yieldMic() {
-        if (mode == OWN || own != null || mode == FEED) {
-            stopCapture()
-            session?.listener?.gap()
-        }
+    fun yieldMic(): Thread? {
+        session?.let { pause(it) }
+        if (mode == FEED) detach()
+        return closeOwn() ?: closing?.takeIf { it.isAlive }
     }
 
     // ------------------------------------------------------------------------------------------ the clock and the steps
@@ -174,48 +229,50 @@ object OnDeviceAudioSync {
             if (s.stopped) return
             val ctx = appCtx ?: return
             val pos = s.heardPosMs()
-            // the system's own sound when it can be had (no microphone then), else the microphone when it is free
-            systemCheck(s)
-            val want = when {
-                pos == null -> OFF
-                systemUsable(ctx, s) -> SYSTEM
-                !micFree(ctx) -> OFF
-                else -> wanted()
-            }
-            if (want == OFF) {
-                if (mode != OFF) {
-                    stopCapture()
-                    s.listener.gap()
-                    s.onListeningChanged(false)
+            if (USE_SYSTEM_AUDIO) systemCheck(s)
+            reapOwn(s)
+            if (pos == null) {
+                // paused, or the song's place not known: what is heard now is not the song's (the recording stays)
+                pause(s)
+                if (++s.nullPolls >= PAUSE_END_POLLS) {
+                    // (a long pause: nothing plays, so our recording can close without a cut being heard; a song whose
+                    // place was never known may be playing, so a recording kept from the song before stays)
+                    Log.i(TAG, "paused for long: listening ends")
+                    end("paused", close = s.everPlayed)
+                    return
                 }
                 main.postDelayed(this, POLL_MS)
                 return
             }
-            if (mode != want || (want == OWN && own?.isAlive != true) || (want == FEED && feeder?.isAlive != true) ||
-                (want == SYSTEM && system?.isAlive != true)) {
-                if (mode != OFF) s.listener.gap()
-                startCapture(ctx, want, s)
-                s.stretches++
-                s.modes.add(modeName(want))
-                s.onListeningChanged(true)
+            s.nullPolls = 0
+            s.everPlayed = true
+            val want = wantNow(ctx, s, pos)
+            if (want != mode) switchTo(ctx, want, s)
+            if (mode == OFF) {
+                pause(s)
+                main.postDelayed(this, POLL_MS)
+                return
             }
-            // where in this stretch's samples "now" is: the audio system's timestamp when we record, else the last
-            // buffer's arrival
-            val now = SystemClock.elapsedRealtimeNanos()
-            val sys = system
-            val sample = when {
-                // (the system's copy is taken at the mixer: the sample heard now went there the output's latency ago)
-                mode == SYSTEM && sys != null ->
-                    LyricsAutoSyncMath.sampleHeardAt(now, sys.tsFrame, sys.tsNanos, lastCount, lastAt, sys.leadMs)
-                mode == OWN -> LyricsAutoSyncMath.sampleHeardAt(now, tsFrame, tsNanos, lastCount, lastAt)
-                else -> LyricsAutoSyncMath.sampleHeardAt(now, -1L, 0L, lastCount, lastAt)
-            }
-            s.listener.clock(sample, pos!!)
-            if (s.listener.clockJumped()) {
-                // the song was moved, or its clock read anew: a new stretch (the listener starts over if it must)
-                Log.i(TAG, "the song's clock jumped: a new stretch")
-                stopCapture()
+            if (s.paused) {
+                // what comes from now on is the song's: a new stretch
                 s.listener.gap()
+                s.paused = false
+                s.stretches++
+            }
+            // where in this stretch's samples "now" is: the last buffer's own time (the audio system's timestamp when
+            // our recording gives a sane one, else its arrival); the system's copy runs ahead of the speakers
+            val now = SystemClock.elapsedRealtimeNanos()
+            val lead = if (mode == SYSTEM) (system?.leadMs ?: 0) else 0
+            val sample = s.listener.sampleAt(now - lead * 1_000_000L)
+            if (sample >= 0) {
+                s.listener.clock(sample, pos)
+                if (s.listener.clockJumped()) {
+                    // the song was moved, or its clock read anew: a new stretch (the recording stays open)
+                    Log.i(TAG, "the song's clock jumped: a new stretch")
+                    s.jumps++
+                    s.stretches++
+                    s.listener.gap()
+                }
             }
             worker.execute { step(s) }
             if (s.listener.heardSec >= params.maxListenS) {
@@ -227,7 +284,7 @@ object OnDeviceAudioSync {
                     LyricsAutoSyncMath.Kind.NONE, d.why, s.curOffset, d.ev, d.even, d.odd, d.blocks)
                 val heard = s.listener.heardSec
                 val cb = s.onDecision
-                end()
+                end("listened out", close = false)
                 cb(Outcome(none, heard))
                 return
             }
@@ -247,8 +304,17 @@ object OnDeviceAudioSync {
                 "${"%.0f".format(Locale.ROOT, s.listener.heardSec)} s heard")
             s.endedBy = d.kind.name.lowercase()
             val cb = s.onDecision
-            end()
+            // (our recording stays for the rest of the song and the next one: closing it now would cut the music)
+            end(s.endedBy, close = false)
             cb(Outcome(d, s.listener.heardSec))
+        }
+    }
+
+    /** What is heard from now on is not the song's: dropped, and the stretch ends (the recording stays as it is). */
+    private fun pause(s: Session) {
+        if (!s.paused) {
+            s.paused = true
+            s.listener.gap()
         }
     }
 
@@ -259,16 +325,90 @@ object OnDeviceAudioSync {
         return !(m == AudioManager.MODE_IN_CALL || m == AudioManager.MODE_IN_COMMUNICATION || m == AudioManager.MODE_RINGTONE)
     }
 
-    /** How to hear now: the assistant's recording, LyricsSync's, or one of our own (debug: the file, or LyricsSync's). */
-    private fun wanted(): Int = when {
-        BuildConfig.DEBUG && debugWav != null -> if (LyricsSync.busyMic) SHARED else FEED
-        MicTap.active -> TAP
-        LyricsSync.busyMic -> SHARED
-        else -> OWN
+    /**
+     * How to hear now: the assistant's recording or LyricsSync's when they run, else ours: the one open is kept (never
+     * opened again every second); a new one only near the song's start ([OPEN_LATEST_MS]) and not after one failed in
+     * this session (debug: the file, or LyricsSync's).
+     */
+    private fun wantNow(c: Context, s: Session, pos: Long): Int {
+        if (USE_SYSTEM_AUDIO && systemUsable(c, s)) return SYSTEM
+        if (!micFree(c)) return OFF
+        if (BuildConfig.DEBUG && debugWav != null) return if (LyricsSync.busyMic) SHARED else FEED
+        if (MicTap.active) return TAP
+        if (LyricsSync.busyMic) return SHARED
+        if (own?.isAlive == true) return OWN
+        if (s.ownError.isNotEmpty()) return OFF
+        if (pos > OPEN_LATEST_MS) {
+            if (s.micNote.isEmpty()) s.micNote = "not opened mid-song (${pos / 1000} s)"
+            return OFF
+        }
+        return OWN
     }
 
     private fun modeName(m: Int) = when (m) {
         TAP -> "tap"; SHARED -> "shared"; OWN -> "own"; FEED -> "feed"; SYSTEM -> "system"; else -> "off"
+    }
+
+    /** Hear through [want] from now on: the stretch so far ends; our own recording is kept when it is still the way. */
+    private fun switchTo(c: Context, want: Int, s: Session) {
+        if (mode != OFF) pause(s)
+        detach()
+        when (want) {
+            OWN -> {
+                if (own?.isAlive == true) {
+                    if (s.opens == 0) s.reused = true
+                } else {
+                    own = Recorder(c, closing).also { it.start() }
+                    closing = null
+                    s.opens++
+                }
+            }
+            TAP -> { closeOwn(); MicTap.autoSyncListener = tapCallback }
+            SHARED -> { closeOwn(); LyricsSync.shareListener = shareCallback }
+            FEED -> { closeOwn(); feeder = debugWav?.let { Feeder(it, s).also { f -> f.start() } } }
+            SYSTEM -> {
+                closeOwn()
+                system = SystemAudio.Capture(c) { buf, n -> if (mode == SYSTEM) take(buf, n, SystemClock.elapsedRealtimeNanos()) }
+                    .also { it.start() }
+            }
+            else -> closeOwn()
+        }
+        mode = want
+        if (want != OFF) s.modes.add(modeName(want))
+        Log.i(TAG, "hearing through ${modeName(want)}")
+    }
+
+    /** Every way of hearing but our own recording let go (the callbacks, the debug feed, the system's sound). */
+    private fun detach() {
+        if (MicTap.autoSyncListener === tapCallback) MicTap.autoSyncListener = null
+        if (LyricsSync.shareListener === shareCallback) LyricsSync.shareListener = null
+        feeder?.running = false
+        feeder = null
+        system?.quit()
+        system = null
+        mode = OFF
+    }
+
+    /** Our own recording asked to close: it stops after its current read and lets go on its own thread. */
+    private fun closeOwn(): Thread? {
+        main.removeCallbacks(lingerOver)
+        val o = own ?: return null
+        own = null
+        if (mode == OWN) mode = OFF
+        o.quit()
+        closing = o
+        return o
+    }
+
+    /** A recording of ours that ended by itself: one that failed is not opened again in this session. */
+    private fun reapOwn(s: Session) {
+        val o = own ?: return
+        if (o.isAlive) return
+        own = null
+        if (mode == OWN) mode = OFF
+        val f = o.failure ?: return // (it made way: the assistant, a call, reverse, LyricsSync)
+        s.ownError = f
+        Log.i(TAG, "own recording failed: $f (not opened again for this song)")
     }
 
     /** The system's own sound may be used for [s]'s song: granted, not given up on, and not a debug feed. */
@@ -302,60 +442,35 @@ object OnDeviceAudioSync {
         s.systemNote = err ?: "silent ${sys.silentMs / 1000} s while the song played"
         if (silent) systemDeaf.add(s.source)
         Log.i(TAG, "the system's sound: ${s.systemNote}; the microphone instead")
-        stopCapture()
+        detach()
         // (what was heard of the silence counts for nothing)
         s.listener.restart()
+        s.paused = true
     }
 
     // ------------------------------------------------------------------------------------------ the microphone
-    private fun take(buf: ShortArray, n: Int) {
+    /** Samples heard, the last of them taken at [atNs] (elapsedRealtimeNanos): to the session's song, unless paused. */
+    private fun take(buf: ShortArray, n: Int, atNs: Long) {
         val s = session ?: return
-        if (s.stopped || n <= 0) return
-        s.listener.feed(buf, n)
-        lastCount = s.listener.samples
-        lastAt = SystemClock.elapsedRealtimeNanos()
-    }
-
-    private fun startCapture(c: Context, m: Int, s: Session) {
-        stopCapture()
-        lastAt = 0L
-        lastCount = 0L
-        tsFrame = -1L
-        mode = m
-        when (m) {
-            TAP -> MicTap.autoSyncListener = tapCallback
-            SHARED -> LyricsSync.shareListener = shareCallback
-            OWN -> own = Recorder(c).also { it.start() }
-            FEED -> feeder = Feeder(debugWav ?: return, s).also { it.start() }
-            SYSTEM -> system = SystemAudio.Capture(c) { buf, n -> if (mode == SYSTEM) take(buf, n) }.also { it.start() }
-        }
-        Log.i(TAG, "hearing through ${modeName(m)}")
-    }
-
-    private fun stopCapture() {
-        if (MicTap.autoSyncListener === tapCallback) MicTap.autoSyncListener = null
-        if (LyricsSync.shareListener === shareCallback) LyricsSync.shareListener = null
-        own?.let { it.quit(); try { it.join(300) } catch (_: InterruptedException) { } }
-        own = null
-        feeder?.running = false
-        feeder = null
-        system?.let { it.quit(); try { it.join(500) } catch (_: InterruptedException) { } }
-        system = null
-        mode = OFF
+        if (s.stopped || s.paused || n <= 0) return
+        s.listener.feedAt(buf, n, atNs)
     }
 
     /**
      * Our own recording, only while neither the assistant nor LyricsSync records: the owner's chosen microphone, as the
-     * assistant records it. It stops at once (checked at every read) when the assistant needs the microphone, a call
-     * or the reverse gear comes, or another recording of ours starts.
+     * assistant records it. It stops (checked at every read) when the assistant needs the microphone, a call or the
+     * reverse gear comes, or another recording of ours starts; and when asked to ([quit]), on its own thread, after
+     * [prev] (the one before) has let go.
      */
-    private class Recorder(private val c: Context) : Thread("autosync-mic") {
+    private class Recorder(private val c: Context, private val prev: Thread?) : Thread("autosync-mic") {
         @Volatile private var running = true
-        @Volatile private var rec: AudioRecord? = null
+        /** Why it ended by itself (refused, an error); null while it records, when asked to stop, or when it made way. */
+        @Volatile var failure: String? = null
+            private set
 
+        /** Stops after the current read (40 ms) and lets go on this thread: nothing waits for it. */
         fun quit() {
             running = false
-            try { rec?.stop() } catch (_: Throwable) { }
         }
 
         private fun free() = Amri.state == Amri.State.IDLE && !Amri.enrolling && !Amri.inCall && !Amri.reversing &&
@@ -363,40 +478,50 @@ object OnDeviceAudioSync {
 
         override fun run() {
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
-            if (!free()) return
+            // (one recording of ours at a time: the one before lets go first)
+            try { prev?.join(2000) } catch (_: InterruptedException) { }
+            if (!running || !free()) return
             val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val r = try {
                 AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, RATE, AudioFormat.CHANNEL_IN_MONO,
                     AudioFormat.ENCODING_PCM_16BIT, max(min, RATE))
             } catch (t: Throwable) {
-                Log.w(TAG, "mic: $t"); return
+                failure = "mic: $t"
+                Log.w(TAG, "mic: $t")
+                return
             }
             try {
-                if (r.state != AudioRecord.STATE_INITIALIZED) return
+                if (r.state != AudioRecord.STATE_INITIALIZED) { failure = "mic not initialised"; return }
                 AmriService.device(c, Amri.micId)?.let { r.preferredDevice = it }
-                rec = r
                 if (!running || !free()) return
                 r.startRecording()
-                if (r.recordingState != AudioRecord.RECORDSTATE_RECORDING) return
+                if (r.recordingState != AudioRecord.RECORDSTATE_RECORDING) { failure = "mic did not start"; return }
+                Log.i(TAG, "own recording open")
                 val buf = ShortArray(RATE / 25) // 40 ms
                 val ts = AudioTimestamp()
+                var total = 0L
                 while (running && free()) {
                     val n = r.read(buf, 0, buf.size)
-                    if (n < 0) break
-                    if (n > 0 && running) {
-                        take(buf, n)
-                        if (r.getTimestamp(ts, AudioTimestamp.TIMEBASE_MONOTONIC) == AudioRecord.SUCCESS) {
-                            tsFrame = ts.framePosition
-                            tsNanos = ts.nanoTime
-                        }
+                    if (n < 0) { if (running) failure = "read $n"; break }
+                    if (n == 0) continue
+                    total += n
+                    val arrived = SystemClock.elapsedRealtimeNanos()
+                    var at = arrived
+                    // (the last sample's own time by the audio system's timestamp, on the boot clock as the poll's —
+                    // the monotonic one stands still while the unit sleeps; believed only a little before its arrival)
+                    if (r.getTimestamp(ts, AudioTimestamp.TIMEBASE_BOOTTIME) == AudioRecord.SUCCESS) {
+                        val t = ts.nanoTime + (total - ts.framePosition) * LyricsAutoSyncMath.NS_PER_SAMPLE
+                        if (t <= arrived && arrived - t < 250_000_000L) at = t
                     }
+                    if (running) take(buf, n, at)
                 }
             } catch (t: Throwable) {
+                if (running) failure = "mic: $t"
                 Log.w(TAG, "mic: $t")
             } finally {
-                rec = null
                 try { r.stop() } catch (_: Throwable) { }
                 r.release()
+                Log.i(TAG, "own recording closed")
             }
         }
     }
@@ -416,7 +541,7 @@ object OnDeviceAudioSync {
                 override fun onReceive(ctx: Context, i: android.content.Intent) {
                     debugWav = i.getStringExtra("wav")?.takeIf { it.isNotBlank() }
                     Log.i(TAG, "debug feed: $debugWav")
-                    main.post { if (mode == FEED || debugWav != null) { stopCapture(); session?.listener?.gap() } }
+                    main.post { if (mode == FEED || debugWav != null) { session?.let { pause(it) }; detach(); closeOwn() } }
                 }
             }, android.content.IntentFilter("com.abdllh.aura.debug.LYRICS_FEED"))
         } catch (_: Throwable) { }
@@ -438,7 +563,7 @@ object OnDeviceAudioSync {
                 next += n * 1000L / RATE
                 val wait = next - SystemClock.elapsedRealtime()
                 if (wait > 0) try { sleep(wait) } catch (_: InterruptedException) { return }
-                if (running) take(buf, n)
+                if (running) take(buf, n, SystemClock.elapsedRealtimeNanos())
             }
         }
 
@@ -479,8 +604,12 @@ object OnDeviceAudioSync {
             .put("heardSec", round1(l.heardSec))
             .put("levelDb", round1(l.levelDb))
             .put("stretches", s.stretches)
+            .put("jumps", s.jumps)
             .put("restarts", l.restarts)
             .put("mic", JSONArray(s.modes.toList()))
+            .put("opens", s.opens)
+            .put("reused", s.reused)
+            .put("micNote", if (s.ownError.isNotEmpty()) "failed: ${s.ownError}" else s.micNote.ifEmpty { JSONObject.NULL })
             .put("system", if (s.systemNote.isEmpty()) (if ("system" in s.modes) "used" else "not tried") else s.systemNote)
             .put("systemOutLatencyMs", s.systemOutLatencyMs)
             .put("systemLeadMs", s.systemLeadMs)
@@ -569,6 +698,7 @@ object OnDeviceAudioSync {
             .put("params", JSONObject().put("zLock", params.zLock).put("zConfirm", params.zConfirm).put("zSep", params.zSep)
                 .put("zGain", params.zGain).put("zHalf", params.zHalf).put("agreeMs", params.agreeMs).put("minMoveMs", params.minMoveMs)
                 .put("maxListenS", params.maxListenS))
-            .put("now", JSONObject().put("session", active).put("hearing", hearing).put("mode", modeName(mode)))
+            .put("now", JSONObject().put("session", active).put("hearing", hearing).put("mode", modeName(mode))
+                .put("ownOpen", own?.isAlive == true).put("systemAudioUsed", USE_SYSTEM_AUDIO))
     }
 }

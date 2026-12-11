@@ -240,10 +240,10 @@ object LyricsSync {
         capturing = mode
         val wav = debugWav
         // (the on-device timing's own recording lets go first: it hears through this one's from now on)
-        if (mode == OWN || (BuildConfig.DEBUG && wav != null)) OnDeviceAudioSync.yieldMic()
+        val prev = if (mode == OWN || (BuildConfig.DEBUG && wav != null)) OnDeviceAudioSync.yieldMic() else null
         if (BuildConfig.DEBUG && wav != null) { feeder = Feeder(wav).also { it.start() }; Log.i(TAG, "listening to $wav (debug)"); return }
         if (mode == TAP) MicTap.listener = tap
-        else own = Recorder(c, Amri.enabled).also { it.start() }
+        else own = Recorder(c, Amri.enabled, prev).also { it.start() }
         Log.i(TAG, "listening (${if (mode == TAP) "the assistant's microphone" else "own recording"})")
     }
 
@@ -328,7 +328,9 @@ object LyricsSync {
      * answering, Settings records, a call or the reverse gear comes, the assistant's recording starts, or the
      * assistant is switched on or off meanwhile.
      */
-    private class Recorder(private val c: Context, private val enabledAtStart: Boolean) : Thread("lyrics-mic") {
+    private class Recorder(private val c: Context, private val enabledAtStart: Boolean,
+                           /** The on-device timing's recording that is letting go (beta 12): waited for here, first. */
+                           private val prev: Thread? = null) : Thread("lyrics-mic") {
         @Volatile private var running = true
         @Volatile private var rec: AudioRecord? = null
         /** Samples came (a recording that never gave one is not restarted at once). */
@@ -344,6 +346,8 @@ object LyricsSync {
 
         override fun run() {
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
+            // (one recording at a time on the unit: the on-device timing's lets go first)
+            try { prev?.join(2000) } catch (_: InterruptedException) { }
             if (!free()) return
             val min = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
             val r = try {

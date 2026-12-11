@@ -254,4 +254,53 @@ class OnDeviceAudioSyncTest {
         assertTrue(LyricsAutoSyncMath.isAlreadyAudioAligned("aligned"))
         assertTrue(!LyricsAutoSyncMath.isAlreadyAudioAligned("lrclib"))
     }
+
+    // ------------------------------------------------------------------ beta 12: the stretch's clock kept with its samples
+
+    @Test
+    fun theStretchClockFollowsTheLastBufferAndStartsAfreshAtAGap() {
+        val l = LyricsAutoSyncMath.Listener(lrc(0L), 0L)
+        assertEquals(-1L, l.sampleAt(1_000_000_000L))
+        val buf = ShortArray(640)
+        l.feedAt(buf, 640, 2_000_000_000L)
+        assertEquals(640L, l.sampleAt(2_000_000_000L))
+        // 40 ms after the last sample was taken: another 640 samples on
+        assertEquals(1_280L, l.sampleAt(2_040_000_000L))
+        l.gap()
+        assertEquals(-1L, l.sampleAt(2_040_000_000L))
+        l.feedAt(buf, 640, 3_000_000_000L)
+        assertEquals(640L, l.sampleAt(3_000_000_000L))
+        l.restart()
+        assertEquals(-1L, l.sampleAt(3_000_000_000L))
+    }
+
+    /**
+     * The app's way: each buffer with the time its last sample was taken on the boot clock (here hours after boot, as
+     * on a unit that slept), each poll at that clock's "now", a little after the buffer came.
+     */
+    @Test
+    fun locksThroughTheBootClockAsTheAppFeedsIt() {
+        val pcm = cabinSong(110, singing = true)
+        val offset = -1_900L
+        val l = LyricsAutoSyncMath.Listener(lrc(offset), 0L)
+        var t = 9L * 3_600_000_000_000L
+        var fed = 0
+        var nextPoll = 0
+        var d: LyricsAutoSyncMath.Decision? = null
+        while (fed < pcm.size && (d == null || d.kind == LyricsAutoSyncMath.Kind.NONE)) {
+            val n = min(640, pcm.size - fed)
+            t += n * LyricsAutoSyncMath.NS_PER_SAMPLE
+            l.feedAt(pcm.copyOfRange(fed, fed + n), n, t)
+            fed += n
+            if (fed >= nextPoll) {
+                val now = t + 17_000_000L
+                l.clock(l.sampleAt(now), (fed * 1000L / rate) + 17L)
+                nextPoll += rate
+                d = l.work()
+            }
+        }
+        assertNotNull("no decision", d)
+        assertEquals(LyricsAutoSyncMath.Kind.LOCK, d!!.kind)
+        assertTrue("locked ${d.offsetMs}", abs(d.offsetMs - offset) <= 100L)
+    }
 }

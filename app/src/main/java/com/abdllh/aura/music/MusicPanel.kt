@@ -437,7 +437,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
                 if (liveOff != lyricsOffset) {
                     // (Naghm's own timing, the owner's on the phone or its own listening: the unit's listening never
                     // fights it — beta 11)
-                    if (OnDeviceAudioSync.active) OnDeviceAudioSync.end("Naghm's timing")
+                    if (OnDeviceAudioSync.active) OnDeviceAudioSync.end("Naghm's timing", close = false)
                     SyncOrigin.keep(this, s.title, s.artist, SyncOrigin.Origin(SyncOrigin.Kind.PHONE, liveOff, at = System.currentTimeMillis()))
                     lyricsOffset = liveOff
                     lyrics { it.at(positionNow() + lyricsShift) }
@@ -736,7 +736,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         if (s?.key == lyricsKey && lyricsKey != null) return
         // another song: what listened to the one before stops (its timing goes on being made, and is kept)
         LyricsSync.end()
-        OnDeviceAudioSync.end("another song")
+        OnDeviceAudioSync.end("another song", close = false)
         lyrics { it.note(null) }
         lyricsKey = s?.key
         lyricsSong = s
@@ -911,25 +911,12 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
     }
 
     /**
-     * The listening at work, said in the lyrics' corner: what it does, and how much of the song is timed (since 1.16
-     * for timed lyrics: how many of the lines have their words).
+     * The server's listening at work (1.13-1.16 said it in the lyrics' corner). beta 12: nothing is said under the
+     * lyrics while a song is listened to — the owner did not want the note; what the server did shows in Settings and
+     * the Screen check. A note still up from before goes.
      */
-    private val syncStatus: (Int, Float) -> Unit = { what, covered ->
-        if (::lyricsView.isInitialized && !isGone) {
-            val pct = "${(covered * 100).toInt()}%"
-            val words = LyricsSync.wordsOnly
-            val text = when (what) {
-                LyricsSync.LISTENING -> when {
-                    words && covered > 0f -> getString(R.string.cap_words_listening_pct, pct)
-                    words -> getString(R.string.cap_words_listening)
-                    covered > 0f -> getString(R.string.lyrics_sync_listening_pct, pct)
-                    else -> getString(R.string.lyrics_sync_listening)
-                }
-                LyricsSync.WORKING -> getString(if (words) R.string.cap_words_working else R.string.lyrics_sync_working, pct)
-                else -> null
-            }
-            lyrics { it.note(text, if (what == LyricsSync.LISTENING) R.drawable.ic_mic else R.drawable.ic_lyrics) }
-        }
+    private val syncStatus: (Int, Float) -> Unit = { _, _ ->
+        if (::lyricsView.isInitialized && !isGone) lyrics { it.note(null) }
     }
 
     /**
@@ -1005,7 +992,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
     private fun applySongOffset(s: LyricSong, r: Lyrics.Result, newOffset: Long, notifyPhone: Boolean, showSnack: Boolean,
                                 origin: SyncOrigin.Origin? = null) {
         val o = origin ?: SyncOrigin.Origin(SyncOrigin.Kind.MANUAL, newOffset, at = System.currentTimeMillis())
-        if (o.kind == SyncOrigin.Kind.MANUAL && OnDeviceAudioSync.active) OnDeviceAudioSync.end("the owner's own timing")
+        if (o.kind == SyncOrigin.Kind.MANUAL && OnDeviceAudioSync.active) OnDeviceAudioSync.end("the owner's own timing", close = false)
         SyncOrigin.keep(this, s.title, s.artist, o)
         lyricsOffset = newOffset
         tapLitUntil = 0L
@@ -1265,7 +1252,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
             return
         }
         // (lyrics timed on the very recording by listening: only the speakers' delay could be off, not the song's own)
-        if (LyricsAutoSyncMath.isAlreadyAudioAligned(r.source)) return
+        if (LyricsAutoSyncMath.isAlreadyAudioAligned(r.source)) { OnDeviceAudioSync.release("lyrics timed on the recording"); return }
         val naghm = isNaghmSong(s)
         // the clock: the unit's own file and Naghm's are exact; the Bluetooth module tells whole seconds
         val exact = s.track != null || naghm || (!s.bt && yt)
@@ -1273,6 +1260,8 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         val kind = SyncOrigin.listenKind(origin, exact)
         if (kind == null) {
             if (com.abdllh.aura.BuildConfig.DEBUG) android.util.Log.d("AuraMusic", "auto-sync: not listening (${origin.kind}, ${origin.confirms} confirmations)")
+            // (a recording kept from the song before is let go now, near this song's start)
+            OnDeviceAudioSync.release("this song's timing is kept")
             return
         }
         if (!force && OnDeviceAudioSync.runningFor(s.key)) return
@@ -1294,11 +1283,8 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
             key = s.key, result = r, curOffset = lyricsOffset, kind = kind, source = source, clockKind = clock,
             heardPosMs = heardPos,
             onDecision = { out -> autoOutcome(s, r, origin, out) },
-            onListeningChanged = { listening ->
-                if (!isGone && !LyricsSync.busyMic) {
-                    lyrics { it.note(if (listening) getString(R.string.music_auto_listen_listening) else null, R.drawable.ic_mic) }
-                }
-            }
+            // (nothing on the screen while it listens: the owner did not want the note, beta 12)
+            onListeningChanged = { }
         ))
     }
 

@@ -46,6 +46,8 @@ import kotlin.math.sqrt
  */
 object LyricsAutoSyncMath {
     const val RATE = 16_000
+    /** One sample's time in ns (62 500 at 16 kHz). */
+    const val NS_PER_SAMPLE = 1_000_000_000L / RATE
     const val FRAME = 512
     const val HOP = 320
     const val STEP_MS = 20.0
@@ -640,6 +642,33 @@ object LyricsAutoSyncMath {
             }
         }
 
+        /**
+         * The microphone's samples with the time their last one was taken ([atNs], elapsedRealtimeNanos: the audio
+         * system's own timestamp when it gives a sane one, else the buffer's arrival) — beta 12: the clock of a stretch
+         * is kept here, under the same lock as the stretch itself, so a recording that stays open across stretches
+         * (a pause, a jump of the song's clock) never mixes one stretch's count with another's.
+         */
+        fun feedAt(pcm: ShortArray, n: Int, atNs: Long) {
+            if (n <= 0) return
+            synchronized(lock) {
+                if (pendingN + n > pending.size) pending = pending.copyOf(max(pending.size * 2, pendingN + n))
+                System.arraycopy(pcm, 0, pending, pendingN, n)
+                pendingN += n
+                fedTotal += n
+                lastFedCount = fedTotal
+                lastFedAt = atNs
+            }
+        }
+
+        /** The sample of this stretch that was taken at [atNs] (elapsedRealtimeNanos), or -1 before its first buffer. */
+        fun sampleAt(atNs: Long): Long = synchronized(lock) {
+            if (lastFedAt == 0L) -1L else lastFedCount + (atNs - lastFedAt) / NS_PER_SAMPLE
+        }
+
+        /** The last buffer of this stretch ([feedAt]): how many samples had come with it, and when its last was taken. */
+        private var lastFedCount = 0L
+        private var lastFedAt = 0L
+
         /** Samples fed in this stretch (the clock's poll reads it). */
         val samples: Long get() = synchronized(lock) { fedTotal }
 
@@ -653,6 +682,8 @@ object LyricsAutoSyncMath {
             synchronized(lock) {
                 pendingN = 0
                 fedTotal = 0
+                lastFedCount = 0L
+                lastFedAt = 0L
                 polls.clear()
                 lastB = Double.NaN
                 generation++
@@ -668,6 +699,8 @@ object LyricsAutoSyncMath {
                 if (!b.isNaN()) lastB = b
                 pendingN = 0
                 fedTotal = 0
+                lastFedCount = 0L
+                lastFedAt = 0L
                 polls.clear()
                 generation++
             }
