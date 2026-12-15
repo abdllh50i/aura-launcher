@@ -55,15 +55,21 @@ import kotlin.math.max
 object OnDeviceAudioSync {
     private const val TAG = "AuraAutoSync"
     private const val RATE = LyricsAutoSyncMath.RATE
-    private const val POLL_MS = 1000L
+    /**
+     * The song's place is looked at four times a second (beta 13: a pause is caught within a quarter second, so little
+     * of what is heard while it is paused gets in and the stretch after it continues the detector); the clock and the
+     * detector's step once a second ([STEP_EVERY] polls), as the harness's steps.
+     */
+    private const val POLL_MS = 250L
+    private const val STEP_EVERY = 4
     private const val KEEP_SESSIONS = 8
 
     /** The system's own sound is not used on its own (beta 12, see above); [SystemAudio] stays for a later decision. */
     private const val USE_SYSTEM_AUDIO = false
     /** Our own recording is opened only this far into a song: later, a cut in the music would be heard mid-song. */
     private const val OPEN_LATEST_MS = 20_000L
-    /** The song's place unknown (paused) for this many polls: the session ends and our recording closes. */
-    private const val PAUSE_END_POLLS = 60
+    /** The song's place unknown (paused) for this many polls (a minute): the session ends and our recording closes. */
+    private const val PAUSE_END_POLLS = (60_000L / POLL_MS).toInt()
     /** A recording kept for the next song that no listening took over in this long is closed. */
     private const val LINGER_MS = 10 * 60_000L
 
@@ -91,6 +97,8 @@ object OnDeviceAudioSync {
         /** What is heard now is not the song's (paused, its place unknown, nothing heard yet): it is dropped. */
         @Volatile var paused = true
         var nullPolls = 0
+        /** Polls since this stretch began (the clock and the step on every [STEP_EVERY]th). */
+        var ticks = 0
         /** The song's place was known at least once in this session (a later long unknown is a pause). */
         var everPlayed = false
         var stretches = 0
@@ -261,6 +269,11 @@ object OnDeviceAudioSync {
                 s.listener.gap()
                 s.paused = false
                 s.stretches++
+                s.ticks = 0
+            }
+            if (++s.ticks % STEP_EVERY != 0) {
+                main.postDelayed(this, POLL_MS)
+                return
             }
             // where in this stretch's samples "now" is: the last buffer's own time (the audio system's timestamp when
             // our recording gives a sane one, else its arrival); the system's copy runs ahead of the speakers
@@ -632,7 +645,12 @@ object OnDeviceAudioSync {
         for (b in l.detector.blocks) peaks.put(JSONArray().put(if (b.peakMs.isNaN()) 0 else Math.round(b.peakMs)).put(round1(b.peakZ)))
         o.put("blockPeaks", peaks)
         val tl = JSONArray()
-        for (t in s.timeline) tl.put(JSONArray().put(round1(t[0])).put(Math.round(t[1])).put(round1(t[2])))
+        // (a decision every second since beta 13: at most 40 of them, evenly, and always the last)
+        val every = maxOf(1, (s.timeline.size + 39) / 40)
+        for ((i, t) in s.timeline.withIndex()) {
+            if (i % every != 0 && i != s.timeline.size - 1) continue
+            tl.put(JSONArray().put(round1(t[0])).put(Math.round(t[1])).put(round1(t[2])))
+        }
         o.put("timeline", tl)
         return o
     }

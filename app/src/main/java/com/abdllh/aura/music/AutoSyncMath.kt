@@ -707,8 +707,18 @@ object LyricsAutoSyncMath {
         private var fedTotal = 0L
         /** This stretch's clock: (sample, heard ms) of each poll. */
         private val polls = ArrayList<Pair<Long, Long>>()
-        /** The clock's offset (heard ms - sample ms) of the stretch before, to see whether this one continues it. */
+        /**
+         * The clock's offset of the stretch before, to see whether this one continues it: heard ms minus the ms of the
+         * sample counted over every stretch ([globalFed]). beta 13: each stretch counts its samples from 0, so its own
+         * offset changes by where the song was when it began; compared as such, every new stretch (a pause, a moment
+         * of the song's place unknown) started the detector over and threw away all that was heard. Counted over all
+         * stretches it is the same while the song goes on, and after a pause too (nothing is fed while it is paused);
+         * only a seek or a new reading of the clock moves it.
+         */
         private var lastB = Double.NaN
+        /** Samples fed over every stretch (under [lock]); and how many had been when this stretch began. */
+        private var globalFed = 0L
+        private var stretchBase = 0L
         private val blockF = DoubleArray(BLOCK)
         private val blockR = DoubleArray(BLOCK)
         private var inBlock = 0
@@ -744,6 +754,7 @@ object LyricsAutoSyncMath {
                 System.arraycopy(pcm, 0, pending, pendingN, n)
                 pendingN += n
                 fedTotal += n
+                globalFed += n
             }
         }
 
@@ -760,6 +771,7 @@ object LyricsAutoSyncMath {
                 System.arraycopy(pcm, 0, pending, pendingN, n)
                 pendingN += n
                 fedTotal += n
+                globalFed += n
                 lastFedCount = fedTotal
                 lastFedAt = atNs
             }
@@ -791,6 +803,7 @@ object LyricsAutoSyncMath {
                 lastFedAt = 0L
                 polls.clear()
                 lastB = Double.NaN
+                stretchBase = globalFed
                 generation++
                 restartPending = true
             }
@@ -801,7 +814,8 @@ object LyricsAutoSyncMath {
         fun gap() {
             synchronized(lock) {
                 val b = clockB()
-                if (!b.isNaN()) lastB = b
+                if (!b.isNaN()) lastB = b - stretchBase * 1000.0 / RATE
+                stretchBase = globalFed
                 pendingN = 0
                 fedTotal = 0
                 lastFedCount = 0L
@@ -879,7 +893,8 @@ object LyricsAutoSyncMath {
                 n = pendingN
                 chunk = pending.copyOf(n)
                 pendingN = 0
-                b = clockB()
+                // (this stretch's clock offset over every stretch's samples, as [lastB] is)
+                b = clockB() - stretchBase * 1000.0 / RATE
                 lb = lastB
                 gen = generation
                 restartNow = restartPending

@@ -381,4 +381,65 @@ class OnDeviceAudioSyncTest {
         assertEquals(LyricsAutoSyncMath.Kind.LOCK, d!!.kind)
         assertTrue("locked ${d.offsetMs}", abs(d.offsetMs - offset) <= 100L)
     }
+
+    /**
+     * beta 13: a pause in the middle (the stretch ends at once, nothing is fed while it lasts, the boot clock goes on)
+     * keeps what was heard before it: the stretch after it continues the detector, which still finds the offset.
+     */
+    @Test
+    fun aPauseKeepsWhatWasHeardBeforeIt() {
+        val pcm = cabinSong(110, singing = true)
+        val offset = 1_700L
+        val l = LyricsAutoSyncMath.Listener(lrc(offset), 0L)
+        var t = 5_000_000_000L
+        var fed = 0
+        var nextPoll = rate
+        var d: LyricsAutoSyncMath.Decision? = null
+        var paused = false
+        while (fed < pcm.size && (d == null || d.kind == LyricsAutoSyncMath.Kind.NONE)) {
+            if (!paused && fed >= rate * 18) {
+                l.gap()
+                t += 9_000_000_000L
+                paused = true
+                l.gap()
+            }
+            val n = min(640, pcm.size - fed)
+            t += n * LyricsAutoSyncMath.NS_PER_SAMPLE
+            l.feedAt(pcm.copyOfRange(fed, fed + n), n, t)
+            fed += n
+            if (fed >= nextPoll) {
+                l.clock(l.sampleAt(t), fed * 1000L / rate)
+                nextPoll += rate
+                d = l.work()
+            }
+        }
+        assertEquals("the pause started the detector over", 0, l.restarts)
+        assertNotNull("no decision", d)
+        assertEquals(LyricsAutoSyncMath.Kind.LOCK, d!!.kind)
+        assertTrue("locked ${d.offsetMs}", abs(d.offsetMs - offset) <= 100L)
+    }
+
+    /** A seek (the song's clock moved, the sound did not follow it at once) still starts the detector over. */
+    @Test
+    fun aJumpOfTheSongsClockStartsOver() {
+        val pcm = cabinSong(60, singing = true)
+        val l = LyricsAutoSyncMath.Listener(lrc(0L), 0L)
+        var t = 5_000_000_000L
+        var fed = 0
+        var nextPoll = rate
+        var jump = 0L
+        while (fed < pcm.size) {
+            if (jump == 0L && fed >= rate * 25) { l.gap(); jump = 7_000L }
+            val n = min(640, pcm.size - fed)
+            t += n * LyricsAutoSyncMath.NS_PER_SAMPLE
+            l.feedAt(pcm.copyOfRange(fed, fed + n), n, t)
+            fed += n
+            if (fed >= nextPoll) {
+                l.clock(l.sampleAt(t), fed * 1000L / rate + jump)
+                nextPoll += rate
+                l.work()
+            }
+        }
+        assertEquals(1, l.restarts)
+    }
 }
