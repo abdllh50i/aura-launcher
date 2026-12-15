@@ -75,10 +75,64 @@ class HarnessCase(
 class HarnessResult(val case: HarnessCase, val locked: Boolean, val offsetMs: Long?, val atSec: Double, val why: String,
                     val confirmed: Boolean = false)
 
-/** The report's table, by SNR band (markdown). */
+/** The report's tables, by SNR band (markdown). */
 object HarnessTable {
     private val bands = listOf(Triple("< 0 dB", -99.0, 0.0), Triple("0-4 dB", 0.0, 4.0), Triple("4-8 dB", 4.0, 8.0),
         Triple("8-12 dB", 8.0, 12.0), Triple("> 12 dB", 12.0, 99.0), Triple("all 0-12 dB", 0.0, 12.0), Triple("all", -99.0, 99.0))
+
+    /** A good outcome: a lock within 300 ms of the truth, or the current offset confirmed when it was within 300 ms. */
+    private fun good(r: HarnessResult) =
+        (r.locked && kotlin.math.abs(r.offsetMs!! - r.case.trueOffsetMs) <= 300) ||
+            (r.confirmed && kotlin.math.abs(r.case.trueOffsetMs - r.case.curOffsetMs) < 300)
+
+    /** The q-quantile, linear between ranks (numpy's default). */
+    private fun quantile(xs: List<Double>, q: Double): Double {
+        if (xs.isEmpty()) return Double.NaN
+        val s = xs.sorted()
+        val h = (s.size - 1) * q
+        val lo = kotlin.math.floor(h).toInt()
+        return if (lo + 1 < s.size) s[lo] + (h - lo) * (s[lo + 1] - s[lo]) else s[lo]
+    }
+
+    private fun q3(xs: List<Double>) = if (xs.isEmpty()) "- / - / -" else
+        listOf(0.5, 0.75, 0.9).joinToString(" / ") { "%.0f".format(java.util.Locale.ROOT, quantile(xs, it)) }
+
+    /**
+     * How long it took: the seconds heard to a lock and to a confirmation (median / p75 / p90 of those that came), and
+     * how many cases had a good outcome (a lock within 300 ms of the truth, or a right offset confirmed) by 20, 30, 45
+     * and 60 s. The renderings end with their song (60-150 s), so a case not decided by its end counts as not decided.
+     */
+    fun times(title: String, rs: List<HarnessResult>): String {
+        val sb = StringBuilder("### $title\n\n")
+        sb.append("| SNR band | cases | locks | s to a lock (median / p75 / p90) | confirmations | s to a confirmation | good by 20 s | by 30 s | by 45 s | by 60 s | not decided |\n")
+        sb.append("|---|---|---|---|---|---|---|---|---|---|---|\n")
+        for ((name, lo, hi) in bands) {
+            val b = rs.filter { it.case.snrDb >= lo && it.case.snrDb < hi }
+            if (b.isEmpty()) continue
+            val lk = b.filter { it.locked }
+            val cf = b.filter { it.confirmed }
+            val by = listOf(20, 30, 45, 60).map { t -> b.count { good(it) && it.atSec <= t } }
+            sb.append("| $name | ${b.size} | ${lk.size} | ${q3(lk.map { it.atSec })} | ${cf.size} | ${q3(cf.map { it.atSec })} | " +
+                "${by.joinToString(" | ")} | ${b.count { !it.locked && !it.confirmed }} |\n")
+        }
+        return sb.toString()
+    }
+
+    /** The same by the lyrics' kind (word-timed, LRC) and how far the offset was from the truth. */
+    fun timesByKind(title: String, rs: List<HarnessResult>): String {
+        val sb = StringBuilder("### $title\n\n")
+        sb.append("| lyrics | offset off by | cases | good | s to it (median / p75 / p90) | good by 30 s | by 45 s | wrong locks |\n")
+        sb.append("|---|---|---|---|---|---|---|---|\n")
+        val far = listOf(Triple("< 0.3 s (right)", 0L, 300L), Triple("0.3-2 s", 300L, 2001L), Triple("> 2 s", 2001L, Long.MAX_VALUE))
+        for (kind in listOf("words", "lines")) for ((name, lo, hi) in far) {
+            val b = rs.filter { r -> r.case.lyricsKind == kind && kotlin.math.abs(r.case.trueOffsetMs - r.case.curOffsetMs).let { it >= lo && it < hi } }
+            if (b.isEmpty()) continue
+            val g = b.filter { good(it) }
+            sb.append("| ${if (kind == "words") "word-timed" else "LRC"} | $name | ${b.size} | ${g.size} | ${q3(g.map { it.atSec })} | " +
+                "${g.count { it.atSec <= 30 }} | ${g.count { it.atSec <= 45 }} | ${b.count { it.locked && kotlin.math.abs(it.offsetMs!! - it.case.trueOffsetMs) > 300 }} |\n")
+        }
+        return sb.toString()
+    }
 
     fun render(title: String, rs: List<HarnessResult>): String {
         val sb = StringBuilder("### $title\n\n")

@@ -1,6 +1,8 @@
 """Parity fixtures for the Kotlin (app/src/test/resources/autosync): what algo_new.py makes of
   - a synthetic signal both languages generate the same way (front end: the raw voice feature per frame), and
-  - the feature arrays of a few cabin renderings (detector: the decision after each block).
+  - the feature arrays of a few cabin renderings (detector: the decision after each block, and from the 4th block on
+    also with the next block unfinished, its first 100 and 175 frames: beta.13's decision at every step, before the
+    session's steadiness; and beta.12's rule after each block, which Params.beta12() must give back).
 No sound and no lyric text goes in: features are numbers per 20 ms frame, lines are times only.
 
     python fixtures.py --cases D:\\k2501-work\\tmp\\v2\\scratch\\autosync\\cases_b --ids case_012,case_101 --out <dir>
@@ -66,7 +68,15 @@ def case_fixture(c, max_blocks=12):
     fm, fo = algo_new.features(pcm[s0:], p)
     nfr = len(fm)
     det = algo_new.Detector(meta["lines"], meta["cur_offset_ms"], p)
-    blocks, expect = [], []
+    old = algo_new.Detector(meta["lines"], meta["cur_offset_ms"], dict(algo_new.BETA12))
+    blocks, expect, partials, expect_b12 = [], [], [], []
+
+    def outcome(d, why, ev):
+        e = {"kind": d or "none", "why": why}
+        if ev is not None:
+            e.update(best=ev["best_ms"], z=ev["z_best"], z2=ev["z_second"], zc=ev["z_cur"])
+        return e
+
     for k in range(max_blocks):
         a, b = k * algo_new.BLOCK, (k + 1) * algo_new.BLOCK
         ready = s0 + (b + 1 + p["ht"]) * algo_new.HOP + algo_new.FRAME
@@ -74,18 +84,24 @@ def case_fixture(c, max_blocks=12):
             break
         known = [q for q in polls if q[0] <= ready]
         bclk = float(np.median([h - s * 1000.0 / algo_new.SR for s, h in known]))
+        # (the values as the fixture keeps them, so both sides sum the very same numbers)
+        f = np.array([float("%.9g" % x) for x in fm[a:b]])
+        r = np.array([float("%.9g" % x) for x in fo[a:b]])
         song0 = bclk + (s0 + a * algo_new.HOP + algo_new.FRAME / 2) * 1000.0 / algo_new.SR
         song = song0 + np.arange(b - a) * algo_new.STEP_MS
-        det.add_block(fm[a:b], fo[a:b], song)
-        d, why, ev = det.decide()
-        blocks.append({"song0": song0, "f": [float("%.9g" % x) for x in fm[a:b]], "r": [float("%.9g" % x) for x in fo[a:b]]})
-        e = {"kind": d or "none", "why": why}
-        if ev is not None:
-            e.update(best=ev["best_ms"], z=ev["z_best"], z2=ev["z_second"], zc=ev["z_cur"])
-        expect.append(e)
+        if k >= 3:
+            for m in (100, 175):
+                opn = det.partial(f[:m], r[:m], song[:m])
+                partials.append(dict(outcome(*det.decide(opn)), after=k, m=m))
+        det.add_block(f, r, song)
+        blocks.append({"song0": song0, "f": [float(x) for x in f], "r": [float(x) for x in r]})
+        expect.append(outcome(*det.decide()))
+        old.add_block(f, r, song)
+        expect_b12.append(outcome(*old.decide()))
     lines = [{"ms": l["ms"], "endMs": l.get("endMs", -1), "words": l.get("words"), "ends": l.get("ends")} for l in meta["lines"]]
     return {"case": os.path.basename(c), "kind": meta["lyrics_kind"], "cur": meta["cur_offset_ms"],
-            "true": meta["true_offset_ms"], "lines": lines, "blocks": blocks, "expect": expect}
+            "true": meta["true_offset_ms"], "lines": lines, "blocks": blocks, "expect": expect, "partials": partials,
+            "expect_b12": expect_b12}
 
 
 def main():
@@ -101,7 +117,8 @@ def main():
         fx = case_fixture(os.path.join(a.cases, cid))
         with open(os.path.join(a.out, "detector-%d.json" % (i + 1)), "w") as fh:
             json.dump(fx, fh)
-        print(cid, fx["kind"], "true", fx["true"], "cur", fx["cur"], [(e["kind"], round(e.get("best", 0))) for e in fx["expect"]])
+        print(cid, fx["kind"], "true", fx["true"], "cur", fx["cur"], [(e["kind"], round(e.get("best", 0))) for e in fx["expect"]],
+              [(e["after"], e["m"], e["kind"]) for e in fx["partials"]], "beta.12:", [e["kind"] for e in fx["expect_b12"]])
 
 
 if __name__ == "__main__":

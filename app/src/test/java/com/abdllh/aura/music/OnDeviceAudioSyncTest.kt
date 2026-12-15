@@ -207,14 +207,18 @@ class OnDeviceAudioSyncTest {
     }
 
     // ------------------------------------------------------------------------------------------ the agreement rule
-    /** Blocks whose feature follows the word-timed template moved by [lagEven] (even blocks) and [lagOdd] (odd). */
-    private fun crafted(lagEven: Double, lagOdd: Double, blocks: Int = 14): LyricsAutoSyncMath.Detector {
+    /**
+     * Blocks whose feature follows the word-timed template moved by [lagEven] (even blocks) and [lagOdd] (odd), [amp]
+     * strong over the noise, heard with the song's offset at [cur].
+     */
+    private fun crafted(lagEven: Double, lagOdd: Double, blocks: Int = 14, amp: Double = 0.6, cur: Long = 0L,
+                        p: LyricsAutoSyncMath.Params = LyricsAutoSyncMath.Params()): LyricsAutoSyncMath.Detector {
         val lines = sungAt.mapIndexed { i, (a, b) ->
             val words = LongArray(4) { a + it * (b - a) / 4 }
             val ends = LongArray(4) { a + (it + 1) * (b - a) / 4 - 60 }
             Lyrics.Line(a, "w $i", words, ends)
         }
-        val det = LyricsAutoSyncMath.Detector(lines, 0L)
+        val det = LyricsAutoSyncMath.Detector(lines, cur, p)
         val tpl = LyricsAutoSyncMath.templates(lines, -20_000.0, 10_000)
         var seed = 3L
         for (k in 0 until blocks) {
@@ -223,7 +227,7 @@ class OnDeviceAudioSyncTest {
             val f = DoubleArray(song.size) { i ->
                 seed = (seed * 1103515245L + 12345L) and 0x7FFFFFFFL
                 val g = tpl.mask[((song[i] + lag + 20_000.0) / 20.0).toInt()]
-                0.6 * g + 0.8 * (seed.toDouble() / 0x7FFFFFFF)
+                amp * g + 0.8 * (seed.toDouble() / 0x7FFFFFFF)
             }
             val r = DoubleArray(song.size) { i -> if (i >= 3) maxOf(0.0, f[i] - f[i - 3]) else 0.0 }
             det.addBlock(f, r, song)
@@ -246,6 +250,80 @@ class OnDeviceAudioSyncTest {
         val d = det.decide()
         assertEquals(LyricsAutoSyncMath.Kind.LOCK, d.kind)
         assertTrue("locked ${d.offsetMs}", abs(d.offsetMs - 1_200L) <= 40L)
+    }
+
+    // ------------------------------------------------------------------ beta 13: faster, with the same care
+
+    /** A near move (the lyrics' own error) locks on evidence that a far move, or beta 12's rule, still waits on. */
+    @Test
+    fun aNearMoveNeedsLessThanAFarOne() {
+        val near = crafted(1_200.0, 1_200.0, blocks = 4, amp = 0.05).decide()
+        assertEquals("near: ${near.why} at z ${near.ev?.zBest}", LyricsAutoSyncMath.Kind.LOCK, near.kind)
+        assertTrue("locked ${near.offsetMs}", abs(near.offsetMs - 1_200L) <= 40L)
+        // the same sound with the song's offset 4.2 s away from it: a far move keeps beta 12's terms
+        val far = crafted(1_200.0, 1_200.0, blocks = 4, amp = 0.05, cur = -3_000L).decide()
+        assertEquals("far: ${far.why} at z ${far.ev?.zBest}", LyricsAutoSyncMath.Kind.NONE, far.kind)
+        val old = crafted(1_200.0, 1_200.0, blocks = 4, amp = 0.05, p = LyricsAutoSyncMath.Params.beta12()).decide()
+        assertEquals("beta 12: ${old.why}", LyricsAutoSyncMath.Kind.NONE, old.kind)
+    }
+
+    /** The listening as the app runs it: the decisions (heard s, closed blocks, the decision) of every worker step. */
+    private fun steps(pcm: ShortArray, lines: List<Lyrics.Line>, cur: Long, p: LyricsAutoSyncMath.Params): List<Triple<Double, Int, LyricsAutoSyncMath.Decision>> {
+        val l = LyricsAutoSyncMath.Listener(lines, cur, p)
+        val out = ArrayList<Triple<Double, Int, LyricsAutoSyncMath.Decision>>()
+        var fed = 0
+        var nextPoll = 0
+        while (fed < pcm.size) {
+            val n = min(640, pcm.size - fed)
+            l.feed(pcm.copyOfRange(fed, fed + n), n)
+            fed += n
+            if (fed >= nextPoll) {
+                l.clock(fed.toLong(), fed * 1000L / rate)
+                nextPoll += rate
+                l.work()?.let { out.add(Triple(fed.toDouble() / rate, l.detector.blocks.size, it)) }
+            }
+        }
+        return out
+    }
+
+    /** The made-up song's lyrics with word times (four words a line), [offsetMs] off the song's clock. */
+    private fun worded(offsetMs: Long) = sungAt.mapIndexed { i, (a, b) ->
+        Lyrics.Line(a + offsetMs, "line $i", LongArray(4) { a + offsetMs + it * (b - a) / 4 },
+            LongArray(4) { a + offsetMs + (it + 1) * (b - a) / 4 - 60 })
+    }
+
+    /**
+     * Beta 13 decides at every step on all that was heard (not only when a 5 s block closes), and a lock stands only once
+     * the same one came at two steps in a row: on evidence this strong it comes when beta 12's did (both wait for 20 s
+     * heard), at most a step later.
+     */
+    @Test
+    fun decidesAtEveryStepAndHoldsTheLock() {
+        val pcm = cabinSong(110, singing = true)
+        val new = steps(pcm, worded(1_800L), 0L, LyricsAutoSyncMath.Params())
+        val old = steps(pcm, worded(1_800L), 0L, LyricsAutoSyncMath.Params.beta12())
+        // beta 12: one decision per closed block; beta 13: one per step (each second) once frames come
+        assertTrue(old.zipWithNext().all { (a, b) -> b.second > a.second })
+        assertTrue(new.zipWithNext().count { (a, b) -> b.second == a.second } > new.size / 2)
+        val newLock = new.indexOfFirst { it.third.kind == LyricsAutoSyncMath.Kind.LOCK }
+        val oldLock = old.first { it.third.kind == LyricsAutoSyncMath.Kind.LOCK }
+        assertTrue("beta 13 at ${new[newLock].first} s, beta 12 at ${oldLock.first} s", new[newLock].first <= oldLock.first + 1.0)
+        assertTrue("locked ${new[newLock].third.offsetMs}", abs(new[newLock].third.offsetMs - 1_800L) <= 100L)
+        // the step before: the same lock, not yet held for two steps
+        assertEquals("steady 1/2", new[newLock - 1].third.why)
+        // nothing before 15 s heard (750 frames: the front end's 0.3 s behind the samples), however it looks
+        assertTrue(new.filter { it.first <= 15.0 }.all { it.third.why == "short" && it.third.ev == null })
+        assertTrue(new.any { it.first <= 17.0 && it.third.ev != null })
+    }
+
+    /** An LRC's move keeps beta 12's terms (its lines are good to about a quarter of a second), every second. */
+    @Test
+    fun anLrcMoveStillLocks() {
+        val pcm = cabinSong(110, singing = true)
+        val new = steps(pcm, lrc(-2_600L), 0L, LyricsAutoSyncMath.Params())
+        val lock = new.first { it.third.kind == LyricsAutoSyncMath.Kind.LOCK }
+        assertTrue("locked ${lock.third.offsetMs}", abs(lock.third.offsetMs + 2_600L) <= 100L)
+        assertTrue(lock.first >= 20.0)
     }
 
     @Test
