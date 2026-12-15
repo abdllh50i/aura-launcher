@@ -400,7 +400,25 @@ object BtMusic {
     /** The owner has set a manual Bluetooth delay at least once. */
     val delaySet: Boolean get() = com.abdllh.aura.util.Prefs.raw.contains(DELAY_KEY)
     /** Removes manual delay override so [effectiveDelayMs] returns to automatic latency measurement. */
-    fun clearDelay() { com.abdllh.aura.util.Prefs.raw.edit().remove(DELAY_KEY).apply() }
+    fun clearDelay() { com.abdllh.aura.util.Prefs.raw.edit().remove(DELAY_KEY).remove(DELAY_SRC_KEY).apply() }
+
+    /**
+     * Who set the delay (beta 13): [SRC_EAR] the unit, by listening ([BtCalibration]); [SRC_OWNER] the owner's slider
+     * since beta 13 (the unit then leaves it as it is); "" automatic, or set before beta 13 (the unit may refine it:
+     * he asked for the unit to tell the Bluetooth delay from the lyrics' own).
+     */
+    val delaySource: String get() = com.abdllh.aura.util.Prefs.raw.getString(DELAY_SRC_KEY, "") ?: ""
+    /** The delay heard by the unit ([BtCalibration]). */
+    fun setDelayByEar(ms: Long) {
+        com.abdllh.aura.util.Prefs.raw.edit().putInt(DELAY_KEY, ms.coerceIn(0L, DELAY_MAX_MS).toInt()).putString(DELAY_SRC_KEY, SRC_EAR).apply()
+    }
+    /** The owner's own delay (the slider in Settings). */
+    fun setDelayByOwner(ms: Long) {
+        com.abdllh.aura.util.Prefs.raw.edit().putInt(DELAY_KEY, ms.coerceIn(0L, DELAY_MAX_MS).toInt()).putString(DELAY_SRC_KEY, SRC_OWNER).apply()
+    }
+    const val SRC_EAR = "ear"
+    const val SRC_OWNER = "owner"
+    private const val DELAY_SRC_KEY = "btDelaySrc"
 
     /**
      * Effective Bluetooth speaker delay (ms): manual owner setting when explicitly set, otherwise automatic

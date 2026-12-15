@@ -165,10 +165,13 @@ class MusicPage(private val act: SettingsPanel) : Page(R.string.st_music, R.draw
             max = (btDelay.DELAY_MAX_MS / btDelay.DELAY_STEP_MS).toInt()
             setProgress((btDelay.effectiveDelayMs / btDelay.DELAY_STEP_MS).toInt(), false)
             onChange = { v, user ->
-                if (user) btDelay.delayMs = v * btDelay.DELAY_STEP_MS
+                if (user) btDelay.setDelayByOwner(v * btDelay.DELAY_STEP_MS)
             }
         }
-        val delaySub = if (btDelay.delaySet) {
+        val delaySub = if (btDelay.delaySet && btDelay.delaySource == btDelay.SRC_EAR) {
+            // (beta 13: heard by the unit, from the songs whose lyrics are known to be right)
+            ctx.getString(R.string.st_bt_delay_by_ear, com.abdllh.aura.music.MusicActivity.delaySeconds(btDelay.delayMs))
+        } else if (btDelay.delaySet) {
             ctx.getString(R.string.st_bt_delay_manual, com.abdllh.aura.music.MusicActivity.delaySeconds(btDelay.delayMs))
         } else {
             ctx.getString(R.string.st_bt_delay_auto, com.abdllh.aura.music.MusicActivity.delaySeconds(btDelay.effectiveDelayMs))

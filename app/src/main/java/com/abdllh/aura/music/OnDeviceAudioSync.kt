@@ -70,7 +70,10 @@ object OnDeviceAudioSync {
     /** What the screen is told: what was decided, and the session's own numbers. */
     class Outcome(val decision: LyricsAutoSyncMath.Decision, val heardSec: Double)
 
-    /** One song's listening as the screen asked for it. [kind]: "first", "refine" or "recheck" (diagnostics). */
+    /**
+     * One song's listening as the screen asked for it. [kind]: "first", "refine" or "recheck"; "calibrate" (beta 13): a
+     * song whose lyrics are right as they are, heard only for the Bluetooth delay ([BtCalibration]).
+     */
     class Session(
         val key: String,
         val result: Lyrics.Result,
@@ -164,7 +167,7 @@ object OnDeviceAudioSync {
     fun begin(ctx: Context, s: Session) {
         end("another song", close = false)
         if (!s.result.synced || s.result.instrumental || s.result.lines.size < 2 ||
-            LyricsAutoSyncMath.isAlreadyAudioAligned(s.result.source) || !Amri.hasMicPermission(ctx)) {
+            (LyricsAutoSyncMath.isAlreadyAudioAligned(s.result.source) && s.kind != "calibrate") || !Amri.hasMicPermission(ctx)) {
             release("nothing to hear in this song")
             return
         }
@@ -695,6 +698,8 @@ object OnDeviceAudioSync {
         return JSONObject()
             .put("sessions", arr)
             .put("systemAudio", try { SystemAudio.status(c) } catch (t: Throwable) { JSONObject().put("error", t.toString()) })
+            // (beta 13: the Bluetooth delay heard from the songs, apart from each song's own lyrics)
+            .put("btDelay", try { BtCalibration.report(c) } catch (t: Throwable) { JSONObject().put("error", t.toString()) })
             .put("params", JSONObject().put("zLock", params.zLock).put("zConfirm", params.zConfirm).put("zSep", params.zSep)
                 .put("zGain", params.zGain).put("zHalf", params.zHalf).put("agreeMs", params.agreeMs).put("minMoveMs", params.minMoveMs)
                 .put("maxListenS", params.maxListenS))

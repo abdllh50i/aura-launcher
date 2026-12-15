@@ -17,11 +17,22 @@ import android.content.Context
  * (a multiple of 50 ms within +-8 s: beta 10 locked on that grid and kept it as if the owner had set it, possibly
  * wrong), which is listened to once more; any other is MANUAL (a tap gives an offset to the millisecond). A record
  * whose offset is not the song's offset any more (new lyrics, another timing) counts for nothing.
+ *
+ * beta 13, the owner's two causes of a late or early lyric: the Bluetooth delay (the same for every song on his car,
+ * [BtCalibration]) and the lyrics' own timing (each song's; off on his phone too). A record keeps [Origin.btD], the
+ * Bluetooth delay its offset was set against. An offset set on the unit before that delay was known by ear holds both
+ * causes together, so the song goes on showing as it did when the delay changes later ([delayRef]); one set while the
+ * delay is known ([BTD_FOLLOW]) is the lyrics' own error alone, as Naghm's are, and goes with the delay as it is.
  */
 object SyncOrigin {
     enum class Kind { NONE, AUTO, MANUAL, PHONE, CHECKED, LEGACY_AUTO }
 
-    class Origin(val kind: Kind, val offsetMs: Long, val confirms: Int = 0, val at: Long = 0L)
+    class Origin(val kind: Kind, val offsetMs: Long, val confirms: Int = 0, val at: Long = 0L, val btD: Long = BTD_UNKNOWN)
+
+    /** The record says nothing of the Bluetooth delay (made before beta 13): the delay of then, [BtCalibration.legacyD]. */
+    const val BTD_UNKNOWN = -1L
+    /** The offset is the lyrics' own error alone: it goes with the Bluetooth delay as it is now. */
+    const val BTD_FOLLOW = -2L
 
     /** Confirmations after which an automatic offset on an exact clock (the unit's own file, Naghm) is left alone. */
     const val CONFIRMS_ENOUGH = 2
@@ -29,10 +40,10 @@ object SyncOrigin {
     private const val FILE = "aura_lyrics_offset_src"
 
     // ------------------------------------------------------------------------------------------ pure (JVM-tested)
-    /** The record as kept: "a|offset|confirms|at" (a, m, p, c). */
+    /** The record as kept: "a|offset|confirms|at|btD" (a, m, p, c; btD since beta 13). */
     fun encode(o: Origin): String {
         val k = when (o.kind) { Kind.AUTO -> "a"; Kind.MANUAL -> "m"; Kind.PHONE -> "p"; Kind.CHECKED -> "c"; else -> return "" }
-        return "$k|${o.offsetMs}|${o.confirms}|${o.at}"
+        return "$k|${o.offsetMs}|${o.confirms}|${o.at}|${o.btD}"
     }
 
     fun decode(s: String?): Origin? {
@@ -41,8 +52,28 @@ object SyncOrigin {
         if (p.size < 2) return null
         val kind = when (p[0]) { "a" -> Kind.AUTO; "m" -> Kind.MANUAL; "p" -> Kind.PHONE; "c" -> Kind.CHECKED; else -> return null }
         val v = p[1].toLongOrNull() ?: return null
-        return Origin(kind, v, p.getOrNull(2)?.toIntOrNull() ?: 0, p.getOrNull(3)?.toLongOrNull() ?: 0L)
+        return Origin(kind, v, p.getOrNull(2)?.toIntOrNull() ?: 0, p.getOrNull(3)?.toLongOrNull() ?: 0L,
+            p.getOrNull(4)?.toLongOrNull() ?: BTD_UNKNOWN)
     }
+
+    /**
+     * The Bluetooth delay a Bluetooth song's offset ([o]) is set against (beta 13): what shows is the offset minus it.
+     * No offset, Naghm's (the lyrics' own) or one set while the delay was known by ear: the delay as it is now
+     * ([dNow]). One set on the unit before: the delay it was set with, or the delay of before beta 13 ([legacyD]) when
+     * the record does not say — so the song shows as it did, whatever the delay becomes.
+     */
+    fun delayRef(o: Origin, legacyD: Long, dNow: Long): Long = refOf(o, legacyD).let { if (it == BTD_FOLLOW) dNow else it }
+
+    /** As [delayRef], with [BTD_FOLLOW] for "the delay as it is now". */
+    fun refOf(o: Origin, legacyD: Long): Long = when {
+        o.kind == Kind.NONE || o.kind == Kind.PHONE || o.offsetMs == 0L -> BTD_FOLLOW
+        o.btD == BTD_FOLLOW -> BTD_FOLLOW
+        o.btD >= 0L -> o.btD
+        else -> legacyD
+    }
+
+    /** The offset is the lyrics' own error alone (Naghm's, or set on the unit while the Bluetooth delay was known). */
+    fun lyricsOnly(o: Origin): Boolean = o.kind == Kind.PHONE || (o.kind != Kind.NONE && o.btD == BTD_FOLLOW)
 
     /** The origin of [offsetMs], the song's offset now, given its record (null: none kept). */
     fun resolve(record: Origin?, offsetMs: Long): Origin {

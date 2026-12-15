@@ -1,7 +1,9 @@
 package com.abdllh.aura.music
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Whose a song's timing is (beta 11): the owner's own always wins; beta 10's automatic ones are listened to once. */
@@ -74,5 +76,33 @@ class SampleHeardAtTest {
         assertEquals(16_640L, LyricsAutoSyncMath.sampleHeardAt(now, -1L, 0L, 16_000L, now - 40_000_000L))
         // nothing heard yet: before the stretch's first sample, not clamped (a clamp reads as the clock jumping)
         assertEquals(-960L, LyricsAutoSyncMath.sampleHeardAt(now, -1L, 0L, 0L, 0L, aheadMs = 60))
+    }
+
+    // ------------------------------------------------------------------ beta 13: the Bluetooth delay an offset is set against
+
+    @Test
+    fun theDelayAnOffsetIsSetAgainst() {
+        val legacy = 850L
+        val now = 1_160L
+        // kept and read back with its delay; a record of before beta 13 says nothing of it
+        val back = SyncOrigin.decode(SyncOrigin.encode(SyncOrigin.Origin(SyncOrigin.Kind.AUTO, -700L, 1, 5L, 850L)))!!
+        assertEquals(850L, back.btD)
+        assertEquals(SyncOrigin.BTD_UNKNOWN, SyncOrigin.decode("m|-700|0|5")!!.btD)
+        // set on the unit with a delay of 850 (holding the delay's error): shows as it did, whatever the delay is now
+        assertEquals(850L, SyncOrigin.delayRef(SyncOrigin.Origin(SyncOrigin.Kind.MANUAL, -700L, btD = 850L), legacy, now))
+        // before beta 13: the delay of then
+        assertEquals(legacy, SyncOrigin.delayRef(SyncOrigin.Origin(SyncOrigin.Kind.AUTO, -700L), legacy, now))
+        assertEquals(legacy, SyncOrigin.delayRef(SyncOrigin.resolve(null, -1_337L), legacy, now))
+        // the lyrics' own (Naghm's, or set while the delay was known), and no offset: the delay as it is now
+        assertEquals(now, SyncOrigin.delayRef(SyncOrigin.Origin(SyncOrigin.Kind.PHONE, 400L), legacy, now))
+        assertEquals(now, SyncOrigin.delayRef(SyncOrigin.Origin(SyncOrigin.Kind.AUTO, 400L, btD = SyncOrigin.BTD_FOLLOW), legacy, now))
+        assertEquals(now, SyncOrigin.delayRef(SyncOrigin.resolve(null, 0L), legacy, now))
+        assertTrue(SyncOrigin.lyricsOnly(SyncOrigin.Origin(SyncOrigin.Kind.PHONE, 400L)))
+        assertTrue(SyncOrigin.lyricsOnly(SyncOrigin.Origin(SyncOrigin.Kind.MANUAL, 400L, btD = SyncOrigin.BTD_FOLLOW)))
+        assertFalse(SyncOrigin.lyricsOnly(SyncOrigin.Origin(SyncOrigin.Kind.MANUAL, 400L, btD = 850L)))
+        // the shown shift (offset minus its delay) of one set against 850 stays when the delay becomes 1160
+        val o = SyncOrigin.Origin(SyncOrigin.Kind.AUTO, -310L, btD = 850L)
+        assertEquals(-1_160L, o.offsetMs - SyncOrigin.delayRef(o, legacy, 850L))
+        assertEquals(-1_160L, o.offsetMs - SyncOrigin.delayRef(o, legacy, now))
     }
 }

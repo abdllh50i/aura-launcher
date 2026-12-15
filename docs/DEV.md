@@ -3544,3 +3544,32 @@ Now:
 * The summary adds `opens` (recordings of ours opened for the session), `reused` (the one kept from the song before), `jumps`, `micNote`; `now.ownOpen` in the report.
 
 Unverified on the unit: whether one opening per song near its start is heard as a cut (if it is, the next step is to hear only through a recording that is open anyway).
+
+## Two causes of a late lyric: the Bluetooth delay and the lyrics' own timing (2.0.0-beta.13: `music/BtCalibration.kt`, `SyncOrigin.kt`, `MusicPanel.kt`)
+
+His words: a lyric is off for two reasons — the Bluetooth delay, and the lyrics' own timing, which is off even when he listens on Naghm on his phone — and the unit should know which. Until now a listening put whatever it found into the song's own offset, the delay's error included, and sent it to Naghm (where there is no car delay).
+
+* What shows for a Bluetooth song is the song's offset minus a Bluetooth delay. Before, it was always the delay as it is now (`BtMusic.effectiveDelayMs`). Now it is the delay the offset was set against: a new field of the song's record (`SyncOrigin.Origin.btD`, the fifth field of `aura_lyrics_offset_src`), read by `SyncOrigin.refOf`.
+  * An offset set on the unit before the delay was known by ear holds both causes. It keeps the delay it was set with, so the song shows as it did whatever the delay becomes.
+  * Offsets of before beta 13 (no record, or a record without the field) take the delay of before beta 13. `BtCalibration.legacyD` keeps the delay as it was the first time beta 13 asked: 850 ms (his own) on his unit in November.
+  * Naghm's offset (PHONE), no offset, and one set while the delay is known (`BTD_FOLLOW`) are the lyrics' own. They go with the delay as it is.
+  * `MusicPanel.lyricsBtD` holds it for the song on the screen. `lyricsOffsetNow` is the offset as against the delay now, which is what a listening compares with.
+* `BtCalibration`: each listening that decides on a Bluetooth song with Naghm's exact clock tells the delay it implies. The offset m found right while the delay was D is the lyrics' own error L plus D minus the true delay, so true = D + L − m.
+  * What L is taken as, and the weight:
+    | Lyrics | L taken as | Weight |
+    |---|---|---|
+    | Timed on the recording (`aligned`, `cloud`) | 0 | 2 |
+    | Naghm's own offset (`phone`) | that offset | 2 |
+    | Word-timed | 0 | 1.5 |
+    | Plain LRC | 0 | 1 |
+  * Songs whose lyrics are right as they are (timed on the recording, or an offset that is the lyrics' own) used to be skipped. While the delay is not known (`wants`) they are now heard for the delay alone: a session of kind `calibrate` that never changes the song.
+  * The estimate is the weighted median over the last 12 songs, one measure each, none older than 30 days. It is refined to the weighted mean of those within 150 ms of it.
+  * It is trusted when at least 4 of weight agree and that is at least 60 % of all the weight: two songs timed on their recording, or four LRCs.
+  * Then the delay is set (`BtMusic.setDelayByEar`, Settings says «بالسمع») when it is 80 ms or more off. The exception is when the owner moved the slider himself since beta 13 (`btDelaySrc` = `owner`).
+* Once the delay is known (`known`: trusted, and within 150 ms of the one set):
+  * A lock is the song's lyrics alone. It is kept as such, sent to Naghm, and said as «انضبط توقيت كلمات هالأغنية نفسها». Before that it is kept with the delay of the moment and not sent.
+  * Naghm is told only the lyrics' own timing (or a reset to 0), from taps and nudges too.
+  * A lock that the delay's change alone made needless sets nothing for the song.
+* The Screen check's `p_autosync.btDelay` has the delay now and whose it is, `legacyD`, the estimate, whether it is known, the songs' measures, and the changes made.
+
+Unverified on the unit: how many songs it takes to agree, on his songs; whether his lyrics sources are as right as assumed (Naghm's cloud, Apple Music's word times).

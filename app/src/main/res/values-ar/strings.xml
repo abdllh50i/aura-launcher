@@ -288,4 +288,5 @@
     <string name="st_bt_delay">تأخير صوت البلوتوث</string>
     <string name="st_bt_delay_auto">تلقائي (%1$s ث)</string>
     <string name="st_bt_delay_manual">%1$s ث (يدوي)</string>
+    <string name="st_bt_delay_by_ear">%1$s ث (بالسمع)</string>
 </resources>
