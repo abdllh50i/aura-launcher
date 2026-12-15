@@ -42,6 +42,16 @@ import kotlin.math.sqrt
  * the peak lies within [Params.minMoveMs] of it on the same terms. Nothing here keeps or sends any sound: the frames'
  * numbers are dropped as their block is summed.
  *
+ * beta 13, sooner with the same care (the harness's numbers: docs/DEV.md): a decision at every step of the worker (each
+ * second) on all that was heard, the unfinished block too ([Detector.partial]), standing only once the same one came at
+ * [Params.steadyMove] (a move) or [Params.steadyConfirm] (a confirmation) steps in a row; word-timed lyrics' move of up
+ * to [Params.nearMs] (their own error, once the Bluetooth delay is right) needs less z and less separation than a far
+ * move or an LRC's, which keep beta 12's terms but 2 above the second peak instead of 1.5 (more looks, more care); the
+ * current offset is confirmed on less from 15 s, word-timed lyrics' when each half *supports* the peak (its curve
+ * reaches [Params.zSupConfirm] within [Params.agreeMs] of it, nothing more than [Params.supDrop] above) instead of
+ * finding the very peak by itself. Every move still needs each half's own peak there, and 20 s heard.
+ * [Params.beta12] gives beta 12's rule back (the harness shows the two side by side).
+ *
  * tools/autosync/algo_new.py is the same in numpy (the harness and the parity fixtures come from it).
  */
 object LyricsAutoSyncMath {
@@ -56,7 +66,7 @@ object LyricsAutoSyncMath {
     /** Lags of the autocorrelations in Bartlett's formula: 2 s. */
     const val ACF_K = 100
 
-    /** The tunables, under the harness's names. */
+    /** The tunables, under the harness's names (tools/autosync/algo_new.py's DEFAULT). */
     class Params(
         val loHz: Double = 300.0,
         val hiHz: Double = 3400.0,
@@ -65,20 +75,23 @@ object LyricsAutoSyncMath {
         val thrDb: Double = 2.0,
         val normFrames: Int = 500,
         val maxLagMs: Double = 8000.0,
-        val minBlocks: Int = 4,
         val maxListenS: Double = 150.0,
+        /**
+         * A far move (more than [nearMs]) and an LRC's: beta 12's terms, but [zSep] 2 above the second peak instead of
+         * 1.5, the price of looking every second (with 1.5 the held-out sets had more wrong locks than beta 12).
+         */
         val zLock: Double = 6.0,
-        val zSep: Double = 1.5,
+        val zSep: Double = 2.0,
         val zGain: Double = 3.0,
+        /** Each half's own peak within [agreeMs] of the peak, this high: a far move, an LRC's move or confirmation (beta 12: all). */
         val zHalf: Double = 3.0,
         val agreeMs: Double = 200.0,
         val minMoveMs: Double = 250.0,
-        val zConfirm: Double = 5.0,
         /** A far move needs up to this much more z: from [farFromMs] away, all of it [farSpanMs] further. */
         val zFar: Double = 1.5,
         val farFromMs: Double = 1000.0,
         val farSpanMs: Double = 5000.0,
-        /** Lyrics with line times only (an LRC: good to about a quarter of a second) need this much more z... */
+        /** Lyrics with line times only (an LRC: good to about a quarter of a second) need this much more z to move... */
         val lrcZ: Double = 0.5,
         /** ...and move at least this far. */
         val lrcMinMoveMs: Double = 400.0,
@@ -86,11 +99,53 @@ object LyricsAutoSyncMath {
         val smooth: Int = 5,
         val lrcSigmaMs: Double = 150.0,
         val wordSigmaMs: Double = 60.0,
-        val wordWeight: Double = 0.5
+        val wordWeight: Double = 0.5,
+        // ---- beta 13
+        /** Decide at every step of the worker on all that was heard, the unfinished block too (beta 12: at each closed block). */
+        val everyStep: Boolean = true,
+        /** Frames heard (20 ms each) before a move, a near one, a confirmation (beta 12: 4 blocks, 20 s, for all). */
+        val farFrames: Int = 1000,
+        val nearFrames: Int = 1000,
+        val confirmFrames: Int = 750,
+        /**
+         * Word-timed lyrics' move of at most this much is a near one: the lyrics' own error once the Bluetooth delay is
+         * right (0: none). An LRC's lines are good to about a quarter of a second, so its moves keep beta 12's terms.
+         */
+        val nearMs: Double = 2000.0,
+        /** A near move: this z, this far above the second peak, each half's own peak this high. */
+        val zNear: Double = 4.0,
+        val nearSep: Double = 0.75,
+        val zHalfNear: Double = 2.5,
+        /**
+         * A move (a confirmation) only when the same decision on the same peak came at this many steps in a row: a
+         * decision at every step looks five times as often as one per block, and a fluke of one second is not one.
+         */
+        val steadyMove: Int = 2,
+        val steadyConfirm: Int = 3,
+        /** The current offset confirmed: this z (word-timed, LRC) and this far above the second peak. */
+        val zConfirm: Double = 3.5,
+        val zConfirmLrc: Double = 4.0,
+        val confSep: Double = 1.0,
+        val confSepLrc: Double = 1.5,
+        /**
+         * Word-timed lyrics' offset is confirmed when the halves support the peak: each one's curve reaches [zSupConfirm]
+         * within [agreeMs] of it, and its own best anywhere is at most [supDrop] above that (an LRC's, and every move,
+         * need each half's own peak there: [zHalf]).
+         */
+        val confirmBySupport: Boolean = true,
+        val zSupConfirm: Double = 2.5,
+        val supDrop: Double = 0.75
     ) {
         val loBin: Int get() = Math.rint(loHz / (RATE.toDouble() / FRAME)).toInt()
         val hiBin: Int get() = Math.rint(hiHz / (RATE.toDouble() / FRAME)).toInt()
         val maxLag: Int get() = Math.rint(maxLagMs / STEP_MS).toInt()
+
+        companion object {
+            /** Beta 12's rule (beta 11's): a decision per closed 5 s block from the 4th, z >= 6 for any move, 5 to confirm. */
+            fun beta12() = Params(everyStep = false, farFrames = 4 * BLOCK, nearFrames = 4 * BLOCK, confirmFrames = 4 * BLOCK,
+                nearMs = 0.0, steadyMove = 1, steadyConfirm = 1, zSep = 1.5, zConfirm = 5.0, zConfirmLrc = 5.0,
+                confSep = 1.5, confSepLrc = 1.5, confirmBySupport = false)
+        }
     }
 
     /** Lyrics already timed on the very recording by listening (Naghm's cloud, the owner's server): not listened to. */
@@ -412,6 +467,26 @@ object LyricsAutoSyncMath {
 
         /** A block of frames: the feature, its rise and each frame's song time (ms). */
         fun addBlock(fMask: DoubleArray, fOn: DoubleArray, songMs: DoubleArray, n: Int = songMs.size): Block {
+            val b = sums(fMask, fOn, songMs, n)
+            blocks.add(b)
+            curve(listOf(b))?.let { z ->
+                val k = argmax(z)
+                b.peakMs = (k - maxLag) * STEP_MS
+                b.peakZ = z[k]
+            }
+            return b
+        }
+
+        /**
+         * The unfinished block (beta 13): the first [n] frames of the block being heard, summed like a closed one but not
+         * kept; [decide] takes it with the closed ones.
+         */
+        fun partial(fMask: DoubleArray, fOn: DoubleArray, songMs: DoubleArray, n: Int): Block = sums(fMask, fOn, songMs, n)
+
+        /** Frames in the closed blocks. */
+        val frames: Int get() = blocks.sumOf { it.n }
+
+        private fun sums(fMask: DoubleArray, fOn: DoubleArray, songMs: DoubleArray, n: Int): Block {
             val t = templatesFor(songMs[0])
             val b = Block(nLags)
             b.n = n
@@ -464,12 +539,6 @@ object LyricsAutoSyncMath {
                     b.acfG[c][k] = ag
                 }
             }
-            blocks.add(b)
-            curve(listOf(b))?.let { z ->
-                val k = argmax(z)
-                b.peakMs = (k - maxLag) * STEP_MS
-                b.peakZ = z[k]
-            }
             return b
         }
 
@@ -510,8 +579,9 @@ object LyricsAutoSyncMath {
             return sc
         }
 
-        fun evidence(set: List<Block> = blocks): Evidence? {
-            val z = curve(set) ?: return null
+        fun evidence(set: List<Block> = blocks): Evidence? = curve(set)?.let { evidenceOf(it) }
+
+        private fun evidenceOf(z: DoubleArray): Evidence {
             val k = argmax(z)
             val best = (refine(z, k) - maxLag) * STEP_MS
             var second = Double.NEGATIVE_INFINITY
@@ -523,29 +593,64 @@ object LyricsAutoSyncMath {
             return Evidence(best, z[k], second, z[curL + maxLag], if (secondK >= 0) (secondK - maxLag) * STEP_MS else Double.NaN)
         }
 
-        fun decide(): Decision {
-            if (blocks.size < p.minBlocks) return Decision(Kind.NONE, "short", cur, null, null, null, blocks.size)
-            val ev = evidence() ?: return Decision(Kind.NONE, "short", cur, null, null, null, blocks.size)
-            val even = evidence(blocks.filterIndexed { i, _ -> i % 2 == 0 })
-            val odd = evidence(blocks.filterIndexed { i, _ -> i % 2 == 1 })
-            val agree = listOf(even, odd).all { h -> h != null && abs(h.bestMs - ev.bestMs) <= p.agreeMs && h.zBest >= p.zHalf }
+        /**
+         * The decision on the closed blocks and, when given, the unfinished one ([partial]; it counts in the half of its
+         * index). Before [Params.nearFrames] / [Params.confirmFrames] / [Params.farFrames] frames: "short".
+         */
+        fun decide(open: Block? = null): Decision {
+            val set: List<Block> = if (open == null || open.n == 0) blocks else blocks + open
+            val n = set.sumOf { it.n }
+            if (n < minOf(p.farFrames, p.nearFrames, p.confirmFrames)) return Decision(Kind.NONE, "short", cur, null, null, null, blocks.size)
+            val z = curve(set) ?: return Decision(Kind.NONE, "short", cur, null, null, null, blocks.size)
+            val ev = evidenceOf(z)
+            val zEven = curve(set.filterIndexed { i, _ -> i % 2 == 0 })
+            val zOdd = curve(set.filterIndexed { i, _ -> i % 2 == 1 })
+            val even = zEven?.let { evidenceOf(it) }
+            val odd = zOdd?.let { evidenceOf(it) }
+            val k = argmax(z)
             val sep = ev.zBest - ev.zSecond
             val move = abs(ev.bestMs - cur)
             fun d(kind: Kind, why: String) = Decision(kind, why, if (kind == Kind.LOCK) Math.rint(ev.bestMs).toLong() else cur,
                 ev, even, odd, blocks.size)
+            // the two halves (the even blocks, the odd ones) each find it again: each one's own peak within agreeMs of it
+            // and [zh] high (any move: a half that peaks elsewhere is the guard that held on every set; beta 13 tried a
+            // softer one for moves too and it let wrong ones through on the held-out set)
+            fun peaks(zh: Double) = listOf(even, odd).all { h -> h != null && abs(h.bestMs - ev.bestMs) <= p.agreeMs && h.zBest >= zh }
+            // ... or, to confirm word-timed lyrics' offset (beta 13), each one's curve reaches [zs] within agreeMs of it and
+            // has nothing more than supDrop above that anywhere: half the sound need not find the very peak by itself,
+            // which takes about twice as long as the whole
+            fun supports(zs: Double): Boolean {
+                val w = Math.rint(p.agreeMs / STEP_MS).toInt()
+                for ((h, he) in listOf(zEven to even, zOdd to odd)) {
+                    if (h == null || he == null) return false
+                    var m = Double.NEGATIVE_INFINITY
+                    for (j in max(0, k - w)..min(nLags - 1, k + w)) if (h[j] > m) m = h[j]
+                    if (m < zs || he.zBest - m > p.supDrop) return false
+                }
+                return true
+            }
             // (an LRC's lines are only good to about a quarter of a second: no smaller move from them, more evidence)
             val minMove = if (wordTimed) p.minMoveMs else max(p.minMoveMs, p.lrcMinMoveMs)
-            val zLock = if (wordTimed) p.zLock else p.zLock + p.lrcZ
             if (move < minMove) {
-                return if (ev.zBest >= p.zConfirm && agree && sep >= p.zSep) d(Kind.RIGHT, "confirmed")
+                if (n < p.confirmFrames) return d(Kind.NONE, "short")
+                val zc = if (wordTimed) p.zConfirm else p.zConfirmLrc
+                val sc = if (wordTimed) p.confSep else p.confSepLrc
+                val halves = if (wordTimed && p.confirmBySupport) supports(p.zSupConfirm) else peaks(p.zHalf)
+                return if (ev.zBest >= zc && sep >= sc && halves) d(Kind.RIGHT, "confirmed")
                 else d(Kind.NONE, "near the current")
             }
-            val need = zLock + p.zFar * ((move - p.farFromMs) / p.farSpanMs).coerceIn(0.0, 1.0)
+            // a near move of word-timed lyrics (their own error) needs less than a far one or an LRC's, which keep beta
+            // 12's terms
+            val near = wordTimed && move <= p.nearMs
+            if (n < (if (near) p.nearFrames else p.farFrames)) return d(Kind.NONE, "short")
+            val need = if (near) p.zNear
+                else (if (wordTimed) p.zLock else p.zLock + p.lrcZ) + p.zFar * ((move - p.farFromMs) / p.farSpanMs).coerceIn(0.0, 1.0)
+            val sepNeed = if (near) p.nearSep else p.zSep
             if (ev.zBest < need) return d(Kind.NONE, "weak")
-            if (sep < p.zSep) return d(Kind.NONE, "second peak")
+            if (sep < sepNeed) return d(Kind.NONE, "second peak")
             if (ev.zBest - ev.zCur < p.zGain) return d(Kind.NONE, "no gain")
-            if (!agree) return d(Kind.NONE, "halves disagree")
-            return d(Kind.LOCK, "ok")
+            if (!peaks(if (near) p.zHalfNear else p.zHalf)) return d(Kind.NONE, "halves disagree")
+            return d(Kind.LOCK, if (near) "ok near" else "ok")
         }
     }
 
@@ -721,9 +826,47 @@ object LyricsAutoSyncMath {
             abs(lastP.second - lastP.first * 1000.0 / RATE - b) > ms
         }
 
+        /** Frames worked on over all stretches ([heardSec]); since the last [restart]. Worker only. */
+        private var workedFrames = 0L
+
+        /** This stretch's frames from [first] on, on the song's clock (ms) by the clock's offset [bb]. */
+        private fun songOf(bb: Double, first: Int, n: Int) =
+            DoubleArray(n) { bb + (first + it).toLong() * HOP * 1000.0 / RATE + FRAME / 2 * 1000.0 / RATE }
+
+        private fun decided(d: Decision): Decision {
+            lastDecision = d
+            history.add(d)
+            return d
+        }
+
+        /** The detector's own last decisions (kind, peak ms), newest last, for [steady]. Worker only. */
+        private val raw = ArrayList<Pair<Kind, Double>>()
+
+        /**
+         * A move or a confirmation stands only once the detector gave it, on a peak within [Params.agreeMs] of this one,
+         * at the last [Params.steadyMove] / [Params.steadyConfirm] steps; until then it is "steady k/n".
+         */
+        private fun steady(d: Decision): Decision {
+            val keep = max(p.steadyMove, p.steadyConfirm)
+            raw.add(d.kind to (d.ev?.bestMs ?: Double.NaN))
+            while (raw.size > keep) raw.removeAt(0)
+            val need = when (d.kind) { Kind.LOCK -> p.steadyMove; Kind.RIGHT -> p.steadyConfirm; Kind.NONE -> 1 }
+            if (need <= 1) return d
+            val best = d.ev!!.bestMs
+            var k = 0
+            for (i in raw.indices.reversed()) {
+                val (kind, ms) = raw[i]
+                if (kind != d.kind || !(abs(ms - best) <= p.agreeMs)) break
+                k++
+            }
+            return if (k >= need) d else Decision(Kind.NONE, "steady $k/$need", cur, d.ev, d.even, d.odd, d.blocks)
+        }
+
         /**
          * The worker's step: the samples waiting go through the front end; each block whose frames are final is
-         * mapped to the song's clock and summed; then the decision. Returns the decision when a block closed.
+         * mapped to the song's clock and summed; then the decision. Beta 13 ([Params.everyStep]): one decision per step
+         * that brought frames, on the closed blocks and the unfinished one; beta 12: one per closed block. Returns it
+         * (null when there was none).
          */
         fun work(): Decision? {
             val chunk: ShortArray
@@ -751,6 +894,8 @@ object LyricsAutoSyncMath {
                 frameOut = 0
                 if (restartNow) {
                     detector = Detector(lines, cur, p)
+                    raw.clear()
+                    workedFrames = 0L
                     heardSec = 0.0
                 }
             }
@@ -758,10 +903,12 @@ object LyricsAutoSyncMath {
             // a stretch that does not continue the clock of the one before: start over
             if (!lb.isNaN() && !b.isNaN() && abs(b - lb) > 600.0) {
                 detector = Detector(lines, cur, p)
+                raw.clear()
                 restarts++
                 synchronized(lock) { if (generation == gen) lastB = Double.NaN }
             }
             var closed: Decision? = null
+            var framesNow = 0
             front.feed(chunk, 0, n) { v ->
                 post.push(v) { f, r ->
                     if (inBlock == 0) blockFirstFrame = frameOut
@@ -769,17 +916,28 @@ object LyricsAutoSyncMath {
                     blockR[inBlock] = r
                     inBlock++
                     frameOut++
+                    framesNow++
                     if (inBlock == BLOCK) {
                         inBlock = 0
                         // (a stretch that ended while this was worked on: its block is dropped)
                         val bb = synchronized(lock) { if (generation != gen) Double.NaN else clockB() }
                         if (!bb.isNaN()) {
-                            val song = DoubleArray(BLOCK) { bb + (blockFirstFrame + it).toLong() * HOP * 1000.0 / RATE + FRAME / 2 * 1000.0 / RATE }
-                            detector.addBlock(blockF.copyOf(), blockR.copyOf(), song)
-                            heardSec += BLOCK / (RATE.toDouble() / HOP)
-                            closed = detector.decide().also { d -> lastDecision = d; history.add(d) }
+                            detector.addBlock(blockF.copyOf(), blockR.copyOf(), songOf(bb, blockFirstFrame, BLOCK))
+                            if (!p.everyStep) closed = decided(detector.decide())
                         }
                     }
+                }
+            }
+            workedFrames += framesNow
+            heardSec = workedFrames * HOP.toDouble() / RATE
+            if (p.everyStep && framesNow > 0) {
+                // (each step: the closed blocks and the one being heard, mapped by the clock as it is now; not summed
+                // while there is too little for any decision)
+                val bb = synchronized(lock) { if (generation != gen) Double.NaN else clockB() }
+                if (!bb.isNaN()) {
+                    val enough = detector.frames + inBlock >= minOf(p.farFrames, p.nearFrames, p.confirmFrames)
+                    val open = if (inBlock > 0 && enough) detector.partial(blockF, blockR, songOf(bb, blockFirstFrame, inBlock), inBlock) else null
+                    closed = decided(steady(detector.decide(open)))
                 }
             }
             for (i in 0 until n) { val v = chunk[i].toDouble(); sumSq += v * v }

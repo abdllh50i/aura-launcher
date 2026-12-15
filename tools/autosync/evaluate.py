@@ -1,11 +1,13 @@
-"""Runs the old (beta.10) and the new detector over a folder of cases and prints the table the report gives.
+"""Runs the old (beta.10) detector, beta.12's rule and the new (beta.13) one over a folder of cases and prints the
+tables the report gives.
 
-    python evaluate.py --cases D:\\k2501-work\\tmp\\v2\\scratch\\autosync\\cases [--algo old,new] [--limit N]
+    python evaluate.py --cases D:\\k2501-work\\tmp\\v2\\scratch\\autosync\\cases [--algo old,b12,new] [--limit N]
                        [--json out.json] [--set key=value ...]
 
-Per case: locked or not, the offset applied, its error against the truth. Per SNR band: lock rate (of the cases
-that needed a change), median and p90 error of locks, wrong locks (error > 300 ms, of all cases), and changes made to
-songs that were already right.
+Per case: locked or not, the offset applied, its error against the truth, and the seconds heard to the decision. Per
+SNR band: lock rate (of the cases that needed a change), median and p90 error of locks, wrong locks (error > 300 ms, of
+all cases), and changes made to songs that were already right; then how long the decisions took (median / p75 / p90
+of the locks and of the confirmations, and how many cases had a good outcome by 20, 30, 45 and 60 s).
 """
 import argparse
 import glob
@@ -42,6 +44,10 @@ def one(args):
     elif algo == "old-ungated":
         import algo_old
         r = algo_old.run(meta, pcm, gate_offset=False)
+    elif algo == "b12":
+        import algo_new
+        r = algo_new.run(meta, pcm, dict(algo_new.BETA12, **params))
+        r.pop("history", None)
     else:
         import algo_new
         r = algo_new.run(meta, pcm, params)
@@ -81,10 +87,37 @@ def table(rows, title):
     return "\n".join(out)
 
 
+def good(r):
+    res = r["result"]
+    if res["locked"]:
+        return abs(res["offset_ms"] - r["true_offset_ms"]) <= 300
+    return bool(res.get("confirmed")) and abs(r["true_offset_ms"] - r["cur_offset_ms"]) < 300
+
+
+def times(rows, title):
+    """Seconds heard to a lock and to a confirmation (median / p75 / p90), good outcomes by 20/30/45/60 s."""
+    def q3(a):
+        return " / ".join("%.0f" % np.percentile(a, q) for q in (50, 75, 90)) if a else "- / - / -"
+    out = ["### " + title, "",
+           "| SNR band | cases | locks | s to a lock (median / p75 / p90) | confirmations | s to a confirmation | good by 20 s | by 30 s | by 45 s | by 60 s | not decided |",
+           "|---|---|---|---|---|---|---|---|---|---|---|"]
+    for name, lo, hi in BANDS + [("all 0-12 dB", 0, 12), ("all", -99, 99)]:
+        rs = [r for r in rows if lo <= r["snr_db"] < hi]
+        if not rs:
+            continue
+        lk = [r["result"]["at_s"] for r in rs if r["result"]["locked"]]
+        cf = [r["result"]["at_s"] for r in rs if r["result"].get("confirmed")]
+        by = [sum(1 for r in rs if good(r) and r["result"]["at_s"] <= t) for t in (20, 30, 45, 60)]
+        nd = sum(1 for r in rs if not r["result"]["locked"] and not r["result"].get("confirmed"))
+        out.append("| %s | %d | %d | %s | %d | %s | %s | %d |" % (name, len(rs), len(lk), q3(lk), len(cf), q3(cf),
+                                                              " | ".join(str(b) for b in by), nd))
+    return "\n".join(out)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--cases", required=True)
-    ap.add_argument("--algo", default="old,new")
+    ap.add_argument("--algo", default="old,b12,new")
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--json", default="")
     ap.add_argument("--workers", type=int, default=6)
@@ -105,6 +138,9 @@ def main():
         report[algo] = rows
         print(table(rows, "%s (%d cases, %.0f s)" % (algo, len(rows), time.time() - t)))
         print()
+        if algo in ("b12", "new"):
+            print(times(rows, "%s: seconds heard to a decision" % algo))
+            print()
     if a.json:
         with open(a.json, "w", encoding="utf-8") as fh:
             json.dump({"params": params, "report": report}, fh, indent=1, default=float)

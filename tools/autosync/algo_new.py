@@ -24,6 +24,15 @@ other peak near its height more than 0.4 s away), clearly above the current offs
 even blocks and the odd blocks, each on their own, peak within agree_ms of it with a z of their own. Lyrics with
 line times only (an LRC, good to about a quarter of a second) need lrc_z more and move at least lrc_move_ms. The current offset is confirmed
 (and listening stops) when the peak is within min_move of it on the same terms.
+
+beta.13 (DEFAULT; BETA12 gives the rule above back): a decision at every step of the worker (each poll, each second) on
+all that was heard, the unfinished block too (Detector.partial), standing only once the detector gave the same one on a
+peak within agree_ms at steady_move (a move) / steady_confirm (a confirmation) steps in a row (run()); word-timed
+lyrics' move of at most near_ms (their own error once the Bluetooth delay is right) needs z_near, near_sep and halves
+peaking there with z_half_near; a far move and an LRC's keep the terms above; no move before far_frames / near_frames;
+the current offset is confirmed on z_confirm / z_confirm_lrc and conf_sep / conf_sep_lrc from confirm_frames on,
+word-timed lyrics' when each half supports the peak (its own curve reaches z_sup_confirm within agree_ms of it and has
+nothing more than sup_drop above that anywhere) instead of peaking there by itself.
 """
 import math
 
@@ -39,12 +48,21 @@ ACF_K = 100              # lags of the autocorrelations for Bartlett's formula (
 
 DEFAULT = dict(
     lo_hz=300.0, hi_hz=3400.0, ht=12, hf=4, thr_db=2.0, norm_frames=500,
-    max_lag_ms=8000, min_blocks=4, max_listen_s=150.0,
-    z_lock=6.0, z_sep=1.5, z_gain=3.0, z_half=3.0, agree_ms=200, min_move_ms=250, z_confirm=5.0,
+    max_lag_ms=8000, max_listen_s=150.0,
+    z_lock=6.0, z_sep=2.0, z_gain=3.0, z_half=3.0, agree_ms=200, min_move_ms=250,
     z_far=1.5, far_from_ms=1000.0, far_span_ms=5000.0,
     lrc_z=0.5, lrc_move_ms=400,
     w_onset=0.7, smooth=5, lrc_sigma_ms=150, word_sigma_ms=60, word_weight=0.5,
+    # beta.13
+    every_step=1, far_frames=1000, near_frames=1000, confirm_frames=750, near_ms=2000.0,
+    z_near=4.0, near_sep=0.75, z_half_near=2.5, steady_move=2, steady_confirm=3,
+    z_confirm=3.5, z_confirm_lrc=4.0, conf_sep=1.0, conf_sep_lrc=1.5,
+    confirm_by_support=1, z_sup_confirm=2.5, sup_drop=0.75,
 )
+# beta.12's rule (beta.11's): a decision per closed 5 s block from the 4th, z >= 6 for any move, 5 to confirm
+BETA12 = dict(DEFAULT, every_step=0, far_frames=4 * BLOCK, near_frames=4 * BLOCK, confirm_frames=4 * BLOCK, near_ms=0.0,
+              steady_move=1, steady_confirm=1, z_sep=1.5, z_confirm=5.0, z_confirm_lrc=5.0, conf_sep=1.5, conf_sep_lrc=1.5,
+              confirm_by_support=0)
 
 
 # ---------------------------------------------------------------------------------------------- the front end
@@ -246,7 +264,18 @@ class Detector:
 
     def add_block(self, f_mask, f_on, song_ms):
         """A block of frames: their two feature series and each frame's song time (ms)."""
-        p = self.p
+        b = self._sums(f_mask, f_on, song_ms)
+        self.blocks.append(b)
+        z = self.curve([b])
+        if z is not None:
+            b.peak_ms = float(self.lags[int(np.argmax(z))] * STEP_MS)
+        return b
+
+    def partial(self, f_mask, f_on, song_ms):
+        """The unfinished block (beta.13): summed like a closed one, not kept; decide() takes it with the closed ones."""
+        return self._sums(f_mask, f_on, song_ms)
+
+    def _sums(self, f_mask, f_on, song_ms):
         self._templates_for(float(song_ms[0]))
         b = Block(len(self.blocks), len(self.lags))
         gi = np.round((song_ms - self.t0) / STEP_MS).astype(int)
@@ -282,10 +311,6 @@ class Detector:
                     b.acf_f[c, k] = float(np.sum(fz[:n - k] * fz[k:]))
                     b.acf_g[c, k] = float(np.sum(gz[:n - k] * gz[k:]))
         b.song_ms = float(song_ms[0])
-        self.blocks.append(b)
-        z = self.curve([b])
-        if z is not None:
-            b.peak_ms = float(self.lags[int(np.argmax(z))] * STEP_MS)
         return b
 
     def curve(self, blocks, raw=False):
@@ -327,46 +352,85 @@ class Detector:
         z = self.curve(blocks)
         if z is None:
             return None
+        return self._evidence_of(z)
+
+    def _evidence_of(self, z):
         k = int(np.argmax(z))
         best = (refine(z, k) + self.lags[0]) * STEP_MS
         far = np.abs(self.lags - self.lags[k]) * STEP_MS > 400
         cur_l = min(max(int(round(self.cur / STEP_MS)), -self.max_lag), self.max_lag)
-        return {"z": z, "best_ms": best, "z_best": float(z[k]), "z_second": float(np.max(z[far])) if far.any() else -9.0,
-                "z_cur": float(z[cur_l + self.max_lag])}
+        return {"z": z, "k": k, "best_ms": best, "z_best": float(z[k]),
+                "z_second": float(np.max(z[far])) if far.any() else -9.0, "z_cur": float(z[cur_l + self.max_lag])}
 
-    def decide(self):
-        """('lock', ms) | ('right', ms) | (None, why), with the evidence."""
+    def decide(self, open_block=None):
+        """('lock', why, ev) | ('right', why, ev) | (None, why, ev): on the closed blocks and, when given, the unfinished
+        one (it counts in the half of its index)."""
         p = self.p
-        if len(self.blocks) < p["min_blocks"]:
+        blocks = self.blocks + ([open_block] if open_block is not None and open_block.n > 0 else [])
+        n = sum(b.n for b in blocks)
+        if n < min(p["far_frames"], p["near_frames"], p["confirm_frames"]):
             return None, "short", None
-        ev = self.evidence()
-        if ev is None:
+        z = self.curve(blocks)
+        if z is None:
             return None, "short", None
-        halves = [self.evidence(self.blocks[0::2]), self.evidence(self.blocks[1::2])]
+        ev = self._evidence_of(z)
+        zh = [self.curve(blocks[0::2]), self.curve(blocks[1::2])]
+        halves = [self._evidence_of(h) if h is not None else None for h in zh]
         ev["halves"] = [(h["best_ms"], h["z_best"]) if h else None for h in halves]
-        agree = all(h is not None and abs(h["best_ms"] - ev["best_ms"]) <= p["agree_ms"] and h["z_best"] >= p["z_half"]
-                    for h in halves)
+        k = ev["k"]
+
+        def peaks(zh):
+            # (each half's own peak within agree_ms of the peak and zh high: every move, an LRC's confirmation)
+            return all(h is not None and abs(h["best_ms"] - ev["best_ms"]) <= p["agree_ms"] and h["z_best"] >= zh
+                       for h in halves)
+
+        def supports(zs):
+            # (word-timed lyrics' confirmation: each half's curve reaches zs within agree_ms of the peak, and its own
+            # best anywhere is at most sup_drop above that)
+            w = int(round(p["agree_ms"] / STEP_MS))
+            for h, he in zip(zh, halves):
+                if h is None:
+                    return False
+                m = float(np.max(h[max(0, k - w):min(len(h), k + w + 1)]))
+                if m < zs or he["z_best"] - m > p["sup_drop"]:
+                    return False
+            return True
+
         sep = ev["z_best"] - ev["z_second"]
         move = abs(ev["best_ms"] - self.cur)
-        # (an LRC's lines are only good to about a quarter of a second: no smaller move from them, and a little more
-        # evidence for any)
-        min_move = p["min_move_ms"] if self.word_timed else max(p["min_move_ms"], p["lrc_move_ms"])
-        z_lock = p["z_lock"] if self.word_timed else p["z_lock"] + p["lrc_z"]
+        wt = self.word_timed
+        # (an LRC's lines are only good to about a quarter of a second: no smaller move from them, more evidence)
+        min_move = p["min_move_ms"] if wt else max(p["min_move_ms"], p["lrc_move_ms"])
         if move < min_move:
-            if ev["z_best"] >= p["z_confirm"] and agree and sep >= p["z_sep"]:
+            if n < p["confirm_frames"]:
+                return None, "short", ev
+            zc = p["z_confirm"] if wt else p["z_confirm_lrc"]
+            sc = p["conf_sep"] if wt else p["conf_sep_lrc"]
+            ok = supports(p["z_sup_confirm"]) if (wt and p["confirm_by_support"]) else peaks(p["z_half"])
+            if ev["z_best"] >= zc and sep >= sc and ok:
                 return "right", "confirmed", ev
             return None, "near the current", ev
-        # (a far move needs more: up to z_far more from far_from_ms to far_from_ms + far_span_ms away)
-        need = z_lock + p["z_far"] * min(max((move - p["far_from_ms"]) / p["far_span_ms"], 0.0), 1.0)
+        # a near move of word-timed lyrics (their own error) needs less than a far one or an LRC's, which keep beta.12's
+        # terms
+        near = wt and move <= p["near_ms"]
+        if n < (p["near_frames"] if near else p["far_frames"]):
+            return None, "short", ev
+        if near:
+            need = p["z_near"]
+            sep_need = p["near_sep"]
+        else:
+            need = (p["z_lock"] if wt else p["z_lock"] + p["lrc_z"]) + \
+                p["z_far"] * min(max((move - p["far_from_ms"]) / p["far_span_ms"], 0.0), 1.0)
+            sep_need = p["z_sep"]
         if ev["z_best"] < need:
             return None, "weak", ev
-        if sep < p["z_sep"]:
+        if sep < sep_need:
             return None, "second peak", ev
         if ev["z_best"] - ev["z_cur"] < p["z_gain"]:
             return None, "no gain", ev
-        if not agree:
+        if not peaks(p["z_half_near"] if near else p["z_half"]):
             return None, "halves disagree", ev
-        return "lock", "ok", ev
+        return "lock", "ok near" if near else "ok", ev
 
 
 def refine(y, k):
@@ -388,9 +452,27 @@ def features(pcm, p):
     return s, rise(s)
 
 
+def steady(raw, kind, why, ev, p):
+    """A move (a confirmation) stands only once the detector gave it, on a peak within agree_ms of this one, at the last
+    steady_move (steady_confirm) steps; until then (None, "steady k/n")."""
+    raw.append((kind, ev["best_ms"] if ev is not None else float("nan")))
+    del raw[:-max(p["steady_move"], p["steady_confirm"])]
+    need = {"lock": p["steady_move"], "right": p["steady_confirm"]}.get(kind, 1)
+    if need <= 1:
+        return kind, why
+    k = 0
+    for kd, ms in reversed(raw):
+        if kd != kind or not abs(ms - ev["best_ms"]) <= p["agree_ms"]:
+            break
+        k += 1
+    return (kind, why) if k >= need else (None, "steady %d/%d" % (k, need))
+
+
 def run(meta, pcm, p=None, trace=False):
-    """A listening session over a case. Capture starts at the first poll (as the app's does); blocks of 5 s close
-    once their frames are final (ht frames later); a decision after each block from min_blocks on."""
+    """A listening session over a case, as AutoSyncHarnessTest drives the Kotlin Listener: capture from the first poll,
+    40 ms chunks, a poll each second and the worker after it; a frame's two values are final once ht + 2 frames have
+    come after it; a 5 s block closes (mapped by the median of the polls so far) once its frames are; the decision on
+    the closed blocks and the unfinished one at every poll (beta.13), or at each closed block (every_step 0)."""
     p = dict(DEFAULT, **(p or {}))
     cur = meta["cur_offset_ms"]
     polls = meta["polls"]
@@ -398,32 +480,55 @@ def run(meta, pcm, p=None, trace=False):
         return {"locked": False, "offset_ms": None, "at_s": 0.0, "why": "no clock"}
     s0 = polls[0][0]
     x = pcm[s0:]
+    total = len(x)
     fm, fo = features(x, p)
     nfr = len(fm)
     det = Detector(meta["lines"], cur, p)
+    rel = [(q[0] - s0, q[1]) for q in polls]
     history = []
+    raw = []   # the detector's own decisions (kind, peak ms), for the steadiness
+    at = 0.0
     k = 0
     while True:
-        a, b = k * BLOCK, (k + 1) * BLOCK
-        # this block's last frame is final (its smoothing needs 2 frames after it, each their ht after them)
-        ready_sample = s0 + (b + 1 + p["ht"]) * HOP + FRAME
-        if b + 1 + p["ht"] >= nfr or (ready_sample - s0) / SR > p["max_listen_s"]:
-            return {"locked": False, "offset_ms": None, "at_s": (ready_sample - s0) / SR, "why": "listened out",
-                    "history": history, "blocks": len(det.blocks)}
-        known = [q for q in polls if q[0] <= ready_sample]
-        bclk = float(np.median([h - s * 1000.0 / SR for s, h in known]))
-        idx = np.arange(a, b)
-        song_ms = bclk + (s0 + idx * HOP + FRAME / 2) * 1000.0 / SR
-        det.add_block(fm[a:b], fo[a:b], song_ms)
-        d, why, ev = det.decide()
-        at = (ready_sample - s0) / SR
+        k += 1
+        if k >= len(rel) or rel[k][0] > total:
+            break
+        fed = min(total, -(-rel[k][0] // 640) * 640)
+        at = fed / SR
+        F = min(nfr, (fed - FRAME) // HOP - 1 - p["ht"])
+        if F <= 0:
+            continue
+        bclk = float(np.median([h - s * 1000.0 / SR for s, h in rel[:k + 1]]))
+        d = None
+        while F >= BLOCK * (len(det.blocks) + 1):
+            a = BLOCK * len(det.blocks)
+            song_ms = bclk + (np.arange(a, a + BLOCK) * HOP + FRAME / 2) * 1000.0 / SR
+            det.add_block(fm[a:a + BLOCK], fo[a:a + BLOCK], song_ms)
+            if not p["every_step"]:
+                d = det.decide()
+        if p["every_step"]:
+            a = BLOCK * len(det.blocks)
+            opn = None
+            if F > a:
+                song_ms = bclk + (np.arange(a, F) * HOP + FRAME / 2) * 1000.0 / SR
+                opn = det.partial(fm[a:F], fo[a:F], song_ms)
+            d = det.decide(opn)
+        if d is None:
+            continue
+        kind, why, ev = d
+        if p["every_step"]:
+            kind, why = steady(raw, kind, why, ev, p)
         if trace and ev is not None:
             history.append({"at": at, "best": ev["best_ms"], "z": ev["z_best"], "z2": ev["z_second"],
                             "zc": ev["z_cur"], "halves": ev.get("halves"), "why": why})
-        if d == "lock":
+        if kind == "lock":
             return {"locked": True, "offset_ms": int(round(ev["best_ms"])), "at_s": at, "why": why,
                     "z": ev["z_best"], "history": history, "blocks": len(det.blocks)}
-        if d == "right":
+        if kind == "right":
             return {"locked": False, "confirmed": True, "offset_ms": None, "at_s": at, "why": why,
                     "z": ev["z_best"], "history": history, "blocks": len(det.blocks)}
-        k += 1
+        if F / FPS >= p["max_listen_s"]:
+            return {"locked": False, "offset_ms": None, "at_s": at, "why": "listened out", "history": history,
+                    "blocks": len(det.blocks)}
+    return {"locked": False, "offset_ms": None, "at_s": at, "why": "song over", "history": history,
+            "blocks": len(det.blocks)}

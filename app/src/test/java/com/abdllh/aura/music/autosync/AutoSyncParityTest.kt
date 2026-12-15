@@ -13,8 +13,9 @@ import kotlin.math.sin
 
 /**
  * The Kotlin against tools/autosync/algo_new.py (fixtures.py made src/test/resources/autosync): the front end on a
- * made-up signal both build the same way, and the detector's decision after each block on the feature arrays of
- * three cabin renderings (a word-timed lock, an LRC lock, an offset confirmed). Numbers only: no sound, no lyrics.
+ * made-up signal both build the same way, and the detector's decision after each block (and with the next one
+ * unfinished; and under beta 12's rule) on the feature arrays of three cabin renderings (a word-timed lock, an LRC
+ * lock, an offset confirmed). Numbers only: no sound, no lyrics.
  */
 class AutoSyncParityTest {
     @Suppress("UNCHECKED_CAST")
@@ -79,30 +80,53 @@ class AutoSyncParityTest {
             (l["ends"] as List<Number>?)?.map { it.toLong() }?.toLongArray(), (l["endMs"] as Number?)?.toLong() ?: -1L)
     }
 
+    private fun check(label: String, e: Map<String, Any?>, d: LyricsAutoSyncMath.Decision) {
+        val kind = when (e["kind"]) { "lock" -> LyricsAutoSyncMath.Kind.LOCK; "right" -> LyricsAutoSyncMath.Kind.RIGHT; else -> LyricsAutoSyncMath.Kind.NONE }
+        assertEquals("$label (${e["why"]} / ${d.why})", kind, d.kind)
+        assertEquals("$label why", e["why"], d.why)
+        val best = e["best"] as Number?
+        if (best != null) {
+            val ev = d.ev!!
+            assertEquals("$label best", best.toDouble(), ev.bestMs, 0.5)
+            assertEquals("$label z", (e["z"] as Number).toDouble(), ev.zBest, 1e-6 * max(1.0, abs(ev.zBest)))
+            assertEquals("$label z2", (e["z2"] as Number).toDouble(), ev.zSecond, 1e-6 * max(1.0, abs(ev.zSecond)))
+            assertEquals("$label zc", (e["zc"] as Number).toDouble(), ev.zCur, 1e-6 * max(1.0, abs(ev.zCur)))
+        }
+    }
+
+    /**
+     * Block by block: beta 13's decision after each closed block and, from the 4th on, with the next one unfinished
+     * (its first 100 and 175 frames, [LyricsAutoSyncMath.Detector.partial]); and beta 12's rule after each block
+     * ([LyricsAutoSyncMath.Params.beta12]).
+     */
     @Suppress("UNCHECKED_CAST")
     private fun detectorMatches(name: String) {
         val fx = fixture(name)
-        val det = LyricsAutoSyncMath.Detector(lines(fx), (fx["cur"] as Number).toLong())
+        val cur = (fx["cur"] as Number).toLong()
+        val det = LyricsAutoSyncMath.Detector(lines(fx), cur)
+        val old = LyricsAutoSyncMath.Detector(lines(fx), cur, LyricsAutoSyncMath.Params.beta12())
         val blocks = fx["blocks"] as List<Map<String, Any?>>
         val expect = fx["expect"] as List<Map<String, Any?>>
+        val expectOld = fx["expect_b12"] as List<Map<String, Any?>>
+        val partials = fx["partials"] as List<Map<String, Any?>>
+        var checkedPartials = 0
         for ((k, b) in blocks.withIndex()) {
             val f = (b["f"] as List<Number>).map { it.toDouble() }.toDoubleArray()
             val r = (b["r"] as List<Number>).map { it.toDouble() }.toDoubleArray()
             val song0 = (b["song0"] as Number).toDouble()
-            det.addBlock(f, r, DoubleArray(f.size) { song0 + it * LyricsAutoSyncMath.STEP_MS })
-            val d = det.decide()
-            val e = expect[k]
-            val kind = when (e["kind"]) { "lock" -> LyricsAutoSyncMath.Kind.LOCK; "right" -> LyricsAutoSyncMath.Kind.RIGHT; else -> LyricsAutoSyncMath.Kind.NONE }
-            assertEquals("$name block $k (${e["why"]} / ${d.why})", kind, d.kind)
-            val best = e["best"] as Number?
-            if (best != null) {
-                val ev = d.ev!!
-                assertEquals("$name block $k best", best.toDouble(), ev.bestMs, 0.5)
-                assertEquals("$name block $k z", (e["z"] as Number).toDouble(), ev.zBest, 1e-6 * max(1.0, abs(ev.zBest)))
-                assertEquals("$name block $k z2", (e["z2"] as Number).toDouble(), ev.zSecond, 1e-6 * max(1.0, abs(ev.zSecond)))
-                assertEquals("$name block $k zc", (e["zc"] as Number).toDouble(), ev.zCur, 1e-6 * max(1.0, abs(ev.zCur)))
+            val song = DoubleArray(f.size) { song0 + it * LyricsAutoSyncMath.STEP_MS }
+            for (e in partials.filter { (it["after"] as Number).toInt() == k }) {
+                val m = (e["m"] as Number).toInt()
+                val open = det.partial(f.copyOf(m), r.copyOf(m), song.copyOf(m), m)
+                check("$name block $k open $m", e, det.decide(open))
+                checkedPartials++
             }
+            det.addBlock(f, r, song)
+            check("$name block $k", expect[k], det.decide())
+            old.addBlock(f, r, song)
+            check("$name block $k beta 12", expectOld[k], old.decide())
         }
+        assertEquals(partials.size, checkedPartials)
     }
 
     @Test fun wordTimedLockMatches() = detectorMatches("detector-1.json")

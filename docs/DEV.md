@@ -3573,3 +3573,59 @@ His words: a lyric is off for two reasons — the Bluetooth delay, and the lyric
 * The Screen check's `p_autosync.btDelay` has the delay now and whose it is, `legacyD`, the estimate, whether it is known, the songs' measures, and the changes made.
 
 Unverified on the unit: how many songs it takes to agree, on his songs; whether his lyrics sources are as right as assumed (Naghm's cloud, Apple Music's word times).
+
+## The timing by listening, sooner (2.0.0-beta.13: `music/AutoSyncMath.kt`, `tools/autosync/sweep.py`)
+
+His words on beta.12: it does set a song's timing, but it takes about two minutes. No numbers came from his car, so the harness is the evidence. There beta.12 locked after a median 51 s heard (set A, the cabin's microphone; p75 66 s, p90 76 s) and confirmed after 51 s (66, 81), and 128 of the 300 renderings (60-150 s long) ended undecided. The 20 s before any decision were not what held it: the true lag is the curve's top for good after a median 22 s (p75 36 s). The rest went into the evidence a decision asks for, above all the halves: each half (the even 5 s blocks, the odd ones) had to find the very peak by itself with half the sound, which takes about twice as long; in 85 % of the seconds between the true peak's arrival and the decision the two halves' own peaks were apart.
+
+**Now** (`LyricsAutoSyncMath.Params`; `Params.beta12()` is the old rule, and the harness runs both side by side):
+* A decision at every step of the worker (each second) on all that was heard, the unfinished block too (`Detector.partial`, summed afresh each step). It stands only once the detector gave the same one, on a peak within 200 ms, at 2 steps in a row (a move) or 3 (a confirmation); before that the decision is "steady k/n". `Listener.heardSec` counts frames now, so the summary's timeline has an entry a second. On the JVM 0.36 → 0.39 % of a desktop core per second heard.
+* A near move of word-timed lyrics (at most 2 s from the current offset: their own error once the Bluetooth delay is calibrated): z >= 4, 0.75 above the second peak, each half's own peak there at z >= 2.5. A far move, and any move of an LRC (its lines are good to about a quarter of a second), keep beta.12's terms but need 2 above the second peak instead of 1.5: deciding every second looks five times as often. No move before 20 s heard, as before.
+* The current offset confirmed from 15 s heard: word-timed lyrics' on z >= 3.5 and 1.0 above the second peak, when each half *supports* the peak (its curve reaches z 2.5 within 200 ms of it and nothing in it is more than 0.75 above that); an LRC's on z >= 4 and 1.5 above, each half's own peak there (beta.12: z 5 and 1.5 for both, from 20 s).
+
+**How it was chosen, and what was refused.** `tools/autosync/sweep.py` keeps every case's evidence at every second (the peak, its z, the second peak, z at the current offset, each half's own peak and its best near the peak) and tries a rule on all of it in milliseconds; `evaluate.py` (beta.10, beta.12 and beta.13 side by side, with the times) and `AutoSyncHarnessTest` give the same decisions case by case. The first rule, tuned on A and checked on B and its clean twin, let each half's support stand for its own peak in moves too and relaxed LRC moves: as accurate as beta.12 on those and far faster (median lock 43 s, confirmation 31 s on A), but C refused it: 3 wrong locks of 300 on the microphone (beta.12: 1) and a confirmation of an offset 0.57 s off; on C's clean twin 4 wrong and a right song moved (beta.12: none). Lowering its thresholds by a quarter of a z already gave wrong locks on A and B: it had no margin. The second kept the halves' own peaks for moves and was checked with every threshold lowered by up to 1 z on A and B, but a fresh set D (seed 17) found an LRC's right offset moved by 0.44 s, far LRC locks that only deciding every second had made, and a word-timed offset 3.4 s off confirmed at 16 s. The rule above was then chosen on A, B, C, D and their clean twins together (2100 renderings): no more wrong locks, moved right songs or confirmations of an offset 0.5 s or more off than beta.12, also with every threshold lowered by half a z (separations and the halves' z by a quarter). A further set E (seed 23: new songs, cabins and offsets; 300 renderings and their clean twin), rendered before the rule was fixed and looked at once, is the final word.
+
+**E** (the Kotlin harness, beta.12 → beta.13; by the cabin's road noise below the music; "good" = a lock within 300 ms of the truth or a right offset confirmed, of all renderings; the renderings end with their song, 60-150 s):
+
+| SNR band | cases | locks | lock rate | median / p90 error | wrong locks | right songs moved | s to a lock (median / p75 / p90) | confirmations | s to a confirmation | good by 20 / 30 / 45 / 60 s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| < 0 dB | 32 | 11 → 13 | 52 → 62 % | 35 / 63 ms → 37 / 68 ms | 0 → 0 | 0 → 0 | 41 / 51 / 71 → 42 / 62 / 73 | 11 → 12 | 56 / 61 / 66 → 46 / 58 / 60 | 0 / 1 / 12 / 14 → 1 / 3 / 14 / 18 |
+| 0-4 dB | 72 | 19 → 21 | 54 → 60 % | 38 / 87 ms → 38 / 106 ms | 0 → 0 | 0 → 0 | 41 / 58 / 67 → 44 / 62 / 70 | 28 → 28 | 36 / 51 / 68 → 26 / 36 / 54 | 0 / 13 / 24 / 35 → 10 / 23 / 32 / 37 |
+| 4-8 dB | 82 | 21 → 22 | 57 → 59 % | 44 / 76 ms → 47 / 82 ms | 0 → 0 | 0 → 0 | 56 / 61 / 66 → 42 / 64 / 66 | 30 → 35 | 31 / 45 / 66 → 30 / 43 / 55 | 0 / 8 / 30 / 37 → 8 / 23 / 39 / 45 |
+| 8-12 dB | 85 | 28 → 29 | 62 → 64 % | 38 / 88 ms → 35 / 87 ms | 0 → 0 | 0 → 0 | 38 / 61 / 78 → 36 / 60 / 67 | 25 → 27 | 46 / 56 / 64 → 35 / 54 / 62 | 0 / 12 / 26 / 38 → 6 / 22 / 33 / 44 |
+| > 12 dB | 29 | 6 → 6 | 46 → 46 % | 55 / 60 ms → 51 / 58 ms | 0 → 0 | 0 → 0 | 31 / 47 / 54 → 28 / 44 / 50 | 7 → 11 | 46 / 48 / 65 → 50 / 68 / 73 | 0 / 4 / 7 / 12 → 1 / 7 / 9 / 13 |
+| all | 300 | 85 → 91 | 56 → 60 % | 40 / 87 ms → 42 / 106 ms | 0 → 0 | 0 → 0 | 41 / 61 / 71 → 42 / 62 / 68 | 101 → 113 | 36 / 51 / 66 → 31 / 50 / 65 | 0 / 38 / 99 / 136 → 26 / 78 / 127 / 157 |
+| all, the system's sound | 300 | 89 → 93 | 59 → 62 % | 33 / 95 ms → 34 / 82 ms | 0 → 0 | 0 → 0 | 46 / 61 / 71 → 43 / 56 / 70 | 97 → 103 | 36 / 51 / 66 → 33 / 51 / 66 | 0 / 40 / 94 / 136 → 26 / 74 / 123 / 154 |
+
+**C** (looked at during the choice, see above):
+
+| SNR band | cases | locks | lock rate | median / p90 error | wrong locks | right songs moved | s to a lock (median / p75 / p90) | confirmations | s to a confirmation | good by 20 / 30 / 45 / 60 s |
+|---|---|---|---|---|---|---|---|---|---|---|
+| < 0 dB | 28 | 7 → 7 | 50 → 50 % | 37 / 47 ms → 25 / 53 ms | 0 → 0 | 0 → 0 | 66 / 71 / 78 → 52 / 58 / 61 | 10 → 9 | 31 / 62 / 72 → 21 / 34 / 39 | 0 / 5 / 7 / 10 → 3 / 6 / 10 / 15 |
+| 0-4 dB | 74 | 27 → 29 | 62 → 67 % | 34 / 86 ms → 36 / 80 ms | 1 → 1 | 0 → 0 | 46 / 61 / 66 → 44 / 60 / 66 | 17 → 21 | 41 / 56 / 68 → 41 / 59 / 72 | 0 / 5 / 23 / 31 → 3 / 15 / 29 / 38 |
+| 4-8 dB | 90 | 24 → 24 | 59 → 59 % | 31 / 71 ms → 31 / 71 ms | 0 → 0 | 0 → 0 | 46 / 57 / 70 → 38 / 50 / 68 | 31 → 38 | 46 / 66 / 81 → 40 / 60 / 65 | 0 / 7 / 25 / 38 → 4 / 24 / 38 / 49 |
+| 8-12 dB | 77 | 14 → 17 | 34 → 39 % | 26 / 82 ms → 26 / 88 ms | 0 → 0 | 0 → 0 | 41 / 51 / 67 → 42 / 47 / 63 | 23 → 27 | 46 / 56 / 65 → 34 / 54 / 63 | 0 / 6 / 19 / 29 → 5 / 15 / 26 / 37 |
+| > 12 dB | 31 | 10 → 11 | 50 → 50 % | 16 / 63 ms → 12 / 66 ms | 0 → 0 | 0 → 0 | 61 / 68 / 72 → 49 / 62 / 69 | 5 → 5 | 56 / 71 / 89 → 37 / 39 / 42 | 0 / 0 / 2 / 7 → 0 / 5 / 9 / 12 |
+| all | 300 | 82 → 88 | 52 → 54 % | 31 / 82 ms → 30 / 86 ms | 1 → 1 | 0 → 0 | 46 / 61 / 71 → 44 / 60 / 68 | 86 → 100 | 46 / 61 / 74 → 37 / 54 / 65 | 0 / 23 / 76 / 115 → 15 / 65 / 112 / 151 |
+| all, the system's sound | 300 | 91 → 91 | 55 → 56 % | 29 / 116 ms → 31 / 106 ms | 0 → 0 | 0 → 0 | 51 / 64 / 76 → 46 / 61 / 72 | 89 → 103 | 46 / 61 / 81 → 40 / 54 / 70 | 0 / 19 / 72 / 126 → 14 / 53 / 101 / 153 |
+
+**All nine sets** (A, B, C, D, E and their clean twins, 2700 renderings):
+
+| set | locks | wrong locks | right songs moved | confirmations 0.5 s+ off | good by 20 / 30 / 45 / 60 s | s to a lock (median) | s to a confirmation (median) |
+|---|---|---|---|---|---|---|---|
+| A | 75 → 77 | 0 → 0 | 0 → 0 | 2 → 1 | 0 / 18 / 61 / 104 → 15 / 49 / 93 / 126 | 51 → 43 | 51 → 41 |
+| B | 78 → 82 | 1 → 1 | 0 → 0 | 0 → 0 | 0 / 13 / 69 / 119 → 9 / 45 / 95 / 139 | 51 → 49 | 46 → 43 |
+| B clean | 70 → 71 | 1 → 1 | 0 → 0 | 0 → 0 | 0 / 11 / 48 / 94 → 10 / 31 / 72 / 119 | 56 → 52 | 51 → 48 |
+| C | 82 → 88 | 1 → 1 | 0 → 0 | 0 → 0 | 0 / 23 / 76 / 115 → 15 / 65 / 112 / 151 | 46 → 44 | 46 → 37 |
+| C clean | 91 → 91 | 0 → 0 | 0 → 0 | 0 → 0 | 0 / 19 / 72 / 126 → 14 / 53 / 101 / 153 | 51 → 46 | 46 → 40 |
+| D | 74 → 80 | 0 → 0 | 0 → 0 | 2 → 2 | 0 / 20 / 71 / 122 → 18 / 64 / 108 / 147 | 51 → 41 | 41 → 37 |
+| D clean | 79 → 83 | 1 → 1 | 1 → 1 | 3 → 3 | 0 / 26 / 60 / 121 → 14 / 53 / 89 / 135 | 51 → 46 | 51 → 39 |
+| E | 85 → 91 | 0 → 0 | 0 → 0 | 1 → 0 | 0 / 38 / 99 / 136 → 26 / 78 / 127 / 157 | 41 → 42 | 36 → 31 |
+| E clean | 89 → 93 | 0 → 0 | 0 → 0 | 0 → 0 | 0 / 40 / 94 / 136 → 26 / 74 / 123 / 154 | 46 → 43 | 36 → 33 |
+| all | 723 → 756 | 4 → 4 | 1 → 1 | 8 → 6 | 0 / 208 / 650 / 1073 → 147 / 512 / 920 / 1281 | | |
+
+On the renderings both rules decided the same way: a lock after a median 51 → 44 s (word-timed 41 → 35 s, an LRC 56 → 56 s), a confirmation 46 → 38 s (word-timed 36 → 25 s, an LRC 51 → 51 s). The wrong locks, the moved right song and the confirmations of an offset 0.5 s off left are the very ones beta.12 makes (all LRCs: one locked 0.31 s off, one 0.37 and 0.45 s off on its two renderings, a right one moved 0.40 s; offsets 0.51-0.69 s off confirmed).
+
+What this gives, in plain terms: accuracy as beta.12's; two and a half times as many songs settled within 30 s of listening, two fifths more within 45 s, a fifth more within 60 s; a right word-timed offset confirmed after a median 25 s instead of 36 s; a lock only a few seconds sooner (35 s instead of 41 s for word-timed lyrics on the songs both rules lock, an LRC's about the same). On this detector a faster lock than that cost wrong locks on the sets it was not chosen on. The time to a lock is set by the evidence (the voice feature against the lyrics' own times), not by the rule.
+
+Not known: real singing, real arrangements, his cabin; whether his two minutes are the harness's half a minute to a minute plus what it does not model: listening starts only when the lyrics are up and a recording is open (a new one only in a song's first 20 s), and a stretch whose clock jumps more than 0.6 s from the one before starts the detector over, which the Bluetooth module's whole seconds may do. The Screen check's `p_autosync` (`restarts`, `jumps`, `stretches`, the timeline, now an entry a second) will tell.
