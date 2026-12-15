@@ -1281,6 +1281,9 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
             OnDeviceAudioSync.end("switch off or no timed lyrics")
             return
         }
+        // beta 14: the delay the songs heard so far agree on is set as a song starts, so measures kept before count at
+        // once (beta 13 set it only when the next song was decided); before anything below reads the delay
+        if (s.bt) BtCalibration.settle(this)?.let { delayLearned(it) }
         val naghm = isNaghmSong(s)
         // the clock: the unit's own file and Naghm's are exact; the Bluetooth module tells whole seconds
         val exact = s.track != null || naghm || (!s.bt && yt)
@@ -1336,6 +1339,12 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         ))
     }
 
+    /** The Bluetooth delay was just set by ear ([BtCalibration]): the lines go with it at once, and he is told. */
+    private fun delayLearned(ch: BtCalibration.Applied) {
+        lyrics { it.at(positionNow() + lyricsShift) }
+        if (!isGone) Snack.show(this, getString(R.string.music_bt_delay_learned, MusicActivity.delaySeconds(ch.toMs)), aboveDp = snackAbove)
+    }
+
     /**
      * What the listening decided for song [s]: a new offset is applied and kept as an automatic one, said in a Snack
      * that can take it back for a few seconds (then it is the owner's: [SyncOrigin.Kind.MANUAL], and nothing automatic
@@ -1357,11 +1366,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
                 BtCalibration.implied(dAtStart, m, lKnown), BtCalibration.weightOf(measureKind), measureKind))
         }
         if (isGone || lyricsKey != s.key || lyricsResult !== r) return
-        if (delayChange != null) {
-            lyrics { it.at(positionNow() + lyricsShift) }
-            Snack.show(this, getString(R.string.music_bt_delay_learned, com.abdllh.aura.music.MusicActivity.delaySeconds(delayChange.toMs)),
-                aboveDp = snackAbove)
-        }
+        if (delayChange != null) delayLearned(delayChange)
         if (calibrateOnly) return
         when (d.kind) {
             LyricsAutoSyncMath.Kind.LOCK -> {

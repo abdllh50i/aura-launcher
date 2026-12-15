@@ -27,9 +27,13 @@ object BtCalibration {
     /** The last songs' measures kept, and how old one may be. */
     const val KEEP = 12
     const val MAX_AGE_MS = 30L * 24 * 3600 * 1000
-    /** Weight that must agree with the estimate (within [AGREE_MS]) before it is trusted: two songs timed on their
-     *  recording, or four plain LRCs. */
-    const val NEEDED = 4.0
+    /**
+     * Weight that must agree with the estimate (within [AGREE_MS]) before it is trusted: two songs timed on their words
+     * (or one timed on its recording and any other), or three plain LRCs. Beta 13 asked for 4, three word-timed songs:
+     * his car's Screen check of 2026-12-15 had two that agreed (0.71 s and 0.81 s, with 0.15 s set) and every song in
+     * the meantime 0.6 s early, each set right by a listening of a minute (beta 14).
+     */
+    const val NEEDED = 3.0
     const val AGREE_MS = 150L
     /** ...and that share of all the weight. */
     const val SUPPORT = 0.6
@@ -84,6 +88,14 @@ object BtCalibration {
     /** Whether the delay [dNow] is the one the measures point at (what a listening finds is then the lyrics' own). */
     fun agrees(e: Estimate?, dNow: Long): Boolean = e != null && e.ok && abs(e.dMs - dNow) <= AGREE_MS
 
+    /**
+     * The delay to set from estimate [e] while [dNow] is set, by [source] ([BtMusic.delaySource]): null to leave it (not
+     * trusted, less than [MIN_CHANGE_MS] off, or the owner's own since beta 13).
+     */
+    fun change(e: Estimate?, dNow: Long, source: String): Long? =
+        if (e == null || !e.ok || abs(e.dMs - dNow) < MIN_CHANGE_MS || source == BtMusic.SRC_OWNER) null
+        else e.dMs.coerceIn(0L, BtMusic.DELAY_MAX_MS)
+
     // ------------------------------------------------------------------------------------------ kept
     private fun prefs(c: Context) = c.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
 
@@ -129,10 +141,23 @@ object BtCalibration {
         val a = JSONArray()
         for (x in all) a.put(JSONObject().put("at", x.at).put("song", x.song).put("d", x.dTrue).put("w", x.weight).put("k", x.kind))
         prefs(c).edit().putString(KEY_MEASURES, a.toString()).apply()
-        val e = estimate(all, now) ?: return null
+        return set(c, estimate(all, now), now)
+    }
+
+    /**
+     * The delay the kept measures agree on, set now when it is not the one set (beta 14: as a song starts, so measures
+     * kept before count at once, not only when the next song is decided). Main thread.
+     */
+    fun settle(c: Context): Applied? {
+        legacyD(c)
+        val now = System.currentTimeMillis()
+        return set(c, estimate(measures(c), now), now)
+    }
+
+    private fun set(c: Context, e: Estimate?, now: Long): Applied? {
+        if (e == null) return null
         val dNow = BtMusic.effectiveDelayMs
-        if (!e.ok || abs(e.dMs - dNow) < MIN_CHANGE_MS || BtMusic.delaySource == BtMusic.SRC_OWNER) return null
-        val to = e.dMs.coerceIn(0L, BtMusic.DELAY_MAX_MS)
+        val to = change(e, dNow, BtMusic.delaySource) ?: return null
         BtMusic.setDelayByEar(to)
         val ch = try { JSONArray(prefs(c).getString(KEY_CHANGES, "[]")) } catch (_: Throwable) { JSONArray() }
         ch.put(JSONObject().put("at", now).put("from", dNow).put("to", to).put("agree", e.agree).put("of", e.total).put("songs", e.n))

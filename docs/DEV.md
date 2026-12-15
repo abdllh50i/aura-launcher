@@ -3564,7 +3564,7 @@ His words: a lyric is off for two reasons — the Bluetooth delay, and the lyric
     | Plain LRC | 0 | 1 |
   * Songs whose lyrics are right as they are (timed on the recording, or an offset that is the lyrics' own) used to be skipped. While the delay is not known (`wants`) they are now heard for the delay alone: a session of kind `calibrate` that never changes the song.
   * The estimate is the weighted median over the last 12 songs, one measure each, none older than 30 days. It is refined to the weighted mean of those within 150 ms of it.
-  * It is trusted when at least 4 of weight agree and that is at least 60 % of all the weight: two songs timed on their recording, or four LRCs.
+  * It is trusted when at least 3 of weight agree (beta.13: 4) and that is at least 60 % of all the weight: two word-timed songs, one timed on its recording and any other, or three LRCs.
   * Then the delay is set (`BtMusic.setDelayByEar`, Settings says «بالسمع») when it is 80 ms or more off. The exception is when the owner moved the slider himself since beta 13 (`btDelaySrc` = `owner`).
 * Once the delay is known (`known`: trusted, and within 150 ms of the one set):
   * A lock is the song's lyrics alone. It is kept as such, sent to Naghm, and said as «انضبط توقيت كلمات هالأغنية نفسها». Before that it is kept with the delay of the moment and not sent.
@@ -3637,3 +3637,26 @@ Each stretch counted its samples from 0, so its clock offset (heard ms minus sam
 * The comparison now counts samples over every stretch (`globalFed`, `stretchBase`). Nothing is fed while the song is paused, so after a pause the offset is the same, and only a seek or a new reading of the clock starts over. Tests: `aPauseKeepsWhatWasHeardBeforeIt`, `aJumpOfTheSongsClockStartsOver`.
 * The song's place is looked at four times a second (`POLL_MS` 250), so a pause is caught within a quarter second and little of what is heard during it gets in. The clock and the detector's step still come once a second (`STEP_EVERY`), as in the harness.
 * The session summary keeps at most 40 of its now once-a-second decisions in `timeline`.
+
+## His car's first numbers, and the delay set sooner (2.0.0-beta.14: `music/BtCalibration.kt`, `MusicPanel.kt`)
+
+His Screen check of 2026-12-15 16:36, on beta.13, after about eight minutes of songs (most skipped within seconds):
+
+* The Bluetooth delay was set to 0.15 s. It was set before beta 13; his own in November was 0.85 s.
+* Two word-timed songs implied 0.81 s and 0.71 s. A third song stayed undecided because its halves disagreed; its peak stood where 0.90 s would be. That made weight 3 of the 4 asked for, so nothing was set.
+* So every song showed its lines about 0.6 s early, and each needed a move of its own.
+  * One lock came after 64 s heard (−0.556 s, z 5.6).
+  * Its peak stood within 20 ms of that from 20 s on. But z stayed at 2.5-3.8 until 50 s, and the even half found the peak only at the end.
+* Most sessions ended at the next song after 0.5-10 s.
+* One song left the screen at 38 s. When he came back 103 s in, it was not heard again: no new recording is opened after a song's first 20 s.
+
+What changed:
+
+* The estimate is trusted at weight 3. Two songs that each passed a listening and agree within 150 ms do not land together by chance.
+* `BtCalibration.settle` runs at a song's start (`startAutoAudioSync`, before anything reads the delay) and sets what the kept measures agree on.
+  * His two from beta.13 set 0.76 s at the first song of beta.14.
+  * A song's lines with no offset of their own move with it at once, with «تأخير البلوتوث صار 0.76 ث (عرفته بالسمع)» (`delayLearned`).
+* Songs locked while the delay was 0.15 s keep it as their reference and show as they did.
+* The rule is pure (`BtCalibration.change`). Test: `hisCarsTwoSongsSetTheDelay`.
+
+What it should give: a song whose lyrics are right (Apple Music's word-timed ones) shows right from its start, and listening only confirms it. A move, with its half a minute to a minute, is left for lyrics that are themselves off. Not yet seen on the unit.
