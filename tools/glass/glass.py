@@ -5,7 +5,7 @@
 A surface is a body that lets what is under it through (thinner at the rim, as a lens is), a line of light round it that is bright where it faces the lamp at the top left and
 again where it leaves at the bottom right, a soft light just inside, and a shadow that falls outside only: glass has none in it. Where the map is under one, nav/MapGlass.kt blurs and
 bends the map there on the GPU; everywhere else the body alone is what shows. The files keep the names, sizes, slices and guides of the plates they took over from (gen_surfaces.py
-of the design), so nothing is laid out anew: card, pill and overlay as 9-patches, the row's two capsules and the music widget's frame as pictures of their own size.
+of the design), so nothing is laid out anew: card, pill, overlay and frost as 9-patches, the row's two capsules and the music widget's frame as pictures of their own size.
 """
 import os
 import sys
@@ -24,12 +24,13 @@ LOOK = {
     "night": dict(body=((60, 68, 86), (28, 32, 42)), rim=(.07, .46, .20), glow=(.11, 7.), ring=((0, 0, 0), .30), shade=((0, 0, 0), .10), drop=(8, 24, (0, 0, 0), .40)),
     "day": dict(body=((255, 255, 255), (250, 252, 255)), rim=(.50, .50, .40), glow=(.30, 6.), ring=((34, 48, 74), .26), shade=((40, 58, 90), .07), drop=(6, 20, (24, 36, 60), .17)),
 }
-# (radius, room round it, thin, thick, ramp) by night and by day. Overlays lie over text: they let nothing through
+# (radius, room round it, thin, thick, ramp) by night and by day. Overlays lie over text: they let nothing through, or stand as "frost" on a blurred picture of it (ui/Frost.kt)
 KIND = {
     "pill": (18, 16, dict(night=(.34, .56, 12), day=(.42, .66, 12))),
     "card": (26, 36, dict(night=(.40, .58, 16), day=(.50, .74, 16))),
     "cap": (26, 28, dict(night=(.32, .54, 16), day=(.40, .64, 16))),
     "overlay": (26, 44, dict(night=(1., 1., 16), day=(1., 1., 16))),
+    "frost": (26, 44, dict(night=(.46, .68, 18), day=(.50, .74, 18))),
     "lens": (22, 10, dict(night=(.13, .20, 10), day=(.05, .085, 10))),
 }
 # the drop of clearer glass on the row's glass: light on the dark one, a shade on the white one
@@ -164,7 +165,7 @@ def main():
         os.makedirs(d, exist_ok=True)
     put = lambda d, n, p: Image.fromarray(p).save(os.path.join(d, n + ".png"), optimize=True)
     for theme in LOOK:
-        for kind in ("card", "pill", "overlay"):
+        for kind in ("card", "pill", "overlay", "frost"):
             put(res, "%s_%s.9" % (kind, theme), nine(kind, theme))
         put(ass, "cap-left-" + theme, glass("cap", theme, 264, 72))
         put(ass, "cap-dock-" + theme, glass("cap", theme, 716, 72))

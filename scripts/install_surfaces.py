@@ -23,9 +23,9 @@ ASSETS = os.path.join(HERE, "..", "app", "src", "main", "assets", "surfaces")
 
 # plain bitmaps that go to res (those with a 9-patch come from drawable-nodpi, the same pixels with the guides)
 TO_RES = ["knob-33", "thumb-32", "tile-home", "tile-music", "tile-phone", "tile-apps", "tile-settings", "tile-map", "apptile-*",
-          "fade-overlay-*", "scrim-top-*", "turn-glow-*"]
+          "scrim-top-*", "turn-glow-*"]
 TO_ASSETS = ["wash-mask-*", "room-*", "cover-shadow-*", "car-glow-*"]
-GLASS = ["card_*", "pill_*", "overlay_*"]
+GLASS = ["card_*", "pill_*", "overlay_*", "frost_*"]
 
 
 def light_tile():

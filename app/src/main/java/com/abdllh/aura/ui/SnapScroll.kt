@@ -9,7 +9,7 @@ import kotlin.math.abs
 
 /**
  * A list that rests on its rows (SPEC.md sections 5 and 6.6, "scroll snaps to rows"): a fling goes on to the row it would reach, a slow release to the nearest. [pitch]: a list of even
- * rows; 0, the tops of its column's children, where a row taller than the screen is left where it is. No scrollbar, no glow and no fading edge (an offscreen layer per frame).
+ * rows; 0, the tops of its column's children, where a row taller than the screen is left where it is. No scrollbar and no glow; a list on glass has its ends fade ([fadeEnds]).
  */
 class SnapScroll(ctx: Context) : ScrollView(ctx) {
     var pitch = 0

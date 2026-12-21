@@ -142,13 +142,33 @@ class SnackHost(a: Context) : FrameLayout(a), Recolours {
         pill.exit(dy = 8f, dur = Tokens2.MS_cardOut) { visibility = GONE }
     }
 
+    private var screen = 0
+
+    /** Another screen comes under it: the message stays, and what it stands on was a picture of the one before ([com.abdllh.aura.home.PanelStack]). */
+    fun screenChanged() {
+        screen++
+        if (visibility == VISIBLE) pill.frost(null)
+    }
+
     fun say(msg: CharSequence, icon: Int, ms: Long, action: CharSequence? = null, onAction: (() -> Unit)? = null) {
         val coming = visibility != View.VISIBLE || pill.getTag(R.id.aura_exiting) == true
         visibility = VISIBLE
         pill.onAction = onAction
         pill.setAction(action)
         pill.change(msg, icon, fade = !coming)
-        if (coming) pill.enter(dy = 8f, dur = IN_MS)
+        if (coming) {
+            val turned = pill.getTag(R.id.aura_exiting) == true // (still there: it would be in its own picture)
+            if (turned) pill.enter(dy = 8f, dur = IN_MS)
+            else {
+                pill.visibility = INVISIBLE
+                val of = screen
+                Frost.take(AREA) { shot ->
+                    if (visibility != View.VISIBLE) return@take
+                    pill.frost(if (of == screen) shot else null)
+                    pill.enter(dy = 8f, dur = IN_MS)
+                }
+            }
+        }
         pill.announceForAccessibility(msg)
         removeCallbacks(hide)
         postDelayed(hide, ms)
@@ -182,7 +202,14 @@ class SnackHost(a: Context) : FrameLayout(a), Recolours {
 
         override fun onLook() {
             plate.recolour()
+            plate.solid = true
             img.setColorFilter(Palette.ink2)
+        }
+
+        /** It lies over rows and lyrics: on a picture of them, or on a body of its own. */
+        fun frost(shot: Frost.Shot?) {
+            plate.frost(shot)
+            plate.solid = shot == null
         }
 
         fun change(msg: CharSequence, icon: Int, fade: Boolean) {
@@ -201,6 +228,7 @@ class SnackHost(a: Context) : FrameLayout(a), Recolours {
         const val HEIGHT = 60
         const val MAX_W = 620
         const val Y = 446
+        val AREA = android.graphics.Rect(Tokens2.FREE_X + (Tokens2.FREE_W - MAX_W) / 2, Y, Tokens2.FREE_X + (Tokens2.FREE_W + MAX_W) / 2, Y + HEIGHT)
         const val IN_MS = 160L
     }
 }

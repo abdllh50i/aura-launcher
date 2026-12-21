@@ -42,7 +42,7 @@ import com.abdllh.aura.ui.look
 import com.abdllh.aura.ui.lp
 import com.abdllh.aura.ui.plateView
 import com.abdllh.aura.ui.pressScale
-import com.abdllh.aura.ui.scrollFade
+import com.abdllh.aura.ui.fadeEnds
 
 /**
  * One row of a song (SPEC.md section 5, "Song row"), for the library and the queue: 76 high, cover 56 radius 12, `resultTitle` over `resultSub`, the length or the still `eq` at the far
@@ -385,7 +385,6 @@ internal class QueueSheet(ctx: Context, private val music: MusicPanel) : Sheet(c
     private val shuffle = IconButton(ctx, R.drawable.ic_shuffle, 28, 56, 56, token = { Palette.ink2 })
     private val repeat = IconButton(ctx, R.drawable.ic_repeat, 28, 56, 56, token = { Palette.ink2 })
     private val list = ListView(ctx)
-    private val fade = ctx.scrollFade(top = false)
     private val note: AText = ctx.label(Type.stateBody, { Palette.ink2 })
     private var items: List<Track> = emptyList()
     private val body = FrameLayout(ctx)
@@ -423,10 +422,10 @@ internal class QueueSheet(ctx: Context, private val music: MusicPanel) : Sheet(c
         list.isVerticalScrollBarEnabled = false
         list.overScrollMode = View.OVER_SCROLL_NEVER
         list.divider = null
+        list.fadeEnds()
         list.adapter = adapter
         body.setPadding(8, 4, 8, 8)
         body.addView(list, flp(MATCH, MATCH))
-        body.addView(fade, flp(MATCH, 28, Gravity.BOTTOM))
         note.alignStart = true
         val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
         col.addView(body, lp(MATCH, WRAP))
@@ -440,7 +439,6 @@ internal class QueueSheet(ctx: Context, private val music: MusicPanel) : Sheet(c
         adapter.notifyDataSetChanged()
         val shown = if (local) items.size.coerceIn(1, ROWS) else 1
         body.layoutParams = (body.layoutParams as LinearLayout.LayoutParams).apply { height = shown * SongRowView.HEIGHT + 12 }
-        fade.visibility = if (local && items.size > ROWS) VISIBLE else GONE
         shuffle.visibility = if (local) VISIBLE else INVISIBLE
         repeat.visibility = if (local) VISIBLE else INVISIBLE
         note.visibility = if (local) GONE else VISIBLE

@@ -86,7 +86,7 @@ class PanelStack(private val shell: HomeActivity, private val home: Panel) {
         val p = built[name] ?: make(name)
         if (p == null) { Snack.show(shell, R.string.panel_failed); return }
         val under = top
-        closeWindows()
+        changes()
         under.frame.live = false
         leave(under)
         p.alive = true
@@ -163,6 +163,7 @@ class PanelStack(private val shell: HomeActivity, private val home: Panel) {
         }
         quietFor.remove(due)
         prepare(due)
+        com.abdllh.aura.ui.Frost.ready()
         nextBuildAt = SystemClock.uptimeMillis() + QUIET_AGAIN_MS
         lookAgain()
     }
@@ -191,7 +192,7 @@ class PanelStack(private val shell: HomeActivity, private val home: Panel) {
     private fun popTo(index: Int) {
         if (stack.lastIndex <= index) return
         val t0 = SystemClock.uptimeMillis()
-        closeWindows()
+        changes()
         val off = stack.removeAt(stack.lastIndex)
         off.frame.live = false
         if (!off.keep) off.alive = false // (first: what it does on the way out sees that it is for good)
@@ -404,6 +405,16 @@ class PanelStack(private val shell: HomeActivity, private val home: Panel) {
     }
 
     // ------------------------------------------------------------------------------------------ moves
+    /** One screen gives way to another, from here until [settle]: what shows meanwhile is neither of the two ([com.abdllh.aura.ui.Frost]). */
+    internal var moving = false
+        private set
+
+    private fun changes() {
+        closeWindows()
+        moving = true
+        root.snack.screenChanged()
+    }
+
     private fun move(run: (() -> Unit) -> Unit) {
         // (nobody to see it: a panel chosen while the window is stopped is just there. The owner's switch, Settings →
         // Display & sound, was about the window animation of activities: screens change in a cut, as the firmware has them)
@@ -426,6 +437,7 @@ class PanelStack(private val shell: HomeActivity, private val home: Panel) {
     private fun settle() {
         main.removeCallbacks(overdue)
         lastMove++ // (an end still to come is nothing now)
+        moving = false
         leaving = null
         if (shell.isDestroyed) return
         val t = top

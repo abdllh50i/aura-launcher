@@ -15,7 +15,7 @@ import java.io.File
  *   am broadcast -a com.bt.ACTION_AVRCP_MUSIC_ID3 --ez sim true --es extra_avrcp_id3_title "..." --es extra_avrcp_id3_artist "..."
  * then what Naghm would say, from a file of the app's own folder on the card (tools of the look write it: {"state": {...}, "lyrics": {...}}, as Naghm sends them):
  *   am broadcast -n com.abdllh.aura/.debug.MusicProbe --es file song0.json --es cover sunset.png --ef pos 12
- * And [--ez drift false]: the backdrop stands still from now on (true: moves again), to measure what its moving costs.
+ * And [--ez drift false]: the backdrop stands still from now on (true: moves again), to measure what its moving costs. [--es say "..."]: a message, over whatever shows ([--es act "..."]: with a word to tap).
  */
 class MusicProbe : BroadcastReceiver() {
     override fun onReceive(c: Context, i: Intent) {
@@ -24,6 +24,11 @@ class MusicProbe : BroadcastReceiver() {
             val f = top.javaClass.declaredFields.firstOrNull { it.name == "field" }?.apply { isAccessible = true }?.get(top) as? com.abdllh.aura.music.SongField
             f?.awake = i.getBooleanExtra("drift", true)
             Log.i("AuraMusicProbe", "drift ${f?.awake}")
+            return
+        }
+        i.getStringExtra("say")?.let { say ->
+            val act = i.getStringExtra("act")
+            com.abdllh.aura.ui.Snack.show(com.abdllh.aura.home.HomeActivity.current ?: return, say, action = act, onAction = if (act != null) ({ }) else null)
             return
         }
         val dir = File(c.getExternalFilesDir(null), "probe")

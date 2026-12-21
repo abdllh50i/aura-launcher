@@ -1,6 +1,7 @@
 package com.abdllh.aura.ui
 
 import android.content.Context
+import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.view.Gravity
 import android.view.View
@@ -77,7 +78,12 @@ object Menu {
         Look.opened(frame)
         popup.setOnDismissListener { Look.closed(frame) }
         com.abdllh.aura.home.Panel.own(ctx, { popup.isShowing }, { popup.dismiss() }) // (it goes when the panel under it does)
-        box.enter(scaleFrom = 0.94f)
+        box.visibility = View.INVISIBLE
+        Frost.take(Rect(x, y, x + w, y + h)) { shot ->
+            if (!popup.isShowing) return@take
+            box.frost(shot, x - o, y - o)
+            box.enter(scaleFrom = 0.94f)
+        }
         return popup
     }
 }

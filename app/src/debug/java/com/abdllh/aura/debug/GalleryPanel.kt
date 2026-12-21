@@ -79,7 +79,6 @@ import com.abdllh.aura.ui.ink
 import com.abdllh.aura.ui.label
 import com.abdllh.aura.ui.look
 import com.abdllh.aura.ui.lp
-import com.abdllh.aura.ui.scrollFade
 import com.abdllh.aura.ui.surfaceImage
 import com.abdllh.aura.ui.withUnit
 import com.abdllh.aura.util.Fmt
@@ -342,11 +341,6 @@ class GalleryPanel(shell: HomeActivity) : Panel(shell, "gallery") {
         s.addView(View(ctx).apply { background = ctx.getDrawable(R.drawable.seg_on_52) }, at(330, 240, 140, 52))
         s.addView(ctx.surfaceImageRes(R.drawable.knob_33), at(480, 240, 53, 53))
         s.addView(ctx.surfaceImageRes(R.drawable.thumb_32), at(540, 240, 52, 52))
-        x = 12
-        for ((n, d) in listOf(R.drawable.fade_overlay_top_night to R.drawable.fade_overlay_top_day, R.drawable.fade_overlay_bot_night to R.drawable.fade_overlay_bot_day)) {
-            s.addView(ctx.surfaceImage(n, d), at(x, 320, 200, 28))
-            x += 210
-        }
         s.addView(ctx.surfaceImage("cover-shadow"), at(12, 350, 240, 240))
         s.addView(ctx.surfaceImage("cap-left"), at(260, 370, 324, 132))
         s.addView(ctx.surfaceImage("cap-chip"), at(600, 370, 392, 132))

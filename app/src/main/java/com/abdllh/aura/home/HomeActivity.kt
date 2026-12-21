@@ -28,8 +28,10 @@ import com.abdllh.aura.util.Prefs
 class HomeActivity : Activity() {
     lateinit var root: ShellRoot
         private set
+    internal val rootOrNull: ShellRoot? get() = if (::root.isInitialized) root else null
     lateinit var panels: PanelStack
         private set
+    internal val moving: Boolean get() = ::panels.isInitialized && panels.moving
     lateinit var map: MapController
         private set
     /** Is the window still drawing? ([PanelStack] and this class tell it when a frame should come.) */

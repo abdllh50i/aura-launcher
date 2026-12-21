@@ -78,7 +78,14 @@ class Modal(private val ctx: Context, private val card: View, widthDp: Int = WID
         com.abdllh.aura.home.Panel.own(ctx, { dialog.isShowing }, { dialog.dismiss() })
         scrim.alpha = 0f
         scrim.fadeTo(1f, IN_MS, Motion.ENTER)
-        card.enter(scaleFrom = 0.98f, dur = IN_MS)
+        card.visibility = View.INVISIBLE
+        val w = root.resources.displayMetrics.widthPixels
+        val half = (card.layoutParams.width - 2 * outset) / 2
+        Frost.take(Rect(w / 2 - half, Tokens2.CONTENT_TOP, w / 2 + half, Tokens2.CONTENT_BOTTOM), Palette.scrim) { shot ->
+            if (closing) return@take
+            (card as? SurfaceColumn)?.frost(shot)
+            card.enter(scaleFrom = 0.98f, dur = IN_MS)
+        }
         return this
     }
 

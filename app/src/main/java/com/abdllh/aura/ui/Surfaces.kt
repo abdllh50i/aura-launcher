@@ -27,7 +27,7 @@ enum class Surface(private val nightRes: Int, private val dayRes: Int, @JvmField
     CARD(R.drawable.card_night, R.drawable.card_day, 36, Tokens2.R_card),
     /** Search, chips, map buttons: glass, thinner. */
     PILL(R.drawable.pill_night, R.drawable.pill_day, 16, Tokens2.R_inner),
-    /** Fully opaque, with the glass's edge: banners, sheets, dialogs, menus, which lie over words. */
+    /** Banners, sheets, dialogs, menus, which lie over words: opaque, with the glass's edge, or frosted glass on a picture of what is under ([Frost]). */
     OVERLAY(R.drawable.overlay_night, R.drawable.overlay_day, 44, Tokens2.R_card);
 
     val res: Int get() = if (Palette.dark) nightRes else dayRes
@@ -38,6 +38,7 @@ enum class Surface(private val nightRes: Int, private val dayRes: Int, @JvmField
     internal fun warm(ctx: Context, keep: MutableList<Drawable>) {
         keep.add(ctx.getDrawable(nightRes)!!)
         keep.add(ctx.getDrawable(dayRes)!!)
+        if (this == OVERLAY) for (r in intArrayOf(R.drawable.frost_night, R.drawable.frost_day)) keep.add(ctx.getDrawable(r)!!)
     }
 }
 
@@ -61,6 +62,12 @@ class SurfaceBackground(private val ctx: Context, private val surface: Surface) 
             field = v
             invalidateSelf()
         }
+    override var covered = false
+        set(v) {
+            if (v == field) return
+            field = v
+            invalidateSelf()
+        }
 
     /** It lies over another app or another window, whose pixels nobody can blur: always on a body of its own. */
     var solid = false
@@ -69,17 +76,35 @@ class SurfaceBackground(private val ctx: Context, private val surface: Surface) 
             invalidateSelf()
         }
 
+    /** What is under it, blurred, while it lies over words ([Frost]). Null: an overlay is opaque, a card or a pill lets what is under it through. */
+    internal var ground: Frost.Ground? = null
+        set(v) {
+            if (v === field) return
+            field = v
+            if (!glass) drawable = if (v == null) surface.drawable(ctx) else ctx.getDrawable(if (Palette.dark) R.drawable.frost_night else R.drawable.frost_day)
+            invalidateSelf()
+        }
+
     init { if (glass) Glass.add(this) }
 
     fun recolour() {
         if (surface.res == res) return
         res = surface.res
+        ground = null // (a picture of the other theme)
         drawable = surface.drawable(ctx)
         back?.recolour()
     }
 
+    /** Stands on [shot] from now on, or on nothing. [winX], [winY]: where its window is on the screen, when it has one of its own. */
+    fun frost(shot: Frost.Shot?, winX: Int = 0, winY: Int = 0) {
+        ground = shot?.let { Frost.Ground(it, surface.radius, winX, winY) }
+    }
+
     override fun draw(canvas: Canvas) {
-        if (backed || solid) back?.draw(canvas, bounds)
+        if (covered) return
+        val g = ground
+        if (g != null) g.draw(canvas, host, bounds, inset)
+        else if (backed || solid) back?.draw(canvas, bounds, over = solid)
         super.draw(canvas)
     }
 }
@@ -198,6 +223,9 @@ open class SurfaceColumn(ctx: Context, @JvmField val surface: Surface = Surface.
     private val plate = SurfaceBackground(ctx, surface)
     private var kept = false
 
+    /** [SurfaceBackground.frost]. */
+    fun frost(shot: Frost.Shot?, winX: Int = 0, winY: Int = 0) = plate.frost(shot, winX, winY)
+
     init {
         orientation = VERTICAL
         background = plate
@@ -293,16 +321,7 @@ fun Context.surfaceImage(night: Int, day: Int): ImageView = ImageView(this).appl
     look { setImageBitmap(Surfaces.res(context, if (Palette.dark) night else day)) }
 }
 
-/**
- * A scrolling list's edge inside an overlay (SPEC.md section 4): the baked fade stretched sideways, in the surface's own
- * colour, so no saveLayer. Lay it over the list's first or last 28 px, with the list inset 8 from the surface's edge: a rect so inset is
- * inside the corner, and the fade cannot poke out of it (the mockups' fade has rounded corners of its own, which a bitmap cannot have).
- * On glass there is no one colour to fade into: [fadeEnds].
- */
-fun Context.scrollFade(top: Boolean): ImageView =
-    if (top) surfaceImage(R.drawable.fade_overlay_top_night, R.drawable.fade_overlay_top_day) else surfaceImage(R.drawable.fade_overlay_bot_night, R.drawable.fade_overlay_bot_day)
-
-/** The ends of a list that scrolls on glass go out into whatever is under it, on the side where there is more: the framework's own edge, which draws a strip of [px] at each such end by way of a small layer. */
+/** The ends of a list that scrolls on glass go out into whatever is under it, on the side where there is more: there is no one color a baked strip could have. The framework's own edge, which draws [px] at each such end by way of a small layer. */
 fun View.fadeEnds(px: Int = 28) {
     isVerticalFadingEdgeEnabled = true
     setFadingEdgeLength(px)

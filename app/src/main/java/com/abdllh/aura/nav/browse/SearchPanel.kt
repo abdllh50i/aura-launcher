@@ -33,7 +33,7 @@ internal class ResultLine(val title: String, val sub: String, val distance: Stri
 
 /**
  * The search panel (SPEC.md section 6.3, simple/CHANGES.md section 5, `search-open`, `search`): a card at (16, 48), 364 wide, as high as what it holds. The field 348 x 52, three rows of 76, or what lies above the
- * keyboard: the panel's own keyboard is not in this version, the system's comes up and only shortens the list. More rows scroll under a baked fade, no saveLayer. The rows
+ * keyboard: the panel's own keyboard is not in this version, the system's comes up and only shortens the list. More rows scroll out under the list's fading ends. The rows
  * are made once and filled again, so a letter typed costs no views, and a list changes in one layout. A tap on the map leaves it.
  */
 internal class SearchPanel(private val ctx: Context) : SurfaceCard(ctx, Surface.CARD) {

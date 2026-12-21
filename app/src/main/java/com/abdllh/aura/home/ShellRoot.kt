@@ -85,13 +85,20 @@ class ShellRoot(ctx: Context) : FrameLayout(ctx) {
         if (!mapHost.covered) {
             overMap = true
             panes.clear()
-            Glass.gather(this, mapHole(), glassLive(), panes)
+            Glass.gather(this, mapHole(), glassLive(), panes, sheetAtRest(), sheets)
             glassAt(panes)
         } else if (overMap) {
             overMap = false
             Glass.offMap()
         }
         true
+    }
+
+    private val lid = Rect()
+
+    private fun sheetAtRest(): Rect? {
+        for (i in 0 until sheets.childCount) if ((sheets.getChildAt(i) as? Sheet)?.hides(lid) == true) return lid
+        return null
     }
 
     override fun onAttachedToWindow() {

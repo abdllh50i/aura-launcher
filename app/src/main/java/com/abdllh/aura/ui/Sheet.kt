@@ -1,6 +1,7 @@
 package com.abdllh.aura.ui
 
 import android.content.Context
+import android.graphics.Rect
 import android.graphics.Outline
 import android.os.SystemClock
 import android.view.Gravity
@@ -27,7 +28,7 @@ import kotlin.math.min
  * [side] true (SPEC.md section 5, "Side sheet"): the `overlay` 9-patch 440 wide, height to fit and at most 456, at (16, 48). No scrim
  * over a moving map: a tap outside only closes it. A drag toward the screen's left edge closes it, in both languages, since cards do not
  * swap sides. In: alpha and x -32 to 0, 240 `enter`; out: alpha and x to -24, 160 `exit`; turned back from where it is. [sideHead]
- * adds the title and the close button.
+ * adds the title and the close button. Frosted glass: it stands on a picture of what is under it ([Frost]), taken before it comes.
  */
 open class Sheet(ctx: Context, fullHeight: Boolean = false, private val side: Boolean = false) : FrameLayout(ctx), Recolours {
     // (a single fill: its alpha goes into the colour, where a plain View fading was drawn through a full-screen
@@ -51,6 +52,7 @@ open class Sheet(ctx: Context, fullHeight: Boolean = false, private val side: Bo
     private var vt: VelocityTracker? = null
     private var finished = true // closed and reported (onClosed) since the last open
     private var closeFrom = 1f // how far open the panel was when the close began
+    private var opening = 0 // which opening the picture under a side sheet was asked for
     private val spring = Spring(0f, Tokens2.SPRING_sheet[0], Tokens2.SPRING_sheet[1], restDelta = 1.5f) { y -> moved(y) }
         .also { s -> s.onRest = { if (isOpen) onOpened() else finish() } }
     /** The side panel's way back after a drag let go of too early. */
@@ -159,6 +161,7 @@ open class Sheet(ctx: Context, fullHeight: Boolean = false, private val side: Bo
         if (side) {
             panel.visibility = INVISIBLE
             panel.translationX = 0f
+            (panel as SurfaceColumn).frost(null)
         } else {
             spring.cancel()
             panel.translationY = travel()
@@ -195,7 +198,22 @@ open class Sheet(ctx: Context, fullHeight: Boolean = false, private val side: Bo
             onOpened()
             return
         }
-        panel.enter(dx = SIDE_IN, dur = SIDE_IN_MS) { if (isOpen) onOpened() }
+        val come = { panel.enter(dx = SIDE_IN, dur = SIDE_IN_MS) { if (isOpen) onOpened() } }
+        if (panel.visibility == VISIBLE) return come() // (still on its way out: it would be in its own picture)
+        val o = ++opening
+        Frost.take(SIDE_AREA) { shot ->
+            if (!isOpen || o != opening) return@take
+            (panel as SurfaceColumn).frost(shot)
+            come()
+        }
+    }
+
+    /** What a side sheet at rest hides of the window under it, into [out]; false when there is none, or it moves. */
+    internal fun hides(out: Rect): Boolean {
+        if (!side || !isOpen || panel.visibility != VISIBLE || panel.alpha < 1f || panel.translationX != 0f) return false
+        val o = Surface.OVERLAY.outset
+        out.set(panel.left + o, panel.top + o, panel.right - o, panel.bottom - o)
+        return true
     }
 
     fun close() = close(0f)
@@ -378,6 +396,7 @@ open class Sheet(ctx: Context, fullHeight: Boolean = false, private val side: Bo
         const val SIDE_OUT = -24f
         const val SIDE_IN_MS = 240L
         const val SIDE_OUT_MS = 160L
+        val SIDE_AREA = Rect(SIDE_X, Tokens2.CONTENT_TOP, SIDE_X + SIDE_W, Tokens2.CONTENT_TOP + SIDE_MAX_H)
         const val HEAD_H = 64
         const val HEAD_INSET = 22
     }
