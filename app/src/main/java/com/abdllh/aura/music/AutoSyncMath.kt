@@ -52,6 +52,10 @@ import kotlin.math.sqrt
  * finding the very peak by itself. Every move still needs each half's own peak there, and 20 s heard.
  * [Params.beta12] gives beta 12's rule back (the harness shows the two side by side).
  *
+ * beta 15 ([Params.weigh]): the rule above gives way to the chance of every offset, from more of what is heard and from
+ * what was likely before ([LyricsTimingEvidence]); [Listener] steps it. The rule stays here as [Params.beta14], for the
+ * harness to show the two side by side.
+ *
  * tools/autosync/algo_new.py is the same in numpy (the harness and the parity fixtures come from it).
  */
 object LyricsAutoSyncMath {
@@ -134,7 +138,12 @@ object LyricsAutoSyncMath {
          */
         val confirmBySupport: Boolean = true,
         val zSupConfirm: Double = 2.5,
-        val supDrop: Double = 0.75
+        val supDrop: Double = 0.75,
+        // ---- beta 15
+        /** Up to beta 14 a line's last entry of word times, where its last word ends, was taken for one more word ([wordsOf]). */
+        val endIsWord: Boolean = false,
+        /** The chance of every offset ([LyricsTimingEvidence]) instead of the z-scores' terms above. */
+        val weigh: Boolean = true
     ) {
         val loBin: Int get() = Math.rint(loHz / (RATE.toDouble() / FRAME)).toInt()
         val hiBin: Int get() = Math.rint(hiHz / (RATE.toDouble() / FRAME)).toInt()
@@ -144,7 +153,10 @@ object LyricsAutoSyncMath {
             /** Beta 12's rule (beta 11's): a decision per closed 5 s block from the 4th, z >= 6 for any move, 5 to confirm. */
             fun beta12() = Params(everyStep = false, farFrames = 4 * BLOCK, nearFrames = 4 * BLOCK, confirmFrames = 4 * BLOCK,
                 nearMs = 0.0, steadyMove = 1, steadyConfirm = 1, zSep = 1.5, zConfirm = 5.0, zConfirmLrc = 5.0,
-                confSep = 1.5, confSepLrc = 1.5, confirmBySupport = false)
+                confSep = 1.5, confSepLrc = 1.5, confirmBySupport = false, endIsWord = true, weigh = false)
+
+            /** What beta 13 and 14 shipped. */
+            fun beta14() = Params(endIsWord = true, weigh = false)
         }
     }
 
@@ -337,6 +349,21 @@ object LyricsAutoSyncMath {
     }
 
     /**
+     * How many of [l]'s word times are words. [Lyrics.Line.words] holds one more than the line has words: where the last
+     * one ends (-1 when the source does not say). Up to beta 14 that one was taken for a word too, so every line had
+     * 400 ms of singing and a start that nobody sang after its last word (and at 0:00 a heap of them, from every -1).
+     */
+    fun wordsOf(l: Lyrics.Line, p: Params = Params()): Int {
+        val w = l.words ?: return 0
+        return if (!p.endIsWord && w.size == Words.count(l.text) + 1) w.size - 1 else w.size
+    }
+
+    /** Word-timed lyrics as the templates take them: 90 % of the sung lines have word times. */
+    fun wordTimed(lines: List<Lyrics.Line>): Boolean = lines.filter { sung(it) }.let { sl ->
+        sl.isNotEmpty() && sl.count { it.words != null && it.words.isNotEmpty() } >= 0.9 * sl.size
+    }
+
+    /**
      * Word-timed lyrics (90 % of the sung lines with word times): every word is sung from its start to its end and
      * nothing else in the song is (all known), except around a line without word times, which is taken as below.
      * Line-timed lyrics (an LRC: a start each): sung from the start for up to 1.2 s (to 0.4 s before the next line of
@@ -384,10 +411,11 @@ object LyricsAutoSyncMath {
             val words = if (wordMode) l.words?.takeIf { it.isNotEmpty() } else null
             if (words != null) {
                 val ends = l.ends
-                for (j in words.indices) {
+                // (the entry after the last word, when there is one and it says so, is where that word ends)
+                for (j in 0 until wordsOf(l, p)) {
                     val w = words[j].toDouble()
                     val e = if (ends != null && j < ends.size && ends[j] > words[j]) ends[j].toDouble()
-                        else if (j + 1 < words.size) words[j + 1].toDouble() else w + 400.0
+                        else if (j + 1 < words.size && (words[j + 1] > words[j] || p.endIsWord)) words[j + 1].toDouble() else w + 400.0
                     span(w, min(e, nxt), true)
                     if (j > 0) gauss(w, p.wordSigmaMs, p.wordWeight)
                 }
@@ -427,9 +455,13 @@ object LyricsAutoSyncMath {
     /** What the curve of a set of blocks says. */
     class Evidence(val bestMs: Double, val zBest: Double, val zSecond: Double, val zCur: Double, val secondMs: Double)
 
-    enum class Kind { NONE, LOCK, RIGHT }
+    /** SHOW (beta 15): show this offset now, quietly; the listening goes on. LOCK, RIGHT: the end of it. */
+    enum class Kind { NONE, LOCK, RIGHT, SHOW }
 
-    /** A decision and what it was made from (diagnostics take it as it is). */
+    /**
+     * A decision and what it was made from (diagnostics take it as it is). beta 15: [chance] of the best offset and
+     * [chanceShown] of the one shown, and [ev]'s numbers are scores in nats, not sigmas ([LyricsTimingEvidence]).
+     */
     class Decision(
         val kind: Kind,
         val why: String,
@@ -437,7 +469,9 @@ object LyricsAutoSyncMath {
         val ev: Evidence?,
         val even: Evidence?,
         val odd: Evidence?,
-        val blocks: Int
+        val blocks: Int,
+        val chance: Double = Double.NaN,
+        val chanceShown: Double = Double.NaN
     )
 
     /**
@@ -450,10 +484,7 @@ object LyricsAutoSyncMath {
         val blocks = ArrayList<Block>()
         private var tpl: Templates? = null
         private val curL = (Math.rint(cur / STEP_MS).toInt()).coerceIn(-maxLag, maxLag)
-        /** Word-timed lyrics as the templates take them (90 % of the sung lines with word times). */
-        val wordTimed: Boolean = lines.filter { sung(it) }.let { sl ->
-            sl.isNotEmpty() && sl.count { it.words != null && it.words.isNotEmpty() } >= 0.9 * sl.size
-        }
+        val wordTimed: Boolean = wordTimed(lines)
 
         val templates: Templates? get() = tpl
 
@@ -694,11 +725,24 @@ object LyricsAutoSyncMath {
      * paused): the next starts its frames afresh; one whose clock does not continue the last starts all over
      * ([restarts]), as a seek or a new reading of the phone's clock may have moved the offset itself.
      */
-    class Listener(val lines: List<Lyrics.Line>, val cur: Long, val p: Params = Params()) {
+    class Listener(val lines: List<Lyrics.Line>, val cur: Long, val p: Params = Params(), before: LyricsTimingEvidence.Before = LyricsTimingEvidence.Before()) {
         var detector = Detector(lines, cur, p)
             private set
         private var front = Front(p)
         private var post = Post(p)
+        // ---- beta 15 ([Params.weigh]): the front end, the evidence so far, what was likely before, what is shown
+        private var ears = LyricsTimingEvidence.Ears(p)
+        private var heard = LyricsTimingEvidence.Evidence(lines, p)
+        private val terms = if (heard.wordTimed) LyricsTimingEvidence.TERMS_WORDS else LyricsTimingEvidence.TERMS_LINES
+        private val logPrior: DoubleArray by lazy { before.logPrior(heard.half, heard.wordTimed, cur.toDouble()) }
+        val chooser: LyricsTimingEvidence.Chooser by lazy {
+            LyricsTimingEvidence.Chooser(cur.toDouble(), terms, LyricsTimingEvidence.posterior(DoubleArray(logPrior.size), logPrior, terms.window),
+                before.shown ?: cur.toDouble())
+        }
+        private val exactClock = before.exactClock
+        private val blockX = Array(LyricsTimingEvidence.PAIRS) { DoubleArray(BLOCK) }
+        /** Each closed block's own best offset (ms) and its score, for the diagnostics. */
+        val blockPeaks: List<DoubleArray> get() = if (p.weigh) heard.peaks else detector.blocks.map { doubleArrayOf(it.peakMs, it.peakZ) }
         private val lock = Any()
         /** PCM waiting for the worker (the microphone's thread only copies). */
         private var pending = ShortArray(RATE * 4)
@@ -864,7 +908,7 @@ object LyricsAutoSyncMath {
             val keep = max(p.steadyMove, p.steadyConfirm)
             raw.add(d.kind to (d.ev?.bestMs ?: Double.NaN))
             while (raw.size > keep) raw.removeAt(0)
-            val need = when (d.kind) { Kind.LOCK -> p.steadyMove; Kind.RIGHT -> p.steadyConfirm; Kind.NONE -> 1 }
+            val need = when (d.kind) { Kind.LOCK -> p.steadyMove; Kind.RIGHT -> p.steadyConfirm; else -> 1 }
             if (need <= 1) return d
             val best = d.ev!!.bestMs
             var k = 0
@@ -905,23 +949,32 @@ object LyricsAutoSyncMath {
                 workerGen = gen
                 front = Front(p)
                 post = Post(p)
+                ears = LyricsTimingEvidence.Ears(p)
                 inBlock = 0
                 frameOut = 0
                 if (restartNow) {
                     detector = Detector(lines, cur, p)
+                    heard = LyricsTimingEvidence.Evidence(lines, p)
                     raw.clear()
                     workedFrames = 0L
                     heardSec = 0.0
                 }
             }
             if (n == 0) return null
-            // a stretch that does not continue the clock of the one before: start over
+            // a stretch that does not continue the clock of the one before: start over (beta 15: not on an exact clock, which
+            // tells the song's place right on both sides of a seek, so what was heard before it still counts)
             if (!lb.isNaN() && !b.isNaN() && abs(b - lb) > 600.0) {
-                detector = Detector(lines, cur, p)
-                raw.clear()
-                restarts++
+                if (!(p.weigh && exactClock)) {
+                    detector = Detector(lines, cur, p)
+                    heard = LyricsTimingEvidence.Evidence(lines, p)
+                    raw.clear()
+                    restarts++
+                }
                 synchronized(lock) { if (generation == gen) lastB = Double.NaN }
             }
+            for (i in 0 until n) { val v = chunk[i].toDouble(); sumSq += v * v }
+            sumN += n
+            if (p.weigh) return weighed(chunk, n, gen)
             var closed: Decision? = null
             var framesNow = 0
             front.feed(chunk, 0, n) { v ->
@@ -955,9 +1008,46 @@ object LyricsAutoSyncMath {
                     closed = decided(steady(detector.decide(open)))
                 }
             }
-            for (i in 0 until n) { val v = chunk[i].toDouble(); sumSq += v * v }
-            sumN += n
             return closed
+        }
+
+        /** beta 15's step: the frames that became final into their block, the chance of every offset now, and the choice. */
+        private fun weighed(chunk: ShortArray, n: Int, gen: Int): Decision? {
+            fun clock() = synchronized(lock) { if (generation != gen) Double.NaN else clockB() }
+            fun song(bb: Double) = bb + (blockFirstFrame.toLong() * HOP + FRAME / 2) * 1000.0 / RATE
+            var framesNow = 0
+            ears.feed(chunk, 0, n) { row ->
+                if (inBlock == 0) blockFirstFrame = frameOut
+                for (c in row.indices) blockX[c][inBlock] = row[c]
+                inBlock++
+                frameOut++
+                framesNow++
+                if (inBlock == BLOCK) {
+                    inBlock = 0
+                    val bb = clock()   // (a stretch that ended while this was worked on: its block is dropped)
+                    if (!bb.isNaN()) heard.add(blockX, song(bb), BLOCK, chooser.shown)
+                }
+            }
+            workedFrames += framesNow
+            heardSec = workedFrames * HOP.toDouble() / RATE
+            if (framesNow == 0) return null
+            val bb = clock()
+            if (bb.isNaN()) return null
+            val open = if (inBlock > 0) heard.sums(blockX, song(bb), inBlock, chooser.shown) else null
+            val shownBefore = chooser.shown
+            val score = heard.score(open)
+                ?: return decided(Decision(Kind.NONE, "short", Math.rint(shownBefore).toLong(), null, null, null, heard.peaks.size))
+            val post = LyricsTimingEvidence.posterior(score, logPrior, terms.window)
+            val (kind, why) = chooser.step(post, heardSec)
+            val half = heard.half
+            fun index(ms: Double) = (Math.rint(ms / LyricsTimingEvidence.LAG_MS).toInt() + half).coerceIn(0, score.size - 1)
+            val k = index(post.bestMs)
+            var second = -1
+            for (j in score.indices) if (abs(j - k) * LyricsTimingEvidence.LAG_MS > 400.0 && (second < 0 || score[j] > score[second])) second = j
+            val ev = Evidence(post.bestMs, score[k], if (second < 0) 0.0 else score[second], score[index(shownBefore)],
+                if (second < 0) Double.NaN else (second - half) * LyricsTimingEvidence.LAG_MS)
+            return decided(Decision(kind, why, Math.rint(if (kind == Kind.LOCK) post.bestMs else chooser.shown).toLong(), ev, null, null,
+                heard.peaks.size, post.best, post.at(shownBefore)))
         }
 
         /** The level heard (dBFS), over everything worked on. */

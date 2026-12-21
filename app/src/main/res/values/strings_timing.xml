@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Why a song's lyrics were off, said once when the listening put them right (2.0 beta 15). Short: beside «Undo» the
+     message has 436 px (ui/Snack.kt); the Bluetooth one never has it. -->
+<resources>
+    <string name="music_timing_cause_delay">Bluetooth delay — set for every song (%1$s s)</string>
+    <string name="music_timing_cause_lyrics">Lyrics were off — set right (%1$s s)</string>
+    <string name="music_timing_cause_both">Both: Bluetooth %1$s s, lyrics %2$s s</string>
+</resources>

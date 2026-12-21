@@ -173,7 +173,8 @@ class OnDeviceAudioSyncTest {
                 l.clock(fed.toLong(), fed * 1000L / rate)
                 nextPoll += rate
                 val d = l.work()
-                if (d != null && d.kind != LyricsAutoSyncMath.Kind.NONE) return d
+                // (beta 15: a quiet move is not the end of it)
+                if (d != null && d.kind != LyricsAutoSyncMath.Kind.NONE && d.kind != LyricsAutoSyncMath.Kind.SHOW) return d
             }
         }
         return null
@@ -300,7 +301,7 @@ class OnDeviceAudioSyncTest {
     @Test
     fun decidesAtEveryStepAndHoldsTheLock() {
         val pcm = cabinSong(110, singing = true)
-        val new = steps(pcm, worded(1_800L), 0L, LyricsAutoSyncMath.Params())
+        val new = steps(pcm, worded(1_800L), 0L, LyricsAutoSyncMath.Params.beta14())
         val old = steps(pcm, worded(1_800L), 0L, LyricsAutoSyncMath.Params.beta12())
         // beta 12: one decision per closed block; beta 13: one per step (each second) once frames come
         assertTrue(old.zipWithNext().all { (a, b) -> b.second > a.second })
@@ -314,6 +315,26 @@ class OnDeviceAudioSyncTest {
         // nothing before 15 s heard (750 frames: the front end's 0.3 s behind the samples), however it looks
         assertTrue(new.filter { it.first <= 15.0 }.all { it.third.why == "short" && it.third.ev == null })
         assertTrue(new.any { it.first <= 17.0 && it.third.ev != null })
+    }
+
+    /**
+     * beta 15: the offset is shown quietly first, and kept only later, on more; the lines stand still in between, and a
+     * song that is right already is never moved.
+     */
+    @Test
+    fun showsQuietlyFirstAndKeepsLater() {
+        val pcm = cabinSong(110, singing = true)
+        val all = steps(pcm, worded(1_800L), 0L, LyricsAutoSyncMath.Params())
+        val end = all.indexOfFirst { it.third.kind == LyricsAutoSyncMath.Kind.LOCK }
+        val shows = all.take(end).filter { it.third.kind == LyricsAutoSyncMath.Kind.SHOW }
+        assertEquals(1, shows.size)
+        assertTrue("shown ${shows[0].third.offsetMs}", abs(shows[0].third.offsetMs - 1_800L) <= 150L)
+        assertTrue("shown at ${shows[0].first} s, kept at ${all[end].first} s", shows[0].first >= 10.0 && shows[0].first < all[end].first)
+        assertTrue("kept ${all[end].third.offsetMs}", abs(all[end].third.offsetMs - 1_800L) <= 100L)
+        assertTrue(all[end].third.chance >= 0.985)
+        val right = steps(pcm, worded(0L), 0L, LyricsAutoSyncMath.Params())
+        assertTrue(right.none { it.third.kind == LyricsAutoSyncMath.Kind.SHOW || it.third.kind == LyricsAutoSyncMath.Kind.LOCK })
+        assertTrue(right.any { it.third.kind == LyricsAutoSyncMath.Kind.RIGHT })
     }
 
     /** An LRC's move keeps beta 12's terms (its lines are good to about a quarter of a second), every second. */
@@ -365,7 +386,7 @@ class OnDeviceAudioSyncTest {
         var fed = 0
         var nextPoll = 0
         var d: LyricsAutoSyncMath.Decision? = null
-        while (fed < pcm.size && (d == null || d.kind == LyricsAutoSyncMath.Kind.NONE)) {
+        while (fed < pcm.size && (d == null || d.kind == LyricsAutoSyncMath.Kind.NONE || d.kind == LyricsAutoSyncMath.Kind.SHOW)) {
             val n = min(640, pcm.size - fed)
             t += n * LyricsAutoSyncMath.NS_PER_SAMPLE
             l.feedAt(pcm.copyOfRange(fed, fed + n), n, t)
@@ -396,7 +417,7 @@ class OnDeviceAudioSyncTest {
         var nextPoll = rate
         var d: LyricsAutoSyncMath.Decision? = null
         var paused = false
-        while (fed < pcm.size && (d == null || d.kind == LyricsAutoSyncMath.Kind.NONE)) {
+        while (fed < pcm.size && (d == null || d.kind == LyricsAutoSyncMath.Kind.NONE || d.kind == LyricsAutoSyncMath.Kind.SHOW)) {
             if (!paused && fed >= rate * 18) {
                 l.gap()
                 t += 9_000_000_000L

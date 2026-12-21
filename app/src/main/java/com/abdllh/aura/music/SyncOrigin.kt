@@ -23,11 +23,16 @@ import android.content.Context
  * Bluetooth delay its offset was set against. An offset set on the unit before that delay was known by ear holds both
  * causes together, so the song goes on showing as it did when the delay changes later ([delayRef]); one set while the
  * delay is known ([BTD_FOLLOW]) is the lyrics' own error alone, as Naghm's are, and goes with the delay as it is.
+ *
+ * beta 15: an automatic one also keeps the delay it was found right with ([Origin.foundD]), so once the delay is known, or
+ * turns out to be another, the offset is taken apart into the delay's part and the lyrics' own ([split]).
  */
 object SyncOrigin {
     enum class Kind { NONE, AUTO, MANUAL, PHONE, CHECKED, LEGACY_AUTO }
 
-    class Origin(val kind: Kind, val offsetMs: Long, val confirms: Int = 0, val at: Long = 0L, val btD: Long = BTD_UNKNOWN)
+    /** [foundD] (beta 15): the Bluetooth delay as it was when a listening found [offsetMs] right; -1 when none did. */
+    class Origin(val kind: Kind, val offsetMs: Long, val confirms: Int = 0, val at: Long = 0L, val btD: Long = BTD_UNKNOWN,
+                 val foundD: Long = -1L)
 
     /** The record says nothing of the Bluetooth delay (made before beta 13): the delay of then, [BtCalibration.legacyD]. */
     const val BTD_UNKNOWN = -1L
@@ -40,10 +45,10 @@ object SyncOrigin {
     private const val FILE = "aura_lyrics_offset_src"
 
     // ------------------------------------------------------------------------------------------ pure (JVM-tested)
-    /** The record as kept: "a|offset|confirms|at|btD" (a, m, p, c; btD since beta 13). */
+    /** The record as kept: "a|offset|confirms|at|btD|foundD" (a, m, p, c; btD since beta 13, foundD since beta 15). */
     fun encode(o: Origin): String {
         val k = when (o.kind) { Kind.AUTO -> "a"; Kind.MANUAL -> "m"; Kind.PHONE -> "p"; Kind.CHECKED -> "c"; else -> return "" }
-        return "$k|${o.offsetMs}|${o.confirms}|${o.at}|${o.btD}"
+        return "$k|${o.offsetMs}|${o.confirms}|${o.at}|${o.btD}" + if (o.foundD >= 0L) "|${o.foundD}" else ""
     }
 
     fun decode(s: String?): Origin? {
@@ -53,7 +58,40 @@ object SyncOrigin {
         val kind = when (p[0]) { "a" -> Kind.AUTO; "m" -> Kind.MANUAL; "p" -> Kind.PHONE; "c" -> Kind.CHECKED; else -> return null }
         val v = p[1].toLongOrNull() ?: return null
         return Origin(kind, v, p.getOrNull(2)?.toIntOrNull() ?: 0, p.getOrNull(3)?.toLongOrNull() ?: 0L,
-            p.getOrNull(4)?.toLongOrNull() ?: BTD_UNKNOWN)
+            p.getOrNull(4)?.toLongOrNull() ?: BTD_UNKNOWN, p.getOrNull(5)?.toLongOrNull() ?: -1L)
+    }
+
+    /**
+     * A Bluetooth song's automatic offset [o] taken apart now that the delay is known to be [dNow] (beta 15; the owner's
+     * two causes): it was found right while the delay was another, so part of it, or of what was missing in it, was the
+     * delay's. What is left is the lyrics' own: less than [least] is nothing (the song goes with the delay alone); more
+     * is kept as theirs, and the song shows as it did. Null: nothing to take apart (the owner's own and Naghm's offsets
+     * never are; nor one found with this very delay).
+     */
+    fun split(o: Origin, legacyD: Long, dNow: Long, least: Long): Origin? {
+        if (o.kind != Kind.AUTO) return null
+        val found = foundWith(o, legacyD)
+        if (found < 0L || (follows(o) && kotlin.math.abs(dNow - found) < BtCalibration.MIN_CHANGE_MS)) return null
+        val own = o.offsetMs + (dNow - found)
+        return Origin(Kind.AUTO, if (kotlin.math.abs(own) < least) 0L else own, minOf(o.confirms, 1), o.at, BTD_FOLLOW, dNow)
+    }
+
+    /** What [o] says of the song goes with the Bluetooth delay as it is: no offset, or the lyrics' own alone. */
+    private fun follows(o: Origin) = o.btD == BTD_FOLLOW || o.offsetMs == 0L
+
+    /** The Bluetooth delay as it was when a listening found the automatic offset [o] right; -1 when that is not known. */
+    fun foundWith(o: Origin, legacyD: Long): Long = if (follows(o)) o.foundD else if (o.btD >= 0L) o.btD else legacyD
+
+    /**
+     * Why the song of [was] had been off, now that it is taken apart ([split]) and [own] of it is the lyrics' own: both, when
+     * the offset held the delay's part as well; the lyrics, when they had passed for right (or for another error) only
+     * because the delay of then was wrong. NONE: nothing to tell (nothing is left for the lyrics, and the delay was told
+     * when it was set; or the delay is only a little other than it was).
+     */
+    fun whyApart(was: Origin, legacyD: Long, dNow: Long, own: Long): BtCalibration.Cause = when {
+        own == 0L || kotlin.math.abs(dNow - foundWith(was, legacyD)) < BtCalibration.TELL_MS -> BtCalibration.Cause.NONE
+        follows(was) -> BtCalibration.Cause.LYRICS
+        else -> BtCalibration.Cause.BOTH
     }
 
     /**
