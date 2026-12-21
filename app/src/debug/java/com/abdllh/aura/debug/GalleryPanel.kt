@@ -232,7 +232,6 @@ class GalleryPanel(shell: HomeActivity) : Panel(shell, "gallery") {
     private fun FrameLayout.room() = addView(ctx.surfaceImage("room"), at(0, 0, 1024, 600))
 
     private fun FrameLayout.scrims() {
-        addView(ctx.surfaceImage(R.drawable.scrim_col_night, R.drawable.scrim_col_day), at(0, 0, 396, 600))
         addView(ctx.surfaceImage(R.drawable.scrim_top_night, R.drawable.scrim_top_day), at(0, 0, 1024, 76))
     }
 
@@ -344,7 +343,7 @@ class GalleryPanel(shell: HomeActivity) : Panel(shell, "gallery") {
         s.addView(ctx.surfaceImageRes(R.drawable.knob_33), at(480, 240, 53, 53))
         s.addView(ctx.surfaceImageRes(R.drawable.thumb_32), at(540, 240, 52, 52))
         x = 12
-        for ((n, d) in listOf(R.drawable.fade_card_top_night to R.drawable.fade_card_top_day, R.drawable.fade_card_bot_night to R.drawable.fade_card_bot_day, R.drawable.fade_overlay_top_night to R.drawable.fade_overlay_top_day, R.drawable.fade_overlay_bot_night to R.drawable.fade_overlay_bot_day)) {
+        for ((n, d) in listOf(R.drawable.fade_overlay_top_night to R.drawable.fade_overlay_top_day, R.drawable.fade_overlay_bot_night to R.drawable.fade_overlay_bot_day)) {
             s.addView(ctx.surfaceImage(n, d), at(x, 320, 200, 28))
             x += 210
         }

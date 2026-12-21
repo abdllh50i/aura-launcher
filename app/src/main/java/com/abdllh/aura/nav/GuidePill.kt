@@ -46,6 +46,15 @@ internal object GuidePill {
     private var app: Context? = null
     private var pill: Pill? = null
 
+    /** The one line is in the strip: the prayer's capsule, whose place it takes, is not. Main thread. */
+    var lineUp = false
+        private set(v) {
+            if (v == field) return
+            field = v
+            onLine?.invoke()
+        }
+    var onLine: (() -> Unit)? = null
+
     fun init(ctx: Context) {
         if (app != null) return
         app = ctx.applicationContext
@@ -64,6 +73,7 @@ internal object GuidePill {
         var p = pill
         if (p == null || p.lang != Prefs.lang || p.own != Front.ownResumed) {
             p?.window?.remove()
+            lineUp = false
             p = Pill(LocaleHelper.wrap(c), Front.ownResumed).also { pill = it }
         }
         p.bind()
@@ -102,6 +112,7 @@ internal object GuidePill {
 
         init {
             val card = SurfaceCard(c, if (own) Surface.PILL else Surface.OVERLAY)
+            card.solid = own // (a window of its own over ours)
             card.isClickable = true
             card.contentDescription = c.getString(R.string.guide_pill_back)
             card.setOnClickListener { Screens.maps(c) }
@@ -156,18 +167,21 @@ internal object GuidePill {
 
         fun enter() {
             leaving = false
+            lineUp = own
             stage.enter(dy = -ENTER_DY, dur = overlayMs(Tokens2.MS_banner))
         }
 
         fun stay() {
             if (!leaving) return
             leaving = false
+            lineUp = own
             stage.enter(dy = -ENTER_DY, dur = overlayMs(Tokens2.MS_banner))
         }
 
         fun leave(done: () -> Unit) {
             if (leaving) return
             leaving = true
+            lineUp = false
             stage.exit(dur = overlayMs(Tokens2.MS_bannerOut), end = done)
         }
     }

@@ -1,12 +1,16 @@
 package com.abdllh.aura.home
 
 import android.content.Context
+import android.graphics.Rect
 import android.graphics.Region
 import android.os.SystemClock
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowManager
 import android.widget.FrameLayout
+import com.abdllh.aura.nav.MapGlass
+import com.abdllh.aura.ui.Glass
 import com.abdllh.aura.ui.MATCH
 import com.abdllh.aura.ui.Palette
 import com.abdllh.aura.ui.Sheet
@@ -66,6 +70,38 @@ class ShellRoot(ctx: Context) : FrameLayout(ctx) {
     override fun gatherTransparentRegion(region: Region?): Boolean {
         region?.setEmpty()
         return false
+    }
+
+    // ---- the glass over the map (docs/DEV.md, "Liquid glass"): where the window's surfaces stand is told before each of its frames, never while a panel covers the map
+    /** The only part of the map that can be seen, when a panel leaves no more of it (Home's card); null: all of it. */
+    internal var mapHole: () -> Rect? = { null }
+    /** The map's side of it ([com.abdllh.aura.nav.MapController]): whether it is blurred under the surfaces, and where they are now. */
+    internal var glassLive: () -> Boolean = { false }
+    internal var glassAt: (List<MapGlass.Pane>) -> Unit = { }
+    private val panes = ArrayList<MapGlass.Pane>()
+    private var overMap = false
+
+    private val beforeDraw = ViewTreeObserver.OnPreDrawListener {
+        if (!mapHost.covered) {
+            overMap = true
+            panes.clear()
+            Glass.gather(this, mapHole(), glassLive(), panes)
+            glassAt(panes)
+        } else if (overMap) {
+            overMap = false
+            Glass.offMap()
+        }
+        true
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        viewTreeObserver.addOnPreDrawListener(beforeDraw)
+    }
+
+    override fun onDetachedFromWindow() {
+        viewTreeObserver.removeOnPreDrawListener(beforeDraw)
+        super.onDetachedFromWindow()
     }
 
     // (debug builds: setprop debug.aura.frames 1, restart: which view asks for each frame of the window, AuraShell in the log. A map that

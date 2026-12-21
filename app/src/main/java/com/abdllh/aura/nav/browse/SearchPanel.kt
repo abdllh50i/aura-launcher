@@ -26,7 +26,7 @@ import com.abdllh.aura.ui.label
 import com.abdllh.aura.ui.look
 import com.abdllh.aura.ui.lp
 import com.abdllh.aura.ui.pressScale
-import com.abdllh.aura.ui.scrollFade
+import com.abdllh.aura.ui.fadeEnds
 
 /** One line of the search panel. [number] > 0: a result, with its number as on its pin; else one of his places, with [icon]. */
 internal class ResultLine(val title: String, val sub: String, val distance: String?, val number: Int, val icon: Int, val onTap: () -> Unit)
@@ -41,18 +41,13 @@ internal class SearchPanel(private val ctx: Context) : SurfaceCard(ctx, Surface.
     val input: EditText get() = fieldBox.input
     private val note: AText = ctx.label(Type.stateBody, { Palette.ink2 })
     private val list = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
-    private val scroll = object : ScrollView(ctx) {
-        override fun onScrollChanged(l: Int, t: Int, oldl: Int, oldt: Int) {
-            super.onScrollChanged(l, t, oldl, oldt)
-            syncFade()
-        }
-    }.apply {
+    private val scroll = ScrollView(ctx).apply {
         isVerticalScrollBarEnabled = false
         overScrollMode = View.OVER_SCROLL_NEVER
         isFillViewport = false
+        fadeEnds(FADE_H)
         addView(list, FrameLayout.LayoutParams(MATCH, WRAP))
     }
-    private val fade = ctx.scrollFade(Surface.CARD, top = false).apply { visibility = View.INVISIBLE }
     private val rows = ArrayList<Row>()
     private var shownRows = 0
     private var noteOn = false
@@ -63,7 +58,6 @@ internal class SearchPanel(private val ctx: Context) : SurfaceCard(ctx, Surface.
     init {
         addView(fieldBox, at(8, 8, W_INNER, TextField.HEIGHT))
         addView(scroll, at(8, LIST_TOP, W_INNER, ROW_H))
-        addView(fade, at(8, LIST_TOP, W_INNER, FADE_H))
         list.addView(note, lp(MATCH, NOTE_H).apply { marginStart = 18; marginEnd = 18 })
         note.gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.START
         note.alignStart = true
@@ -105,18 +99,10 @@ internal class SearchPanel(private val ctx: Context) : SurfaceCard(ctx, Surface.
         val h = LIST_TOP + listH + if (listH > 0) BOTTOM else 0
         (scroll.layoutParams as FrameLayout.LayoutParams).height = listH
         scroll.visibility = if (listH > 0) View.VISIBLE else View.GONE
-        (fade.layoutParams as FrameLayout.LayoutParams).topMargin = LIST_TOP + listH - FADE_H
         if (h != heightNow) {
             heightNow = h
             layoutParams = Surface.CARD.at(16, 48, W, h)
         } else scroll.requestLayout()
-        scroll.post { syncFade() }
-    }
-
-    private fun syncFade() {
-        val more = scroll.canScrollVertically(1)
-        val v = if (more) View.VISIBLE else View.INVISIBLE
-        if (fade.visibility != v) fade.visibility = v
     }
 
     /** A row, 348 x 76: the disc at the reading edge, the title and the distance on one line, the address under them; a title alone stands in the row's middle. */

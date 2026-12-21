@@ -102,6 +102,8 @@ class MapController(private val shell: HomeActivity) {
 
     init {
         host.onCovered = onCovered
+        shell.root.glassLive = { map?.glass?.live == true }
+        shell.root.glassAt = { panes -> map?.glass?.set(panes, Palette.dark) }
         if (!allowed) note = MapGuard.whyNot(shell)
         // (the theme's one path gets the map's colours here; by a new style until MapStyle has paints that change in place, as SPEC.md section 8 wants)
         com.abdllh.aura.ui.ThemeSwap.map = { lookChanged() }
@@ -200,6 +202,7 @@ class MapController(private val shell: HomeActivity) {
         m.onRouteAltTap = onRouteAltTap
         m.onMapTap = onMapTap
         m.setFrozen(host.covered)
+        m.glass?.onLive = { shell.root.invalidate() } // (the surfaces look again before that frame)
         m.onReady = {
             safely("ready") { sync() }
             CarLocation.last?.let { onFix(it) }

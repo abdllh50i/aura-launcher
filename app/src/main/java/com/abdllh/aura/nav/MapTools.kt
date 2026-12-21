@@ -8,6 +8,8 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import com.abdllh.aura.R
+import com.abdllh.aura.media.MediaMonitor
+import com.abdllh.aura.media.NowPlaying
 import com.abdllh.aura.nav.drive.line
 import com.abdllh.aura.nav.drive.moveMs
 import com.abdllh.aura.nav.drive.showCard
@@ -18,6 +20,7 @@ import com.abdllh.aura.ui.IconButton
 import com.abdllh.aura.ui.Motion
 import com.abdllh.aura.ui.Palette
 import com.abdllh.aura.ui.PressGesture
+import com.abdllh.aura.ui.Spring
 import com.abdllh.aura.ui.Surface
 import com.abdllh.aura.ui.SurfaceCard
 import com.abdllh.aura.ui.Tokens2
@@ -117,6 +120,7 @@ internal class MapTools(panel: MapsPanel) : MapsPart(panel) {
 
         for (v in arrayOf<View>(compass, camHere, overview, zoom, locate)) { v.alpha = 0f; v.visibility = View.INVISIBLE }
         built = true
+        underSong(MediaMonitor.current, false)
         syncTools(false)
     }
 
@@ -148,9 +152,12 @@ internal class MapTools(panel: MapsPanel) : MapsPart(panel) {
         if (on == listening) return
         listening = on
         if (on) {
+            if (built) underSong(MediaMonitor.current, false)
+            MediaMonitor.observe(onSong)
             DriveState.addListener(onDrive)
             armReturn() // (back from a panel with the camera where he left it: it comes back by itself all the same)
         } else {
+            MediaMonitor.unobserve(onSong)
             DriveState.removeListener(onDrive)
             root.removeCallbacks(autoRecenter)
             root.removeCallbacks(hideTools)
@@ -341,6 +348,23 @@ internal class MapTools(panel: MapsPanel) : MapsPart(panel) {
     }
 
     // ------------------------------------------------------------------------------------------ a camera here
+    /** The song's card ([com.abdllh.aura.chrome.SongCard]) has the top right corner while there is a song: the button goes to under it, and what it says with it. It was hidden under the card, and out of reach. */
+    private val corner = Spring(0f, 520f, 1f, .1f) { y -> if (built) camHere.translationY = y }
+
+    private fun underSong(n: NowPlaying?, animate: Boolean) {
+        val to = if (n != null) UNDER_SONG else 0
+        if (animate && camHere.isShown) corner.animateTo(to.toFloat()) else corner.snapTo(to.toFloat())
+        // (its place itself: a card's entrance has the translation)
+        val at = markNote.layoutParams as FrameLayout.LayoutParams
+        val top = Y_CAM - Surface.PILL.outset + to
+        if (at.topMargin != top) {
+            at.topMargin = top
+            markNote.layoutParams = at
+        }
+    }
+
+    private val onSong: (NowPlaying?) -> Unit = { n -> if (built) underSong(n, true) }
+
     /**
      * Only a fix of now, from the GPS, precise: [CarLocation] keeps the last fix of the day before until the GPS has found the sky again, and a camera marked with it would be stored at the wrong
      * place and beeped there on every drive. The simulator's and the debug `mock_loc` fixes count as GPS ones. As [CameraMark] on the old screens.
@@ -383,11 +407,13 @@ internal class MapTools(panel: MapsPanel) : MapsPart(panel) {
         /** Dedicated clear top-right slot for the "Saher here" button across browse, drive-free, and trip modes. */
         const val X_CAM = 952
         const val Y_CAM = 48
+        /** The song card's 60 and the air of the column's cards. */
+        const val UNDER_SONG = 72
         const val BTN = 56
         const val GLYPH = 30
         const val ICON = 0
         const val ACCENT = 1
-        const val MARK_W = 300
+        const val MARK_W = 348
         const val TOOLS_HIDE_MS = 5000L
         const val RETURN_FREE_MS = Tokens2.MS_cameraBack
         const val RETURN_OVERVIEW_MS = 20_000L

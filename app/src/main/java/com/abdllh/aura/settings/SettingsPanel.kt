@@ -31,7 +31,7 @@ import com.abdllh.aura.ui.exit
 import com.abdllh.aura.ui.flp
 import com.abdllh.aura.ui.label
 import com.abdllh.aura.ui.look
-import com.abdllh.aura.ui.scrollFade
+import com.abdllh.aura.ui.fadeEnds
 import com.abdllh.aura.ui.surfaceImage
 import com.abdllh.aura.update.UpdateManager
 import kotlin.math.abs
@@ -294,7 +294,6 @@ class SettingsPanel(shell: HomeActivity) : Panel(shell, Screens.SETTINGS) {
         holders[page]?.takeIf { page.keep }?.let { return it }
         val w = CARD_W
         val h = CARD_H
-        val surface = Surface.CARD
         val hold = FrameLayout(this)
         val top = if (sub) HEAD else 0
         if (sub) {
@@ -310,32 +309,13 @@ class SettingsPanel(shell: HomeActivity) : Panel(shell, Screens.SETTINGS) {
         if (page.scrolls) {
             val s = SnapScroll(this)
             s.addView(content, FrameLayout.LayoutParams(MATCH, FrameLayout.LayoutParams.WRAP_CONTENT))
-            // (the bottom fade stands clear of the card's round corners, and what scrolls ends where it ends)
+            // (its last lines go out clear of the card's round corners)
+            s.fadeEnds(FADE)
             hold.addView(s, at(0, top, w, h - top - FADE_INSET))
-            val up = if (sub) fadeUnderHead(surface) else scrollFade(surface, true)
-            val down = scrollFade(surface, false)
-            hold.addView(up, at(FADE_INSET, top, w - 2 * FADE_INSET, FADE))
-            hold.addView(down, at(FADE_INSET, h - FADE - FADE_INSET, w - 2 * FADE_INSET, FADE))
-            s.onMoved = {
-                up.visibility = if (s.roomAbove) View.VISIBLE else View.INVISIBLE
-                down.visibility = if (s.roomBelow) View.VISIBLE else View.INVISIBLE
-            }
-            up.visibility = View.INVISIBLE
-            down.visibility = View.INVISIBLE
             hold.tag = s
         } else hold.addView(content, at(0, top, w, h - top))
         holders[page] = hold
         return hold
-    }
-
-    /**
-     * The top end of a page under a head. The baked fades are made for a card's own ends, and its top is lighter than where a head ends, which showed as a band: this one starts from the
-     * card's own colour there, the middle of its 9-patch.
-     */
-    private fun fadeUnderHead(surface: Surface): View = View(this).look {
-        val b = com.abdllh.aura.ui.Surfaces.res(context, surface.res)
-        val c = b?.getPixel(b.width / 2, b.height / 2) ?: Palette.cardFlat
-        background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(c, c and 0x00FFFFFF))
     }
 
     private fun backTapped() {

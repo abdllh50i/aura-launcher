@@ -3,7 +3,6 @@ package com.abdllh.aura.nav
 import android.location.Location
 import android.os.SystemClock
 import android.view.View
-import android.widget.ImageView
 import com.abdllh.aura.BuildConfig
 import com.abdllh.aura.R
 import com.abdllh.aura.nav.drive.ArrivedActions
@@ -30,14 +29,13 @@ import com.abdllh.aura.util.Prefs
 import kotlin.math.roundToInt
 
 /**
- * What he watches at speed (SPEC.md section 6.2, simple/CHANGES.md section 4): the scrims, and three cards at x 16..380 with air between them: turn y 48, speed y 268 with Saher inside it when real, ETA y 392. With no trip
- * there is no column to protect: the side scrim goes, and `drive-free` has the speed under the search pill at y 112 and `رجّعها` in the ETA's rect. Everything is built once, and only its content and alpha change, so a fix
+ * What he watches at speed (SPEC.md section 6.2, simple/CHANGES.md section 4): the shade under the strip, and three cards of glass at x 16..380 with the map between them: turn y 48, speed y 268 with Saher inside it when real, ETA y 392. With
+ * no trip `drive-free` has the speed under the search pill at y 112 and `رجّعها` in the ETA's rect. Everything is built once, and only its content and alpha change, so a fix
  * redraws a number and nothing else.
  *
  * What the panel calls: [build], [sync], [tripChanged], [listen], [onFace], [coveredByCard].
  */
 internal class DriveColumn(panel: MapsPanel) : MapsPart(panel) {
-    private lateinit var scrimCol: ImageView
     private lateinit var turn: TurnCard
     private lateinit var speed: SpeedCard
     private lateinit var eta: EtaCard
@@ -160,7 +158,6 @@ internal class DriveColumn(panel: MapsPanel) : MapsPart(panel) {
         val arrived = st == NavSession.State.ARRIVED
         val freeUp = st == NavSession.State.IDLE && DriveState.moving && !covered
         val tripDelay = if (turn.up) 0L else Tokens2.MS_columnDelay
-        scrimCol.showCard(nav || arrived, inMs = Tokens2.MS_cardIn, outMs = Tokens2.MS_cardOut, dy = 0f)
         turn.showCard(nav || arrived, inMs = Tokens2.MS_cardIn, outMs = Tokens2.MS_cardOut, delay = tripDelay)
         eta.showCard(nav || kept != null, inMs = Tokens2.MS_cardIn, outMs = Tokens2.MS_cardOut, delay = tripDelay)
         if (nav) placeSpeed(SPEED_Y_TRIP) else if (freeUp) placeSpeed(SPEED_Y_FREE)
@@ -317,9 +314,7 @@ internal class DriveColumn(panel: MapsPanel) : MapsPart(panel) {
     // ------------------------------------------------------------------------------------------ UI
     override fun build() {
         val layer = panel.columnLayer
-        // scrims, under everything of the panel (section 4): the map under the column is hidden, a label at its edge fades instead of being cut. The side one only on a trip: with none the map runs to the edge
-        scrimCol = surfaceImage(R.drawable.scrim_col_night, R.drawable.scrim_col_day)
-        layer.addView(scrimCol, at(0, 0, 396, 600))
+        // (a shade under the strip's words, under everything of the panel; none under the cards since they are glass, which is blurred map and not hidden map)
         layer.addView(surfaceImage(R.drawable.scrim_top_night, R.drawable.scrim_top_day), at(0, 0, 1024, 76))
 
         turn = TurnCard(this)
@@ -331,7 +326,7 @@ internal class DriveColumn(panel: MapsPanel) : MapsPart(panel) {
         layer.addView(eta, Surface.CARD.at(16, 392, 364, 112))
         actions = ArrivedActions(this, { savePlace() }, { doneTrip() })
         layer.addView(actions, Surface.CARD.at(16, 268, 364, 92))
-        for (v in arrayOf<View>(scrimCol, turn, speed, eta, actions)) v.visibility = View.INVISIBLE
+        for (v in arrayOf<View>(turn, speed, eta, actions)) v.visibility = View.INVISIBLE
         built = true
         kept = null
         syncRoad()

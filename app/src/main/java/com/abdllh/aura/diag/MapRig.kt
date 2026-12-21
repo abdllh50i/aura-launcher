@@ -12,6 +12,7 @@ import android.widget.LinearLayout
 import com.abdllh.aura.R
 import com.abdllh.aura.nav.AuraMap
 import com.abdllh.aura.nav.LatLon
+import com.abdllh.aura.nav.MapGlass
 import com.abdllh.aura.nav.Polyline
 import com.abdllh.aura.ui.MATCH
 import com.abdllh.aura.ui.Palette
@@ -87,6 +88,14 @@ internal class MapRig(private val a: Activity, private val root: FrameLayout, va
         addPanels()
     }
 
+    /** The glass a trip has on the map (nav/MapGlass.kt), made anew every [every] frames; 0: none. The map's own judging is off meanwhile, so what is measured is what it costs. */
+    fun glass(every: Int) {
+        val g = map.glass ?: return
+        map.judging = every == 0
+        g.every = every.coerceAtLeast(1)
+        g.set(if (every == 0) emptyList() else PANES.map { MapGlass.Pane(it[0], it[1], it[2], it[3], it[4], 1f) }, Palette.dark)
+    }
+
     fun stop() {
         running = false
         main.removeCallbacks(fix)
@@ -137,6 +146,12 @@ internal class MapRig(private val a: Activity, private val root: FrameLayout, va
 
     companion object {
         const val KMH = 60.0
+
+        /** Maps on a trip: the turn, the speed, the arrival, the song and the row's two capsules, as x, y, w, h and radius. */
+        private val PANES = arrayOf(
+            floatArrayOf(16f, 48f, 364f, 208f, 26f), floatArrayOf(16f, 268f, 364f, 112f, 26f), floatArrayOf(16f, 392f, 364f, 112f, 26f),
+            floatArrayOf(772f, 48f, 236f, 60f, 18f), floatArrayOf(16f, 520f, 264f, 72f, 26f), floatArrayOf(292f, 520f, 716f, 72f, 26f)
+        )
 
         /**
          * A real road: the first 7 km from the middle of Dammam towards Khobar, as BRouter gave them from OpenStreetMap

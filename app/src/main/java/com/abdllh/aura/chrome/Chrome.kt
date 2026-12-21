@@ -25,6 +25,7 @@ import com.abdllh.aura.media.NowPlaying
 import com.abdllh.aura.music.BtMusic
 import com.abdllh.aura.music.PhoneLink
 import com.abdllh.aura.nav.CarLocation
+import com.abdllh.aura.nav.GuidePill
 import com.abdllh.aura.nav.MapExtras
 import com.abdllh.aura.nav.NavSession
 import com.abdllh.aura.nav.RoadWatch
@@ -109,9 +110,14 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
         row.mark(name, animate)
         val showClock = name != Screens.HOME
         strip.time.fade(showClock, animate)
-        strip.prayer.fade(showClock, animate)
+        fadePrayer(animate)
         refreshFaces(animate)
     }
+
+    /** The next prayer in the strip: not on Home, which has it by its clock, and not where the turn's one line has its place ([GuidePill]). */
+    private fun fadePrayer(animate: Boolean) = strip.prayer.fade(panel != Screens.HOME && !GuidePill.lineUp, animate)
+
+    private val onTurnLine: () -> Unit = { fadePrayer(canMove()) }
 
     private fun canMove() = shell.resumedNow && isShown
 
@@ -321,6 +327,8 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
         PhoneLink.addListener(onLink)
         Amri.addStateListener(onVoice)
         Amri.onLevel = { l -> voice.level(l) }
+        GuidePill.onLine = onTurnLine
+        fadePrayer(false)
         MediaMonitor.observe(onSong)
         // (the overlay windows too: a theme changed by an old panel's own path does not go through ThemeSwap, which tells them)
         Theme.changed = { post { if (appliedDark != Palette.dark) { Look.apply(this); Look.applyToWindows() } } }
@@ -338,6 +346,7 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
         PhoneLink.removeListener(onLink)
         Amri.removeStateListener(onVoice)
         Amri.onLevel = null
+        if (GuidePill.onLine === onTurnLine) GuidePill.onLine = null
         MediaMonitor.unobserve(onSong)
         Theme.changed = null
         removeCallbacks(fixGone)

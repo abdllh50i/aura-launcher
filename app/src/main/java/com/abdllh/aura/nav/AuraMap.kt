@@ -222,6 +222,17 @@ class AuraMap(ctx: Context, interactive: Boolean, texture: Boolean, private val 
     private var measureFrom = 0L
     private val counter = MapView.OnDidFinishRenderingFrameListener { renders++ }
 
+    /** The glass on it ([MapGlass]); null when this library hides its renderer, or for a test's texture view. */
+    internal var glass: MapGlass? = null
+        private set
+    /** How far it has been taken down on this trip ([judgeGlass]), the bad moments in a row since, and what the map drew with it at the last of them. */
+    private var glassStep = 0
+    private var glassPoor = 0
+    private var rateWithGlass = 0.0
+    private var sixtySince = 0L
+    /** Off for a test, which sets the glass itself and wants the map's rate as it is. */
+    internal var judging = true
+
     private var drawn = false
     private var pictureAt = 0L
     private val stale = Runnable { carView.setStale(true) }
@@ -275,6 +286,7 @@ class AuraMap(ctx: Context, interactive: Boolean, texture: Boolean, private val 
         if (guarded) MapGuard.starting(app)
         mapView = MapView(ctx, opts)
         mapView.setMaximumFps(30) // plenty for a map on a weak GPU, and half the work of 60
+        if (!texture) glass = MapGlass.of(app, mapView)
         view.addView(mapView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         // The car sits at the top-left corner and is moved by translation to its screen point; LEFT (not the default
         // START) so it does not start at the right edge in Arabic.
@@ -468,6 +480,14 @@ class AuraMap(ctx: Context, interactive: Boolean, texture: Boolean, private val 
         fpsCap = fps
         mapView.setMaximumFps(fps)
         measureFrom = 0L
+        glassStep = 0
+        glassPoor = 0
+        sixtySince = SystemClock.uptimeMillis()
+        // (at 30 there is time for it on any unit; at 60 half of it, and only where it has not cost frames before)
+        if (judging) glass?.let {
+            it.every = if (fps > 30) 2 else 1
+            it.rest = fps > 30 && it.tripsWithout
+        }
         if (fps > 30) mapView.addOnDidFinishRenderingFrameListener(counter) else mapView.removeOnDidFinishRenderingFrameListener(counter)
     }
 
@@ -1355,15 +1375,48 @@ class AuraMap(ctx: Context, interactive: Boolean, texture: Boolean, private val 
         val span = now - measureFrom
         if (span < 3000) return
         val rate = renders * 1000.0 / span
+        if (!judging || judgeGlass(rate)) {
+            measureFrom = 0L
+            return
+        }
         if (rate < fpsCap * 0.7) {
             Log.i(TAG, "the map drew ${"%.0f".format(Locale.ROOT, rate)} of $fpsCap fps: 30 from now on")
             fellBehind = true
             fpsCap = 30
             mapView.setMaximumFps(30)
             mapView.removeOnDidFinishRenderingFrameListener(counter)
+            glass?.rest = false
         }
         measureFrom = now
         renders = 0
+    }
+
+    /**
+     * The map before its glass. On a trip that is not drawn at close to 60 for two looks in a row, the glass does less ([MapGlass.every]), and after two more it goes for a moment: if that is clearly better it stays away for
+     * this trip ([MapGlass.blame]), and if not it was not to blame and comes back. True: nothing is said of the map itself yet.
+     */
+    private fun judgeGlass(rate: Double): Boolean {
+        val g = glass ?: return false
+        if (SystemClock.uptimeMillis() - sixtySince < SIXTY_SETTLES_MS) return true // (the flight to the car and its first tiles)
+        when (glassStep) {
+            0, 1 -> {
+                if (!g.live) return false
+                if (rate >= fpsCap * GLASS_KEEPS_UP) { glassPoor = 0; return false }
+                if (++glassPoor < 2) return true
+                glassPoor = 0
+                rateWithGlass = rate
+                if (glassStep++ == 0) g.every = 4 else g.rest = true
+                return true
+            }
+            2 -> {
+                glassStep = 3
+                val worth = rate > rateWithGlass * GLASS_GAIN
+                Log.i(TAG, "the map drew ${"%.0f".format(Locale.ROOT, rateWithGlass)} fps with its glass and ${"%.0f".format(Locale.ROOT, rate)} without: ${if (worth) "without on this trip" else "it stays"}")
+                if (worth) g.blame() else g.rest = false
+                return true
+            }
+        }
+        return false
     }
 
     /** A picture of the map as it is now, kept for the next start ([pictureFile]); taken when the map has come to rest. */
@@ -1476,6 +1529,10 @@ class AuraMap(ctx: Context, interactive: Boolean, texture: Boolean, private val 
         private const val RING_FORESHORTEN = 0.85 // (cos 32 degrees)
         private const val M_PER_DEG = 111_320.0
         private const val DRAWN_LATE_MS = 2500L
+        /** On a trip the glass stays while the map draws this much of its 60, and goes for good when the map gains this much without it. */
+        private const val GLASS_KEEPS_UP = .85
+        private const val GLASS_GAIN = 1.1
+        private const val SIXTY_SETTLES_MS = 5000L
         private const val PICTURE_REST_MS = 3000L
         private const val PICTURE_EVERY_MS = 60_000L
         private val PICTURES = Executors.newSingleThreadExecutor()

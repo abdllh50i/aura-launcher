@@ -385,7 +385,7 @@ internal class QueueSheet(ctx: Context, private val music: MusicPanel) : Sheet(c
     private val shuffle = IconButton(ctx, R.drawable.ic_shuffle, 28, 56, 56, token = { Palette.ink2 })
     private val repeat = IconButton(ctx, R.drawable.ic_repeat, 28, 56, 56, token = { Palette.ink2 })
     private val list = ListView(ctx)
-    private val fade = ctx.scrollFade(Surface.OVERLAY, top = false)
+    private val fade = ctx.scrollFade(top = false)
     private val note: AText = ctx.label(Type.stateBody, { Palette.ink2 })
     private var items: List<Track> = emptyList()
     private val body = FrameLayout(ctx)

@@ -32,7 +32,7 @@ internal class VoiceButton(ctx: Context, onTap: () -> Unit) : FrameLayout(ctx) {
         isClickable = true
         contentDescription = ctx.getString(R.string.set_voice)
         setOnClickListener { onTap() }
-        addView(ctx.plateView(Tokens2.R_inner) { Palette.fill }, at(22, 24, 64, 60))
+        addView(ctx.plateView(Tokens2.R_inner, lit = true) { Palette.fill }, at(22, 24, 64, 60))
         addView(ImageView(ctx).apply { setImageResource(R.drawable.ic_mic) }.glyph { Palette.ink }, at(39, 39, 30, 30))
         ring.visibility = INVISIBLE
         ring.alpha = 0f

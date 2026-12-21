@@ -68,7 +68,7 @@ import com.abdllh.aura.ui.lp
 import com.abdllh.aura.ui.plateView
 import com.abdllh.aura.ui.pressScale
 import com.abdllh.aura.ui.riseIn
-import com.abdllh.aura.ui.scrollFade
+import com.abdllh.aura.ui.fadeEnds
 import com.abdllh.aura.util.Prefs
 import kotlin.math.abs
 
@@ -118,7 +118,6 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
     private lateinit var crumb: LinearLayout
     private lateinit var crumbText: AText
     private lateinit var listHolder: FrameLayout
-    private lateinit var listFade: ImageView
     private lateinit var empty: LinearLayout
     private lateinit var emptyText: AText
     private lateinit var emptyBtn: ABtn
@@ -1998,8 +1997,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         selector = ColorDrawable(0)
         isVerticalScrollBarEnabled = false
         overScrollMode = View.OVER_SCROLL_NEVER
-        clipToPadding = false
-        setPadding(0, 0, 0, 28)
+        fadeEnds()
         if (this is ListView) divider = null
     }
 
@@ -2268,9 +2266,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
             visibility = View.GONE
         }
         listHolder.addView(gridView, flp(MATCH, MATCH))
-        listFade = scrollFade(Surface.CARD, top = false)
-        listHolder.addView(listFade, flp(MATCH, 28, Gravity.BOTTOM))
-        library.addView(listHolder, at(8, 72, 568, 376)) // (the bottom fade stands clear of the card's round corners)
+        library.addView(listHolder, at(8, 72, 568, 376)) // (its ends stand clear of the card's round corners)
 
         empty = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; visibility = View.GONE }
         emptyText = label(Type.stateTitle, { Palette.ink }, lines = 3, gravity = Gravity.CENTER)

@@ -54,6 +54,7 @@ class ABtn @JvmOverloads constructor(
 
     private var plate: Tint? = null
     private var ring: Tint? = null
+    private var light: EdgeLight? = null
     private var pressTint: Tint? = null
 
     private var iconDrawable: Drawable? = null
@@ -122,9 +123,13 @@ class ABtn @JvmOverloads constructor(
     fun restyle() {
         plate = null
         ring = null
+        light = null
         val bg: Drawable? = when (kind) {
             Kind.PRIMARY, Kind.DANGER_FILLED, Kind.ANSWER -> context.getDrawable(plateFor(kind, size))!!
-            Kind.TONAL -> Tint(context, R.drawable.plate_20) { Palette.fill2 }.also { plate = it }.drawable
+            Kind.TONAL -> {
+                val p = Tint(context, R.drawable.plate_20) { Palette.fill2 }.also { plate = it }
+                LayerDrawable(arrayOf(p.drawable, EdgeLight(context, 20).also { light = it }))
+            }
             Kind.GHOST -> null
             Kind.DANGER -> {
                 val p = Tint(context, R.drawable.plate_18) { Palette.redFill }.also { plate = it }
@@ -159,6 +164,7 @@ class ABtn @JvmOverloads constructor(
     override fun onLook() {
         plate?.recolour()
         ring?.recolour()
+        light?.recolour()
         pressTint?.recolour()
         setTextColor(textToken())
         iconDrawable?.setTint(currentTextColor)

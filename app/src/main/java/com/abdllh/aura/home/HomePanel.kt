@@ -9,7 +9,6 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
-import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.os.Bundle
 import android.view.Gravity
@@ -36,11 +35,15 @@ import com.abdllh.aura.ui.MATCH
 import com.abdllh.aura.ui.MapBackdropView
 import com.abdllh.aura.ui.Motion
 import com.abdllh.aura.ui.Palette
+import com.abdllh.aura.ui.Plates
 import com.abdllh.aura.ui.Recolours
 import com.abdllh.aura.ui.Snack
 import com.abdllh.aura.ui.Spring
+import com.abdllh.aura.ui.Surface
+import com.abdllh.aura.ui.SurfaceBackground
 import com.abdllh.aura.ui.Surfaces
 import com.abdllh.aura.ui.ThemeSwap
+import com.abdllh.aura.ui.Tint
 import com.abdllh.aura.ui.Tokens2
 import com.abdllh.aura.ui.Type
 import com.abdllh.aura.ui.afterNextDraw
@@ -143,6 +146,12 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
                 try { current?.widget?.prepareTheme(night) } catch (_: Throwable) { }
                 done()
             }
+        }
+        // (with the wall up, the map is seen through the card's hole and nowhere else)
+        val hole = Rect(CARD_X, CARD_Y, CARD_X + CARD_W, CARD_Y + CARD_H)
+        shell.root.mapHole = {
+            val f = room.parent as? View
+            if (f != null && f.visibility == View.VISIBLE && f.alpha > .99f && wall.alpha > .99f) hole else null
         }
         ThemeSwap.ghostExtra = { c ->
             if (isTop) stage.picture()?.let { b -> c.drawBitmap(b, CarGlView.RECT_X, CarGlView.RECT_Y, null) }
@@ -574,7 +583,7 @@ internal class HomeClock(ctx: Context) : FrameLayout(ctx) {
     private var debugHeld = false
 
     init {
-        addView(prayerPill, at(PILL_ZONE_X, 18, PILL_ZONE_W, HomePrayerPill.H))
+        addView(prayerPill, at(PILL_ZONE_X, 18 - HomePrayerPill.ROOM, PILL_ZONE_W, HomePrayerPill.H + 2 * HomePrayerPill.ROOM))
         addView(time, Type.clockHome.box(TIME_RIGHT - W, 8, W))
         addView(date, Type.dateHome.box(RIGHT - W, 88, W))
         addView(prayer, Type.prayerHome.box(RIGHT - W, 122, W))
@@ -634,13 +643,13 @@ internal class HomeClock(ctx: Context) : FrameLayout(ctx) {
 }
 
 /**
- * Glassmorphic next-prayer badge tucked beside the Home clock: crescent icon, prayer name & exact time on the first row,
- * live remaining countdown on the second row. Shifts to warm amber when <= 15 minutes remain.
+ * Next-prayer badge on a pane of the system's glass, tucked beside the Home clock: crescent icon, prayer name & exact time on the first row,
+ * live remaining countdown on the second row. Shifts to warm amber when <= 15 minutes remain. Its view has [ROOM] above and below the badge, for the pane's shadow.
  */
 internal class HomePrayerPill(ctx: Context) : View(ctx), Recolours {
-    private val bg = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val border = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1.25f }
-    private val shine = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 1f }
+    private val glass = SurfaceBackground(ctx, Surface.PILL)
+    private val amber = Tint(ctx, Plates.res(Tokens2.R_inner)) { Palette.withAlpha(Palette.warn, if (Palette.dark) 0.16f else 0.13f) }
+    private val amberEdge = Tint(ctx, R.drawable.ring_18) { Palette.withAlpha(Palette.warn, 0.45f) }
     private val nameP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         Fonts.tune(this)
         typeface = Fonts.of(Type.widgetTitle)
@@ -657,7 +666,6 @@ internal class HomePrayerPill(ctx: Context) : View(ctx), Recolours {
         textSize = 19f
     }
     private val icon: Drawable? = ctx.getDrawable(R.drawable.ic_prayer)?.mutate()
-    private val rect = RectF()
     private var name = ""
     private var at = ""
     private var remaining = ""
@@ -679,12 +687,18 @@ internal class HomePrayerPill(ctx: Context) : View(ctx), Recolours {
         invalidate()
     }
 
-    override fun onLook() = invalidate()
+    override fun onLook() {
+        glass.recolour()
+        amber.recolour()
+        amberEdge.recolour()
+        invalidate()
+    }
 
     override fun hasOverlappingRendering() = false
 
     override fun onDraw(c: Canvas) {
         if (name.isEmpty()) return
+        c.translate(0f, ROOM.toFloat())
         val arabic = Fonts.arabicUi
         val iconSz = 16
         val iconGap = 7f
@@ -696,24 +710,14 @@ internal class HomePrayerPill(ctx: Context) : View(ctx), Recolours {
         val topW = iconSz + iconGap + nameW + (if (atW > 0f) timeGap + atW else 0f)
         val remW = remP.measureText(remaining)
         val pillW = (kotlin.math.max(topW, remW) + padH * 2f).coerceIn(136f, rightX.coerceAtLeast(136f))
-        val left = (rightX - pillW).coerceAtLeast(0f)
-        val right = left + pillW
+        val left = kotlin.math.round((rightX - pillW).coerceAtLeast(0f))
+        val right = kotlin.math.round(left + pillW)
 
-        rect.set(left, 1f, right, (H - 1).toFloat())
-        val radius = 18f
-        bg.color = if (soon) {
-            Palette.withAlpha(Palette.warn, if (Palette.dark) 0.16f else 0.13f)
-        } else {
-            Palette.withAlpha(Palette.cardFlat, if (Palette.dark) 0.72f else 0.78f)
-        }
-        c.drawRoundRect(rect, radius, radius, bg)
-
-        border.color = if (soon) Palette.withAlpha(Palette.warn, 0.45f) else Palette.line
-        c.drawRoundRect(rect, radius, radius, border)
-
-        if (!soon) {
-            shine.color = Palette.withAlpha(Palette.topLight, if (Palette.dark) 0.55f else 0.85f)
-            c.drawLine(left + radius, 2f, right - radius, 2f, shine)
+        glass.setBounds(left.toInt() - ROOM, 1 - ROOM, right.toInt() + ROOM, H - 1 + ROOM)
+        glass.draw(c)
+        if (soon) for (t in arrayOf(amber, amberEdge)) {
+            t.drawable.setBounds(left.toInt(), 1, right.toInt(), H - 1)
+            t.drawable.draw(c)
         }
 
         val accentColor = if (soon) Palette.warn else Palette.accentInk
@@ -768,6 +772,7 @@ internal class HomePrayerPill(ctx: Context) : View(ctx), Recolours {
 
     companion object {
         const val H = 60
+        const val ROOM = 16
     }
 }
 

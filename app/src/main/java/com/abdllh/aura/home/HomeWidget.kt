@@ -404,7 +404,7 @@ internal class HomeWidget(ctx: Context, private val host: HomeHost) : FrameLayou
         init {
             isClickable = true
             contentDescription = ctx.getString(R.string.media_play)
-            addView(ctx.plateView(Tokens2.R_inner) { Palette.fill }, LayoutParams(56, 56, Gravity.CENTER))
+            addView(ctx.plateView(Tokens2.R_inner, lit = true) { Palette.fill }, LayoutParams(56, 56, Gravity.CENTER))
             addView(glyphView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
             setOnClickListener { onTap() }
         }

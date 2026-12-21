@@ -40,6 +40,7 @@ class IconButton @JvmOverloads constructor(
     private val gesture = PressGesture(this, press)
     private var glyph: Drawable = load(icon)
     private val plate: Tint? = if (kind == Kind.TONAL) Tint(ctx, Plates.res(plateRadius), plateToken) else null
+    private val light: EdgeLight? = if (kind == Kind.TONAL) EdgeLight(ctx, plateRadius) else null
     private var selected: Tint? = null
     private var edge: Tint? = null
 
@@ -89,6 +90,7 @@ class IconButton @JvmOverloads constructor(
 
     override fun onLook() {
         plate?.recolour()
+        light?.recolour()
         selected?.recolour()
         edge?.recolour()
         (background as? SurfaceBackground)?.recolour()
@@ -119,6 +121,10 @@ class IconButton @JvmOverloads constructor(
         if (p != null && !active) {
             p.drawable.setBounds(cx - plateW / 2, cy - plateH / 2, cx - plateW / 2 + plateW, cy - plateH / 2 + plateH)
             p.drawable.draw(c)
+            light?.let {
+                it.bounds = p.drawable.bounds
+                it.draw(c)
+            }
         }
         if (active) {
             val s = selected!!.drawable

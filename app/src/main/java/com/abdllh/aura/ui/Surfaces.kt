@@ -3,8 +3,10 @@ package com.abdllh.aura.ui
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.DrawableWrapper
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.NinePatchDrawable
 import android.util.Log
 import android.view.Gravity
@@ -17,15 +19,16 @@ import com.abdllh.aura.R
 
 /**
  * The baked surfaces of SPEC.md section 4: every shadow, edge and rounded corner on screen is a bitmap, and no code reads a
- * shadow or a stroke. The same outsets in both themes, so a theme change swaps bitmaps and nothing is laid out.
+ * shadow or a stroke. The same outsets in both themes, so a theme change swaps bitmaps and nothing is laid out. Glass since
+ * 2.0.0-beta.15 (tools/glass/glass.py, [Glass]).
  */
-enum class Surface(private val nightRes: Int, private val dayRes: Int, @JvmField val outset: Int) {
-    /** Fill 96 %: the map is faintly alive under it. */
-    CARD(R.drawable.card_night, R.drawable.card_day, 36),
-    /** Search, chips, map buttons. */
-    PILL(R.drawable.pill_night, R.drawable.pill_day, 16),
-    /** Fully opaque: banners, sheets, dialogs, menus. */
-    OVERLAY(R.drawable.overlay_night, R.drawable.overlay_day, 44);
+enum class Surface(private val nightRes: Int, private val dayRes: Int, @JvmField val outset: Int, @JvmField val radius: Int) {
+    /** Glass: what is under it comes through, blurred where that is the map. */
+    CARD(R.drawable.card_night, R.drawable.card_day, 36, Tokens2.R_card),
+    /** Search, chips, map buttons: glass, thinner. */
+    PILL(R.drawable.pill_night, R.drawable.pill_day, 16, Tokens2.R_inner),
+    /** Fully opaque, with the glass's edge: banners, sheets, dialogs, menus, which lie over words. */
+    OVERLAY(R.drawable.overlay_night, R.drawable.overlay_day, 44, Tokens2.R_card);
 
     val res: Int get() = if (Palette.dark) nightRes else dayRes
 
@@ -43,13 +46,41 @@ enum class Surface(private val nightRes: Int, private val dayRes: Int, @JvmField
  * wrong: `View.setBackgroundDrawable` takes the padding of a 9-patch's guides over the view's own (a Modal's card, a Snack, a Menu lost theirs), and
  * asks for a layout.
  */
-class SurfaceBackground(private val ctx: Context, private val surface: Surface) : DrawableWrapper(surface.drawable(ctx)) {
+class SurfaceBackground(private val ctx: Context, private val surface: Surface) : DrawableWrapper(surface.drawable(ctx)), Glass.Pane {
     private var res = surface.res
+    private val glass = surface != Surface.OVERLAY
+    private val back: GlassBack? = if (glass) GlassBack(ctx, surface.radius, surface.outset) else null
+
+    override val host: View? get() = callback as? View
+    override val inset: Int get() = surface.outset
+    override val radius: Float get() = surface.radius.toFloat()
+    override val seen: Boolean get() = isVisible
+    override var backed = false
+        set(v) {
+            if (v == field) return
+            field = v
+            invalidateSelf()
+        }
+
+    /** It lies over another app or another window, whose pixels nobody can blur: always on a body of its own. */
+    var solid = false
+        set(v) {
+            field = v
+            invalidateSelf()
+        }
+
+    init { if (glass) Glass.add(this) }
 
     fun recolour() {
         if (surface.res == res) return
         res = surface.res
         drawable = surface.drawable(ctx)
+        back?.recolour()
+    }
+
+    override fun draw(canvas: Canvas) {
+        if (backed || solid) back?.draw(canvas, bounds)
+        super.draw(canvas)
     }
 }
 
@@ -107,7 +138,7 @@ object Surfaces {
         synchronized(warm) {
             if (warm.isEmpty()) for (s in Surface.values()) s.warm(ctx, warm)
         }
-        for (stem in arrayOf("room", "cap-left", "cap-dock", "cover-shadow", "wall-hole", "wall-gl")) themed(ctx, stem, night)
+        for (stem in arrayOf("room", "cap-left", "cap-dock", "lens", "cover-shadow", "wall-hole", "wall-gl")) themed(ctx, stem, night)
     }
 
     private fun decodeAsset(ctx: Context, name: String, hardware: Boolean): Bitmap? = try {
@@ -133,6 +164,11 @@ object Surfaces {
 open class SurfaceCard(ctx: Context, @JvmField val surface: Surface = Surface.CARD) : FrameLayout(ctx), Recolours {
     private val plate = SurfaceBackground(ctx, surface)
     private var kept = false
+
+    /** [SurfaceBackground.solid]. */
+    var solid: Boolean
+        get() = plate.solid
+        set(v) { plate.solid = v }
 
     init {
         background = plate
@@ -213,13 +249,36 @@ fun at(x: Int, y: Int, w: Int, h: Int): FrameLayout.LayoutParams =
  */
 fun Type.Role.box(x: Int, lineTop: Int, w: Int): FrameLayout.LayoutParams = at(x, lineTop + viewTop, w, viewH)
 
-/** A plate of a visual radius in one colour token as a plain view, recoloured in place. */
-fun Context.plateView(radius: Int, token: () -> Int): View = object : View(this) {
+/** A plate of a visual radius in one colour token as a plain view, recoloured in place. [lit]: a button on glass, with [EdgeLight]. */
+fun Context.plateView(radius: Int, lit: Boolean = false, token: () -> Int): View = object : View(this) {
     override fun hasOverlappingRendering() = false
 }.apply {
     val t = Tint(context, Plates.res(radius), token)
-    background = t.drawable
-    look { t.recolour() }
+    val l = if (lit) EdgeLight(context, radius) else null
+    background = if (l == null) t.drawable else LayerDrawable(arrayOf(t.drawable, l))
+    look {
+        t.recolour()
+        l?.recolour()
+    }
+}
+
+/** The light on the edge of a small plate that is a button on glass: bright where it faces the lamp of every surface, at the top left. It lies over the plate; baked for the radii 16, 18 and 20 (tools/glass/glass.py). */
+class EdgeLight(private val ctx: Context, private val radius: Int) : DrawableWrapper(ctx.getDrawable(res(radius))) {
+    private var night = Palette.dark
+
+    fun recolour() {
+        if (Palette.dark == night) return
+        night = Palette.dark
+        drawable = ctx.getDrawable(res(radius))
+    }
+
+    private companion object {
+        fun res(radius: Int): Int = when {
+            radius <= 16 -> if (Palette.dark) R.drawable.light_16_night else R.drawable.light_16_day
+            radius <= 18 -> if (Palette.dark) R.drawable.light_18_night else R.drawable.light_18_day
+            else -> if (Palette.dark) R.drawable.light_20_night else R.drawable.light_20_day
+        }
+    }
 }
 
 /** A bitmap of assets/surfaces in a plain view, in this theme, and in the next one when it changes. */
@@ -235,26 +294,18 @@ fun Context.surfaceImage(night: Int, day: Int): ImageView = ImageView(this).appl
 }
 
 /**
- * A scrolling list's edge inside a card or an overlay (SPEC.md section 4): the baked fade stretched sideways, in the surface's own
+ * A scrolling list's edge inside an overlay (SPEC.md section 4): the baked fade stretched sideways, in the surface's own
  * colour, so no saveLayer. Lay it over the list's first or last 28 px, with the list inset 8 from the surface's edge: a rect so inset is
  * inside the corner, and the fade cannot poke out of it (the mockups' fade has rounded corners of its own, which a bitmap cannot have).
+ * On glass there is no one colour to fade into: [fadeEnds].
  */
-fun Context.scrollFade(surface: Surface, top: Boolean): ImageView {
-    val overlay = surface == Surface.OVERLAY
-    return surfaceImage(
-        when {
-            overlay && top -> R.drawable.fade_overlay_top_night
-            overlay -> R.drawable.fade_overlay_bot_night
-            top -> R.drawable.fade_card_top_night
-            else -> R.drawable.fade_card_bot_night
-        },
-        when {
-            overlay && top -> R.drawable.fade_overlay_top_day
-            overlay -> R.drawable.fade_overlay_bot_day
-            top -> R.drawable.fade_card_top_day
-            else -> R.drawable.fade_card_bot_day
-        }
-    )
+fun Context.scrollFade(top: Boolean): ImageView =
+    if (top) surfaceImage(R.drawable.fade_overlay_top_night, R.drawable.fade_overlay_top_day) else surfaceImage(R.drawable.fade_overlay_bot_night, R.drawable.fade_overlay_bot_day)
+
+/** The ends of a list that scrolls on glass go out into whatever is under it, on the side where there is more: the framework's own edge, which draws a strip of [px] at each such end by way of a small layer. */
+fun View.fadeEnds(px: Int = 28) {
+    isVerticalFadingEdgeEnabled = true
+    setFadingEdgeLength(px)
 }
 
 /** Whether a drawable is a real 9-patch once it is out of aapt2: its guides were kept (the gallery checks). */

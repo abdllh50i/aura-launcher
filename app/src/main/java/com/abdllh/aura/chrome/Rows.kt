@@ -16,6 +16,7 @@ import com.abdllh.aura.media.MediaMonitor
 import com.abdllh.aura.music.Backdrop
 import com.abdllh.aura.ui.AText
 import com.abdllh.aura.ui.Asked
+import com.abdllh.aura.ui.Capsule
 import com.abdllh.aura.ui.Fonts
 import com.abdllh.aura.ui.Palette
 import com.abdllh.aura.ui.PlayPauseView
@@ -33,21 +34,20 @@ import com.abdllh.aura.ui.at
 import com.abdllh.aura.ui.box
 import com.abdllh.aura.ui.label
 import com.abdllh.aura.ui.look
-import com.abdllh.aura.ui.surfaceImage
 
 /**
- * The one bottom row, y 492..600 in its parent, the same pixels on every screen: two capsules and six colour tiles, nearest the driver first ([Asked.ORDER_NEAREST]), their cells filling the capsule
- * ([ChromeRules.tileX]). Bitmaps only, which [Look][com.abdllh.aura.ui.Look] swaps for the other theme's. Only the short bar under the tile of the screen he is on moves when the screen changes ([mark]).
+ * The one bottom row, y 492..600 in its parent, the same on every screen: two capsules of glass and six colour tiles, nearest the driver first ([Asked.ORDER_NEAREST]), their cells filling the capsule
+ * ([ChromeRules.tileX]). Bitmaps only, which [Look][com.abdllh.aura.ui.Look] swaps for the other theme's. Only the [Lens] on the tile of the screen he is on moves when the screen changes ([mark]).
  * The volume and the mic lie over the left capsule ([VolumeCluster], [VoiceButton]). Its own group has no layer, and a touch on its blank parts under y 516 stops here: it is not meant for the map under it.
  */
 internal class Row(ctx: Context, open: (String) -> Unit) : FrameLayout(ctx) {
     private val tiles = Asked.ORDER_NEAREST.map { panel -> Tile(ctx, panel).apply { setOnClickListener { open(panel) } } }
-    private val bar = Mark(ctx)
+    private val lens = Lens(ctx, tiles)
 
     init {
-        addView(ctx.surfaceImage("cap-left"), at(-12, 0, 320, 128))
-        addView(ctx.surfaceImage("cap-dock"), at(264, 0, 772, 128))
-        addView(bar, at(0, SOLID + Mark.Y, 1024, Mark.H))
+        addView(Capsule(ctx, "cap-left", CAP_ROOM), at(16 - CAP_ROOM, 0, 264 + 2 * CAP_ROOM, 128))
+        addView(Capsule(ctx, "cap-dock", CAP_ROOM), at(292 - CAP_ROOM, 0, 716 + 2 * CAP_ROOM, 128))
+        addView(lens, at(0, SOLID + Lens.CY - Lens.ART_H / 2, Lens.ART_W, Lens.ART_H))
         for ((i, t) in tiles.withIndex()) addView(t, at(ChromeRules.tileX(i) - Tile.W / 2, SOLID, Tile.W, 84))
     }
 
@@ -55,7 +55,7 @@ internal class Row(ctx: Context, open: (String) -> Unit) : FrameLayout(ctx) {
     fun mark(panel: String, animate: Boolean) {
         for (t in tiles) t.current = t.panel == panel
         val i = tiles.indexOfFirst { it.panel == panel }
-        bar.goTo(if (i < 0) null else ChromeRules.tileX(i).toFloat(), animate)
+        lens.goTo(if (i < 0) null else ChromeRules.tileX(i).toFloat(), animate)
     }
 
     override fun hasOverlappingRendering() = false
@@ -65,6 +65,8 @@ internal class Row(ctx: Context, open: (String) -> Unit) : FrameLayout(ctx) {
     companion object {
         const val TOP = 492
         const val SOLID = 516 - TOP
+        /** Round what shows of a capsule, for its shadow. */
+        private const val CAP_ROOM = 28
     }
 }
 
@@ -91,6 +93,14 @@ internal class Tile(ctx: Context, val panel: String) : View(ctx), Recolours {
     }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val gesture = PressGesture(this, PressGesture.ICON)
+
+    /** How large it is drawn, while the [Lens] goes over it: 1 at rest, on whole pixels. */
+    internal var swell = 1f
+        set(v) {
+            if (v == field) return
+            field = v
+            invalidate()
+        }
 
     var current = false
         set(v) {
@@ -122,6 +132,7 @@ internal class Tile(ctx: Context, val panel: String) : View(ctx), Recolours {
     override fun hasOverlappingRendering() = false
 
     override fun onDraw(c: Canvas) {
+        if (swell != 1f) c.scale(swell, swell, W / 2f, CY)
         art?.let { c.drawBitmap(it, (W - ART) / 2f, 10f, paint) }
         glyph?.draw(c)
     }
@@ -150,17 +161,20 @@ internal class Tile(ctx: Context, val panel: String) : View(ctx), Recolours {
 }
 
 /**
- * The short bar in `ink` under the tile of the screen he is on, in the 6 px between the tile and the capsule's edge. One for the whole row: it goes from tile to tile with the screens, its front end ahead of
- * its back end, so it stretches on the way and gathers under the new one. Nothing but its own strip of [H] px is drawn anew for it.
+ * The lens on the tile of the screen he is on: a drop of clearer glass in the row's glass, under the tile. One for the whole row: it runs from tile to tile with the screens, its front ahead of its back, so it draws out on the
+ * way, thinner as it gets longer, and gathers under the new one; the tiles it goes over grow under it and settle. It moves by its own transform only, and at rest nothing is drawn for it.
  */
-internal class Mark(ctx: Context) : View(ctx), Recolours {
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val left = Spring(0f, BACK, 1f, .05f) { invalidate() }
-    private val right = Spring(0f, BACK, 1f, .05f) { invalidate() }
+internal class Lens(ctx: Context, private val tiles: List<Tile>) : ImageView(ctx), Recolours {
+    private val left = Spring(0f, BACK, 1f, .05f) { step() }
+    private val right = Spring(0f, BACK, 1f, .05f) { step() }
 
-    init { visibility = INVISIBLE }
+    init {
+        scaleType = ScaleType.FIT_XY
+        visibility = INVISIBLE
+        onLook()
+    }
 
-    /** Under the tile whose centre is [x]: on its way there ([animate]), or there at once, as when it was not on the screen before. Null: gone. */
+    /** On the tile whose centre is [x]: on its way there ([animate]), or there at once, as when it was not on the screen before. Null: gone. */
     fun goTo(x: Float?, animate: Boolean) {
         val was = isShown
         visibility = if (x == null) INVISIBLE else VISIBLE
@@ -175,14 +189,25 @@ internal class Mark(ctx: Context) : View(ctx), Recolours {
         right.animateTo(r)
     }
 
-    override fun onLook() = invalidate()
+    private fun step() {
+        val l = left.value
+        val r = right.value
+        val long = ((r - l) / W).coerceAtLeast(.5f)
+        translationX = (l + r) / 2f - ART_W / 2f
+        scaleX = long
+        scaleY = 1f / (1f + THINS * (long - 1f).coerceAtLeast(0f))
+        // (by its speed, so nothing jumps when it sets off, and nothing is left when it has come)
+        val go = (kotlin.math.abs(left.velocity + right.velocity) / 2f / FAST).coerceIn(0f, 1f)
+        for ((i, t) in tiles.withIndex()) {
+            val x = ChromeRules.tileX(i)
+            val over = ((minOf(r, x + TILE / 2f) - maxOf(l, x - TILE / 2f)) / TILE).coerceIn(0f, 1f)
+            t.swell = if (go < .01f) 1f else 1f + GROWS * go * over
+        }
+    }
+
+    override fun onLook() = setImageBitmap(Surfaces.themed(context, "lens"))
 
     override fun hasOverlappingRendering() = false
-
-    override fun onDraw(c: Canvas) {
-        paint.color = Palette.ink
-        c.drawRoundRect(left.value, 0f, right.value, H.toFloat(), H / 2f, H / 2f, paint)
-    }
 
     override fun onDetachedFromWindow() {
         left.snapTo(left.target)
@@ -191,12 +216,18 @@ internal class Mark(ctx: Context) : View(ctx), Recolours {
     }
 
     companion object {
-        /** From the row's solid part: y 587, 1 px under the tile and 2 above the capsule's edge. */
-        const val Y = 71
-        const val H = 3
-        private const val W = 20f
+        /** The row's centre line, from its solid part. */
+        const val CY = 40
+        private const val W = 104f
+        /** Its bitmap, with room for its shadow: tools/glass/glass.py. */
+        const val ART_W = 124
+        const val ART_H = 84
+        private const val TILE = 60f
         private const val FRONT = 760f
         private const val BACK = 340f
+        private const val THINS = .22f
+        private const val GROWS = .1f
+        private const val FAST = 700f
     }
 }
 

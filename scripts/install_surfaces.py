@@ -4,9 +4,11 @@
 
 What the design no longer has is not taken away here: delete it by hand (cap-chip-*, for one).
 
+Glass (card, pill, overlay, the capsules and the widget's frame) is not the design's any more: tools/glass/glass.py makes it, and this leaves it alone.
+
 Nothing is drawn here but apptile_white ([light_tile]): gen_surfaces.py (in the design folder) bakes them. res/drawable-nodpi: every 9-patch as generated, and the
 small plain bitmaps with "-" as "_"; aapt2 keeps the guides. assets/surfaces: what a software Canvas reads (the wash's masks and
-frames) and what must not go through aapt2's recompression (the room, the capsules, the cover's shadow, the car's glow).
+frames) and what must not go through aapt2's recompression (the room, the cover's shadow, the car's glow).
 The finished samples (wash-widget-*, wash-mini-*) are for the mockups and never ship: Backdrop makes the real ones, per song.
 The car's walls, frames and stage (assets/car of the design) belong to the car, section 10, and are not touched here.
 """
@@ -21,8 +23,9 @@ ASSETS = os.path.join(HERE, "..", "app", "src", "main", "assets", "surfaces")
 
 # plain bitmaps that go to res (those with a 9-patch come from drawable-nodpi, the same pixels with the guides)
 TO_RES = ["knob-33", "thumb-32", "tile-home", "tile-music", "tile-phone", "tile-apps", "tile-settings", "tile-map", "apptile-*",
-          "fade-*", "scrim-*", "turn-glow-*"]
-TO_ASSETS = ["wash-mask-*", "wash-frame-*", "cap-*", "room-*", "cover-shadow-*", "car-glow-*"]
+          "fade-overlay-*", "scrim-top-*", "turn-glow-*"]
+TO_ASSETS = ["wash-mask-*", "room-*", "cover-shadow-*", "car-glow-*"]
+GLASS = ["card_*", "pill_*", "overlay_*"]
 
 
 def light_tile():
@@ -50,7 +53,7 @@ def main():
     os.makedirs(ASSETS, exist_ok=True)
     count = [0, 0, 0]
     for n in sorted(os.listdir(nine)):
-        if n.endswith(".9.png"):
+        if n.endswith(".9.png") and not any(fnmatch.fnmatch(n, p) for p in GLASS):
             shutil.copyfile(os.path.join(nine, n), os.path.join(RES, n))
             count[0] += 1
     for n in sorted(os.listdir(surf)):

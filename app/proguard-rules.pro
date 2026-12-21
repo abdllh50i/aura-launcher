@@ -15,3 +15,7 @@
 
 # Valhalla's library: its symbols name this class and these methods (nav/route)
 -keep class com.valhalla.valhalla.ValhallaKotlin { *; }
+
+# The map's glass (nav/MapGlass) finds the library's renderer in its view by the field's type
+-keepclassmembers class com.mapbox.mapboxsdk.maps.MapView { com.mapbox.mapboxsdk.maps.renderer.MapRenderer *; }
+-keep class com.mapbox.mapboxsdk.maps.renderer.MapRenderer { *; }

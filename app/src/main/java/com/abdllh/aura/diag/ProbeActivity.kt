@@ -45,6 +45,7 @@ import com.abdllh.aura.util.Prefs
 import com.abdllh.aura.util.dp
 import org.json.JSONArray
 import org.json.JSONObject
+import java.util.Collections
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -328,6 +329,26 @@ class ProbeActivity : Activity() {
         return o
     }
 
+    /** The map at 60 with the trip's glass on it, as trips have it (every second frame) and at its dearest, and the time of one pass on the GPU. */
+    private fun glassTest(r: MapRig): JSONObject {
+        val o = JSONObject()
+        val g = r.map.glass ?: return o.put("none", true)
+        for (every in intArrayOf(2, 1)) {
+            ui { r.glass(every) }
+            pause(500L)
+            o.put("every$every", measure(r, 6_000L))
+        }
+        val ms = Collections.synchronizedList(ArrayList<Double>())
+        g.clock = ms
+        pause(2_000L)
+        g.clock = null
+        val sorted = synchronized(ms) { ms.toDoubleArray() }.apply { sort() }
+        o.put("passMs", JSONObject().put("n", sorted.size).put("p50", Num.of(Num.pct(sorted, 50.0), 2)).put("p95", Num.of(Num.pct(sorted, 95.0), 2)))
+        o.put("state", g.report())
+        ui { r.glass(0) }
+        return o
+    }
+
     private fun mapTest(texture: Boolean, keep: Boolean): JSONObject {
         val o = JSONObject().put("mode", if (texture) "texture" else "surface")
         val r = bringUpMap(texture, o)
@@ -335,6 +356,7 @@ class ProbeActivity : Activity() {
         // what a trip asks for (it falls to 30 by itself when it cannot keep up: see the seconds), then the home map's 30
         ui { r.map.setFps(60) }
         o.put("cap60", measure(r, 12_000L))
+        if (!texture) o.put("glass", glassTest(r))
         // (between the two, so a dump that stalls the compositor is in neither; the car goes on driving)
         if (!texture) o.put("surfaceFlinger", surfaceFlinger())
         ui { r.map.setFps(30) }
