@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Why a song's lyrics were off, said once when the listening put them right (2.0 beta 15) -->
+<resources>
+    <string name="music_timing_cause_delay">It was the Bluetooth delay — set for every song (%1$s s)</string>
+    <string name="music_timing_cause_lyrics">It was this song\'s own lyrics — set right (%1$s s)</string>
+    <string name="music_timing_cause_both">Both: the Bluetooth delay (%1$s s) and this song\'s lyrics (%2$s s) — set right</string>
+</resources>

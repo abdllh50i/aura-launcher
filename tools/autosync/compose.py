@@ -11,6 +11,7 @@ songs do, and songmaker's wordless "ooh" lead). The truth is every word's (start
 """
 import glob
 import json
+import math
 import os
 
 import numpy as np
@@ -100,6 +101,63 @@ def sing(piece, rng, legato, hold):
     return x.astype(np.float32), tt
 
 
+def _warp(x, target):
+    """[x] played to last [target] seconds at the same pitch (longer or shorter)."""
+    f = target * SR / max(len(x), 1)
+    n = int(target * SR)
+    if len(x) < 2048 or abs(f - 1) < 0.02:
+        y = np.asarray(x, np.float32)
+    else:
+        import torch
+        import torchaudio
+        n_fft, hop = 1024, 256
+        win = torch.hann_window(n_fft)
+        spec = torch.stft(torch.from_numpy(np.ascontiguousarray(x, dtype=np.float32)), n_fft, hop, window=win, return_complex=True)
+        adv = torch.linspace(0, np.pi * hop, spec.shape[0])[..., None]
+        y = torch.istft(torchaudio.functional.phase_vocoder(spec, 1.0 / f, adv), n_fft, hop, window=win, length=n).numpy()
+    return np.pad(y, (0, max(0, n - len(y))))[:n].astype(np.float32)
+
+
+def _note(x, target, semitones):
+    """[x] at another pitch ([semitones]) and lasting [target] seconds."""
+    r = 2.0 ** (semitones / 12.0)
+    y = _warp(x, target * r)          # longer by r, then played r times as fast: the pitch goes up by r
+    n = int(target * SR)
+    return np.interp(np.arange(n) * r, np.arange(len(y)), y, right=0.0).astype(np.float32)
+
+
+def sing_on_grid(piece, rng, beat, hold):
+    """One line sung to the beat: every word starts on a half beat (as pop and Gulf songs mostly do), each on its own
+    note (up to 3 semitones from the voice's own), the last one held for some of them. (audio, word times), the first
+    word at 0."""
+    x, tt = sing(piece, rng, 1.0, False)
+    step = beat / 2
+    rate = rng.uniform(1.0, 1.35)
+    out, times = [], []
+    at = 0.0
+    for j, (a, b) in enumerate(tt):
+        e = tt[j + 1][0] if j + 1 < len(tt) else b + 0.06
+        seg = x[int(a * SR):int(e * SR)]
+        d = len(seg) / SR
+        if d < 0.03:
+            times.append((at, at + 0.05))
+            continue
+        k = max(1, int(round(d * rate / step)))
+        if j == len(tt) - 1 and hold:
+            k += int(rng.integers(1, 4))
+        y = _note(seg, k * step, float(rng.choice([-3, -2, 0, 0, 2, 3])))
+        if j == len(tt) - 1 and hold:
+            y = dsp.vibrato(y, rate_hz=rng.uniform(4.8, 6.2), depth=rng.uniform(0.003, 0.007))
+        fade = min(len(y) // 4, int(0.008 * SR))
+        y[:fade] *= np.linspace(0, 1, fade)
+        y[-fade:] *= np.linspace(1, 0, fade)
+        out.append(y)
+        share = min(1.0, (b - a) / max(e - a, 1e-3))
+        times.append((at, at + k * step * share))
+        at += len(y) / SR
+    return np.concatenate(out), times
+
+
 # ---------------------------------------------------------------------------------------------- the band
 def _saw(f, t):
     return 2.0 * ((f * t) % 1.0) - 1.0
@@ -130,13 +188,14 @@ def _string_line(f0, dur, rng):
     return v * env
 
 
-def band(seconds, rng, style, gaps, sections):
+def band(seconds, rng, style, gaps, sections, bpm=None):
     """A backing of [seconds]: style flags, the sung lines' gaps [(a, b)] (a string line answers in some of them),
-    sections [(a, b, gain_db)]. Returns float32 at unit RMS."""
+    sections [(a, b, gain_db)]. [bpm]: the beat the singing keeps (None: its own, unrelated to the singing). Returns
+    float32 at unit RMS."""
     n = int(seconds * SR)
     t = np.arange(n) / SR
     y = np.zeros(n)
-    bpm = rng.uniform(72, 128)
+    bpm = rng.uniform(72, 128) if bpm is None else bpm
     beat = 60.0 / bpm
     root = rng.uniform(98, 147)
     prog = [[0, 5, 7, 3], [0, 3, 5, 7], [0, 7, 5, 5], [0, 5, 3, 7]][rng.integers(0, 4)]
@@ -178,7 +237,21 @@ def band(seconds, rng, style, gaps, sections):
                 burst = rng.standard_normal(2400) * np.exp(-np.arange(2400) / SR * 40)
                 for e in (0, int(0.008 * SR), int(0.017 * SR)):   # a clap is a few hands
                     cl[s + e:s + e + 2400 - e] += burst[:2400 - e] * 0.6
-        y += dsp.bandpass(cl, 700, 3200, 2) * 0.8
+        y += (dsp.bandpass(cl, 700, 7000, 2) if style.get("grid") else dsp.bandpass(cl, 700, 3200, 2)) * 0.8
+    if style.get("riq"):
+        # a riq or a shaker: hiss on every half or quarter beat, some louder than others, the same pattern every bar
+        rq = np.zeros(n)
+        div = int(rng.choice([2, 4]))
+        acc = rng.uniform(0.25, 1.0, 4 * div)
+        L = int(0.07 * SR)
+        env = np.exp(-np.arange(L) / SR * rng.uniform(35, 70)) * np.minimum(1, np.arange(L) / (0.003 * SR))
+        k = 0
+        while k * beat / div < seconds - 0.2:
+            s = int((k * beat / div + rng.normal(0, 0.004)) * SR)
+            if s >= 0:
+                rq[s:s + L] += rng.standard_normal(L) * env * acc[k % (4 * div)]
+            k += 1
+        y += dsp.highpass(rq, rng.uniform(2500, 4500), 2) * rng.uniform(0.25, 0.7)
     if style.get("pluck"):
         pl = np.zeros(n)
         scale = [0, 3, 5, 7, 10, 12]
@@ -263,8 +336,11 @@ class Song:
         return (m / (np.abs(m).max() + 1e-9) * 0.89).astype(np.float32)
 
 
-def compose(voice_pieces, rng, name, lang):
-    """A song from one voice's pieces: intro, verse, chorus, break, verse, chorus, (bridge), chorus."""
+def compose(voice_pieces, rng, name, lang, grid=False):
+    """A song from one voice's pieces: intro, verse, chorus, break, verse, chorus, (bridge), chorus. [grid] (beta 15):
+    sung to the band's beat, as real songs are: every line starts on a beat, one or two bars after the one before, every
+    word on a half beat. What beats together repeats together, so the lyrics fit the sound almost as well a beat, a bar or
+    a line away: the hard case that the free singing of the other sets does not have."""
     pool = list(range(len(voice_pieces)))
     rng.shuffle(pool)
     n_chorus = int(rng.integers(2, 4))
@@ -282,6 +358,8 @@ def compose(voice_pieces, rng, name, lang):
     if rng.random() < 0.5:
         plan += [("break", None)] + [("line", p) for p in chorus]
     legato = rng.uniform(1.0, 1.45)
+    bpm = float(rng.uniform(72, 128)) if grid else None
+    beat = 60.0 / bpm if grid else None
     sung = {}
     pieces_at = []
     lines = []
@@ -296,8 +374,15 @@ def compose(voice_pieces, rng, name, lang):
             t += rng.uniform(4.0, 10.0)
             continue
         if p not in sung:
-            sung[p] = sing(voice_pieces[p], rng, legato * rng.uniform(0.95, 1.08), hold=rng.random() < 0.7)
-        x, tt = sung[p]
+            if grid:
+                sung[p] = sing_on_grid(voice_pieces[p], rng, beat, hold=rng.random() < 0.6) + (float(rng.choice([0.0, 0.0, 0.5, 1.0])) * beat,)
+            else:
+                sung[p] = sing(voice_pieces[p], rng, legato * rng.uniform(0.95, 1.08), hold=rng.random() < 0.7)
+        x, tt = sung[p][:2]
+        if grid:
+            # the next half bar that leaves a breath after the line before, and the line's own place in it
+            half = 2 * beat
+            t = math.ceil(t / half) * half + sung[p][2] + float(rng.normal(0, 0.012))
         if prev_end is not None and t - prev_end > 0.2:
             gaps.append((prev_end, t))
         pieces_at.append((t, x, rng.uniform(-2.0, 2.0)))
@@ -324,8 +409,11 @@ def compose(voice_pieces, rng, name, lang):
         "strings_under": rng.random() < 0.4,
         "ooh": rng.random() < 0.5,
     }
-    bd = band(duration, rng, style, gaps, sections)[:n]
-    info = {"style": style, "legato": round(legato, 2), "lines": len(lines)}
+    if grid:
+        style["grid"] = True
+        style["riq"] = rng.random() < 0.65
+    bd = band(duration, rng, style, gaps, sections, bpm)[:n]
+    info = {"style": style, "legato": round(legato, 2), "lines": len(lines), "bpm": None if bpm is None else round(bpm, 1)}
     return Song(name, vox, bd, lines, duration, lang, info)
 
 

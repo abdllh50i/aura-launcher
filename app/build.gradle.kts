@@ -121,8 +121,10 @@ dependencies {
 // when given, e.g. -PautosyncCases=D:\k2501-work\tmp\v2\scratch\autosync\cases (AutoSyncHarnessTest is skipped otherwise)
 tasks.withType<Test>().configureEach {
     (project.findProperty("autosyncCases") as String?)?.let { systemProperty("autosync.cases", it) }
+    // (and AutoSyncWorldsTest's: -PautosyncWorlds=<a file of tools/autosync/worlds.py>)
+    (project.findProperty("autosyncWorlds") as String?)?.let { systemProperty("autosync.worlds", it) }
     (project.findProperty("autosyncLimit") as String?)?.let { systemProperty("autosync.limit", it) }
-    if (project.hasProperty("autosyncCases")) {
+    if (project.hasProperty("autosyncCases") || project.hasProperty("autosyncWorlds")) {
         maxHeapSize = "2g"
         testLogging { showStandardStreams = true }
     }

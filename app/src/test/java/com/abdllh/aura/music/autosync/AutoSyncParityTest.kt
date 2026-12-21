@@ -103,7 +103,7 @@ class AutoSyncParityTest {
     private fun detectorMatches(name: String) {
         val fx = fixture(name)
         val cur = (fx["cur"] as Number).toLong()
-        val det = LyricsAutoSyncMath.Detector(lines(fx), cur)
+        val det = LyricsAutoSyncMath.Detector(lines(fx), cur, LyricsAutoSyncMath.Params.beta14())
         val old = LyricsAutoSyncMath.Detector(lines(fx), cur, LyricsAutoSyncMath.Params.beta12())
         val blocks = fx["blocks"] as List<Map<String, Any?>>
         val expect = fx["expect"] as List<Map<String, Any?>>

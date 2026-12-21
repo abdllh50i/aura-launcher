@@ -105,4 +105,56 @@ class SampleHeardAtTest {
         assertEquals(-1_160L, o.offsetMs - SyncOrigin.delayRef(o, legacy, 850L))
         assertEquals(-1_160L, o.offsetMs - SyncOrigin.delayRef(o, legacy, now))
     }
+
+    // ---- beta 15: an automatic offset taken apart once the delay is known (the owner's two causes)
+    private fun auto(v: Long, btD: Long, foundD: Long = -1L, c: Int = 0) = SyncOrigin.Origin(SyncOrigin.Kind.AUTO, v, c, 1L, btD, foundD)
+    private fun shift(o: SyncOrigin.Origin, dNow: Long) = o.offsetMs - SyncOrigin.delayRef(o, 0L, dNow)
+
+    @Test
+    fun theDelayItWasFoundWithIsKeptAndReadBack() {
+        val back = SyncOrigin.decode(SyncOrigin.encode(auto(-300L, SyncOrigin.BTD_FOLLOW, 760L, 1)))!!
+        assertEquals(760L, back.foundD)
+        assertEquals(SyncOrigin.BTD_FOLLOW, back.btD)
+        // (a record of before beta 15 does not say)
+        assertEquals(-1L, SyncOrigin.decode("a|-300|1|5|-2")!!.foundD)
+        assertEquals("a|-300|0|1|-2", SyncOrigin.encode(auto(-300L, SyncOrigin.BTD_FOLLOW)))
+    }
+
+    @Test
+    fun anOffsetThatWasTheDelaysIsDroppedOnceTheDelayIsKnown() {
+        // his car: 0.15 s set, a song found right 0.65 s early; the delay is 0.76 s: nothing of it is the song's
+        val o = SyncOrigin.split(auto(-650L, 150L), 850L, 760L, 130L)!!
+        assertEquals(0L, o.offsetMs)
+        // (what shows moves by no more than the lyrics' own looseness)
+        assertTrue(kotlin.math.abs(shift(o, 760L) - (-650L - 150L)) < 130L)
+    }
+
+    @Test
+    fun whatIsLeftIsTheSongsOwnAndShowsAsItDid() {
+        val was = auto(250L, 150L)
+        val o = SyncOrigin.split(was, 850L, 760L, 130L)!!
+        assertEquals(860L, o.offsetMs)
+        assertEquals(SyncOrigin.BTD_FOLLOW, o.btD)
+        assertEquals(shift(was, 760L), shift(o, 760L))
+        // taken apart once: with the same delay there is nothing more to do
+        assertNull(SyncOrigin.split(o, 850L, 760L, 130L))
+        assertNull(SyncOrigin.split(o, 850L, 700L, 130L))
+    }
+
+    @Test
+    fun aSongTheDelayWasOnceSetByIsPutRightWhenTheDelayTurnsOutToBeAnother() {
+        // the first song's own lyrics were 0.6 s off and taken for the delay (1.36 s, nothing kept for the song); the next
+        // songs say 0.76 s: the 0.6 s are the song's own after all, without hearing it again
+        val o = SyncOrigin.split(auto(0L, SyncOrigin.BTD_FOLLOW, 1_360L, 1), 850L, 760L, 130L)!!
+        assertEquals(-600L, o.offsetMs)
+        assertEquals(0L - 1_360L, shift(o, 760L))
+    }
+
+    @Test
+    fun hisOwnAndNaghmsAreNeverTakenApart() {
+        for (k in listOf(SyncOrigin.Kind.MANUAL, SyncOrigin.Kind.PHONE, SyncOrigin.Kind.CHECKED, SyncOrigin.Kind.LEGACY_AUTO, SyncOrigin.Kind.NONE))
+            assertNull(SyncOrigin.split(SyncOrigin.Origin(k, -650L, 0, 1L, 150L, 150L), 850L, 760L, 130L))
+        // nor a confirmed 0 that does not say what it was found with (beta 13, 14)
+        assertNull(SyncOrigin.split(auto(0L, SyncOrigin.BTD_FOLLOW, -1L, 2), 850L, 760L, 130L))
+    }
 }

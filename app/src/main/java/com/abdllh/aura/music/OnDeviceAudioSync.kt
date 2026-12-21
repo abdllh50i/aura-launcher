@@ -47,10 +47,11 @@ import kotlin.math.max
  *
  * A stretch of listening ends with the song paused, its place unknown, the microphone lent or the song's clock jumping;
  * the next one goes on with the same song's blocks while the song's clock goes on as it was
- * ([LyricsAutoSyncMath.Listener]). The decision goes to the screen ([Session.onDecision]): LOCK (a new offset, when the
- * evidence is strong and found again by both halves of what was heard), RIGHT (the current offset confirmed), or
- * nothing at the end. Every session leaves a summary in files/diag/autosync.json (no song name, no sound) for the
- * Screen check ([report]).
+ * ([LyricsAutoSyncMath.Listener]). The decision goes to the screen ([Session.onDecision]): LOCK (a new offset, when
+ * little doubt is left), RIGHT (the current offset confirmed), or nothing at the end. Before that, beta 15 shows the
+ * best offset so far, quietly, as soon as it clearly beats the one shown ([Session.onShow]: nothing is kept or said, and
+ * it is taken back the same way if the evidence turns). Every session leaves a summary in files/diag/autosync.json (no
+ * song name, no sound) for the Screen check ([report]).
  */
 object OnDeviceAudioSync {
     private const val TAG = "AuraAutoSync"
@@ -89,9 +90,13 @@ object OnDeviceAudioSync {
         val clockKind: String,
         val heardPosMs: () -> Long?,
         val onDecision: (Outcome) -> Unit,
-        val onListeningChanged: (Boolean) -> Unit
+        val onListeningChanged: (Boolean) -> Unit,
+        /** What was likely before the song was heard (beta 15: the delay's chance, an offset found before). */
+        val before: LyricsTimingEvidence.Before = LyricsTimingEvidence.Before(),
+        /** The offset to show for now, not sure yet (beta 15; main thread). */
+        val onShow: (Long) -> Unit = {}
     ) {
-        val listener = LyricsAutoSyncMath.Listener(result.lines, curOffset, params)
+        val listener = LyricsAutoSyncMath.Listener(result.lines, curOffset, params, before)
         val startedAt = System.currentTimeMillis()
         @Volatile var stopped = false
         /** What is heard now is not the song's (paused, its place unknown, nothing heard yet): it is dropped. */
@@ -104,7 +109,7 @@ object OnDeviceAudioSync {
         var stretches = 0
         var modes = LinkedHashSet<String>()
         var endedBy = ""
-        /** The decision's moments: (heard s, best ms, z) after each block. */
+        /** The decision's moments, a step a second: (heard s, best ms, its evidence, its chance in %). */
         val timeline = ArrayList<DoubleArray>()
         /** The system's own sound could not be used for this song (and why), so the microphone was. */
         @Volatile var systemFailed = false
@@ -312,11 +317,20 @@ object OnDeviceAudioSync {
     private fun step(s: Session) {
         if (s.stopped || session !== s) return
         val d = try { s.listener.work() } catch (t: Throwable) { Log.w(TAG, "work: $t"); null } ?: return
-        d.ev?.let { s.timeline.add(doubleArrayOf(s.listener.heardSec, it.bestMs, it.zBest)) }
+        d.ev?.let { s.timeline.add(doubleArrayOf(s.listener.heardSec, it.bestMs, it.zBest, 100.0 * d.chance)) }
         if (d.kind == LyricsAutoSyncMath.Kind.NONE) return
+        if (d.kind == LyricsAutoSyncMath.Kind.SHOW) {
+            // (shown quietly; the listening goes on)
+            main.post {
+                if (s.stopped || session !== s) return@post
+                Log.i(TAG, "shown for now: ${d.offsetMs} ms, chance ${"%.2f".format(Locale.ROOT, d.chance)}, ${"%.0f".format(Locale.ROOT, s.listener.heardSec)} s heard")
+                s.onShow(d.offsetMs)
+            }
+            return
+        }
         main.post {
             if (s.stopped || session !== s) return@post
-            Log.i(TAG, "decided ${d.kind} (${d.why}): ${d.offsetMs} ms, z ${"%.1f".format(Locale.ROOT, d.ev?.zBest ?: 0.0)}, " +
+            Log.i(TAG, "decided ${d.kind} (${d.why}): ${d.offsetMs} ms, chance ${"%.3f".format(Locale.ROOT, d.chance)}, " +
                 "${"%.0f".format(Locale.ROOT, s.listener.heardSec)} s heard")
             s.endedBy = d.kind.name.lowercase()
             val cb = s.onDecision
@@ -629,27 +643,37 @@ object OnDeviceAudioSync {
             .put("system", if (s.systemNote.isEmpty()) (if ("system" in s.modes) "used" else "not tried") else s.systemNote)
             .put("systemOutLatencyMs", s.systemOutLatencyMs)
             .put("systemLeadMs", s.systemLeadMs)
-            .put("blocks", l.detector.blocks.size)
+            .put("blocks", l.blockPeaks.size)
             .put("endedBy", s.endedBy)
         if (d != null) {
             o.put("decision", d.kind.name.lowercase()).put("why", d.why)
             d.ev?.let { e ->
+                // (beta 15: the evidence, in nats, for the best offset, the second one and the one shown; the chance in %)
                 o.put("best", Math.round(e.bestMs)).put("z", round1(e.zBest)).put("zSecond", round1(e.zSecond))
                     .put("secondAt", if (e.secondMs.isNaN()) JSONObject.NULL else Math.round(e.secondMs)).put("zCur", round1(e.zCur))
+                    .put("chance", round1(100.0 * d.chance)).put("chanceShown", round1(100.0 * d.chanceShown))
             }
-            d.even?.let { o.put("even", JSONArray().put(Math.round(it.bestMs)).put(round1(it.zBest))) }
-            d.odd?.let { o.put("odd", JSONArray().put(Math.round(it.bestMs)).put(round1(it.zBest))) }
         }
+        // every quiet move: (heard s, to ms, its chance in %), and from when on what showed was right: within 0.3 s of
+        // the offset decided (null: nothing decided)
+        val moves = l.chooser.moves
+        o.put("moves", JSONArray().apply { for (m in moves) put(JSONArray().put(round1(m.heardS)).put(Math.round(m.ms)).put(Math.round(100.0 * m.p))) })
+        val end = when (d?.kind) {
+            LyricsAutoSyncMath.Kind.LOCK -> d.offsetMs.toDouble()
+            LyricsAutoSyncMath.Kind.RIGHT -> s.curOffset.toDouble()
+            else -> null
+        }
+        o.put("rightAt", if (end == null) JSONObject.NULL else round1(LyricsTimingEvidence.rightFrom(s.before.shown ?: s.curOffset.toDouble(), moves, end)))
         // each block's own peak (where the lag curve of 5 s alone points, and how high)
         val peaks = JSONArray()
-        for (b in l.detector.blocks) peaks.put(JSONArray().put(if (b.peakMs.isNaN()) 0 else Math.round(b.peakMs)).put(round1(b.peakZ)))
+        for (b in l.blockPeaks) peaks.put(JSONArray().put(if (b[0].isNaN()) 0 else Math.round(b[0])).put(round1(b[1])))
         o.put("blockPeaks", peaks)
         val tl = JSONArray()
         // (a decision every second since beta 13: at most 40 of them, evenly, and always the last)
         val every = maxOf(1, (s.timeline.size + 39) / 40)
         for ((i, t) in s.timeline.withIndex()) {
             if (i % every != 0 && i != s.timeline.size - 1) continue
-            tl.put(JSONArray().put(round1(t[0])).put(Math.round(t[1])).put(round1(t[2])))
+            tl.put(JSONArray().put(round1(t[0])).put(Math.round(t[1])).put(round1(t[2])).put(Math.round(t[3])))
         }
         o.put("timeline", tl)
         return o
@@ -688,7 +712,17 @@ object OnDeviceAudioSync {
     }
 
     /** Marks the last kept session of [key] as applied with [offset] (the screen applied the lock). */
-    fun noteApplied(key: String, offset: Long) {
+    fun noteApplied(key: String, offset: Long) = note(key) { it.put("applied", offset) }
+
+    /**
+     * What the last session of [key] found out (beta 15): why the song was off ([cause]), the Bluetooth delay before and
+     * after ([dStart], [dNow]), whether it counts as known, and what was left as the lyrics' own ([own]).
+     */
+    fun noteCause(key: String, cause: BtCalibration.Cause, dStart: Long, dNow: Long, known: Boolean, own: Long) = note(key) {
+        it.put("cause", cause.name.lowercase()).put("delay", JSONArray().put(dStart).put(dNow)).put("delayKnown", known).put("own", own)
+    }
+
+    private fun note(key: String, change: (JSONObject) -> Unit) {
         val c = appCtx ?: return
         worker.execute {
             try {
@@ -699,13 +733,16 @@ object OnDeviceAudioSync {
                     val tag = key.hashCode().toString(16)
                     for (i in arr.length() - 1 downTo 0) {
                         val o = arr.getJSONObject(i)
-                        if (o.optString("song") == tag) { o.put("applied", offset); break }
+                        if (o.optString("song") == tag) { change(o); break }
                     }
                     f.writeText(arr.toString())
                 }
             } catch (_: Throwable) { }
         }
     }
+
+    private fun terms(t: LyricsTimingEvidence.Terms) = JSONObject().put("show", t.show).put("gain", t.gain).put("steps", t.steps)
+        .put("keep", t.keep).put("keepAfterS", t.keepAfterS).put("keepSteps", t.keepSteps).put("keepMs", t.keepMs)
 
     /**
      * The Screen check's part: the last sessions' summaries, whether the system's own sound can be had here and why not
@@ -718,8 +755,7 @@ object OnDeviceAudioSync {
             .put("systemAudio", try { SystemAudio.status(c) } catch (t: Throwable) { JSONObject().put("error", t.toString()) })
             // (beta 13: the Bluetooth delay heard from the songs, apart from each song's own lyrics)
             .put("btDelay", try { BtCalibration.report(c) } catch (t: Throwable) { JSONObject().put("error", t.toString()) })
-            .put("params", JSONObject().put("zLock", params.zLock).put("zConfirm", params.zConfirm).put("zSep", params.zSep)
-                .put("zGain", params.zGain).put("zHalf", params.zHalf).put("agreeMs", params.agreeMs).put("minMoveMs", params.minMoveMs)
+            .put("params", JSONObject().put("words", terms(LyricsTimingEvidence.TERMS_WORDS)).put("lrc", terms(LyricsTimingEvidence.TERMS_LINES))
                 .put("maxListenS", params.maxListenS))
             .put("now", JSONObject().put("session", active).put("hearing", hearing).put("mode", modeName(mode))
                 .put("ownOpen", own?.isAlive == true).put("systemAudioUsed", USE_SYSTEM_AUDIO))

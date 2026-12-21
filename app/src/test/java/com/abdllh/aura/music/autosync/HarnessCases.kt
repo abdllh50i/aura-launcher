@@ -40,8 +40,10 @@ class HarnessCase(
             val lines = (m["lines"] as List<Map<String, Any?>>).map { l ->
                 val words = (l["words"] as List<Number>?)?.map { it.toLong() }?.toLongArray()
                 val ends = (l["ends"] as List<Number>?)?.map { it.toLong() }?.toLongArray()
-                Lyrics.Line((l["ms"] as Number).toLong(), (l["text"] as String?) ?: "x", words, ends,
-                    (l["endMs"] as Number?)?.toLong() ?: -1L)
+                // (as the app reads a source's words: a start each, then where the last one ends, or -1)
+                val end = (l["endMs"] as Number?)?.toLong() ?: -1L
+                Lyrics.Line((l["ms"] as Number).toLong(), if (words == null) (l["text"] as String?) ?: "x" else List(words.size) { "x" }.joinToString(" "),
+                    words?.let { it + end }, ends, end)
             }
             val wav = File(json.path.removeSuffix(".json") + ".wav")
             return HarnessCase(m["id"] as String, m["category"] as String, num("snr_db"), num("true_offset_ms").toLong(),

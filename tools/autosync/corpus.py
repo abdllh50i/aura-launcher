@@ -27,15 +27,28 @@ from dsp import SR  # noqa: E402
 LISTEN_S = 150.0  # what a case holds at most (the new detector listens up to 150 s)
 
 
-def make_songs(rng, per_voice):
+def _grid_song(args):
+    voice, k, seed = args
+    plist = compose.pieces()[voice]
+    lang = "ar" if voice.startswith("ar") else "en"
+    return compose.compose(plist, np.random.default_rng(seed), "%s-%d" % (voice.split("-")[2].replace("Neural", ""), k), lang, True)
+
+
+def make_songs(rng, per_voice, grid=False, workers=6):
     by_voice = compose.pieces()
     songs = []
+    if grid:   # (each song from its own seed, several at once: singing to a beat takes the phase vocoder word by word)
+        jobs = [(v, k, int(rng.integers(0, 2 ** 31))) for v, pl in sorted(by_voice.items()) if len(pl) >= 8
+                for k in range(per_voice.get(v, 0))]
+        from concurrent.futures import ProcessPoolExecutor
+        with ProcessPoolExecutor(workers) as ex:
+            return list(ex.map(_grid_song, jobs)), by_voice
     for voice, plist in sorted(by_voice.items()):
         if len(plist) < 8:
             continue
         lang = "ar" if voice.startswith("ar") else "en"
         for k in range(per_voice.get(voice, 0)):
-            s = compose.compose(plist, rng, "%s-%d" % (voice.split("-")[2].replace("Neural", ""), k), lang)
+            s = compose.compose(plist, rng, "%s-%d" % (voice.split("-")[2].replace("Neural", ""), k), lang, grid)
             songs.append(s)
     return songs, by_voice
 
@@ -141,9 +154,10 @@ def make_case(args):
         p0 = float(rng.uniform(0.0, 3.0))
     else:
         p0 = float(rng.uniform(8.0, max(9.0, duration - 70.0)))
-    seconds = min(LISTEN_S, duration - p0)
+    listen = float(os.environ.get("AUTOSYNC_LISTEN_S", LISTEN_S))
+    seconds = min(listen, duration - p0)
     if seconds < 30:
-        p0, seconds = 0.0, min(LISTEN_S, duration)
+        p0, seconds = 0.0, min(listen, duration)
     u = rng.random()
     snr = float(rng.uniform(0, 12)) if u < 0.8 else (float(rng.uniform(-3, 0)) if u < 0.9 else float(rng.uniform(12, 16)))
     level = float(rng.uniform(-37, -26))
@@ -196,18 +210,21 @@ def main():
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--songs-per-voice", type=int, default=5)
     ap.add_argument("--workers", type=int, default=6)
+    ap.add_argument("--grid", action="store_true", help="songs sung to the band's beat (compose.py), none of the prerendered ones")
+    ap.add_argument("--listen", type=float, default=LISTEN_S, help="seconds a case holds at most")
     a = ap.parse_args()
+    os.environ["AUTOSYNC_LISTEN_S"] = str(a.listen)   # (the workers read it)
     os.makedirs(os.path.join(a.out, "songs"), exist_ok=True)
     rng = np.random.default_rng(a.seed)
     per_voice = {"ar-SA-HamedNeural": a.songs_per_voice + 2, "en-US-JennyNeural": a.songs_per_voice,
                  "en-US-GuyNeural": a.songs_per_voice}
-    songs, by_voice = make_songs(rng, per_voice)
+    songs, by_voice = make_songs(rng, per_voice, a.grid, a.workers)
     for s in songs:
         np.savez(os.path.join(a.out, "songs", s.name + ".npz"), voice=s.voice, band=s.band)
         with open(os.path.join(a.out, "songs", s.name + ".json"), "w", encoding="utf-8") as fh:
             json.dump({"lines": s.lines, "duration": s.duration, "lang": s.lang, "info": s.info}, fh,
                       default=lambda o: o.item() if hasattr(o, "item") else str(o))
-    pre = compose.prerendered()
+    pre = [] if a.grid else compose.prerendered()
     talk = talkers(by_voice, rng)
     np.savez(os.path.join(a.out, "songs", "talk.npz"), **{"t%02d" % k: x for k, x in enumerate(talk)})
     print("songs: %d composed, %d prerendered" % (len(songs), len(pre)), flush=True)

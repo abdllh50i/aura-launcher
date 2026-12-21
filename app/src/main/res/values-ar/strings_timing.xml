@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="music_timing_cause_delay">التأخير كان من البلوتوث، وانضبط لكل الأغاني (%1$s ث)</string>
+    <string name="music_timing_cause_lyrics">الخطأ كان من توقيت كلمات هالأغنية نفسها، وانضبط (%1$s ث)</string>
+    <string name="music_timing_cause_both">الاثنين: تأخير البلوتوث (%1$s ث) وكلمات هالأغنية (%2$s ث)، وانضبطوا</string>
+</resources>
