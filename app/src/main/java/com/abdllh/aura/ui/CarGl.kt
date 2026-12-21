@@ -38,7 +38,7 @@ import java.util.zip.CRC32
  * smaller scale, and each frame's small [dx] keeps a broadside car inside the free area. Screen px = ([x] + [dx], [y]) + [scale] * frame px; frame 108, the showroom angle, has dx 0. The crisp copy of a car
  * at rest is made at that scale, in [restBox], 1:1 on the screen: a frame sampled between its pixels takes in the key's colour at its edges, which shows round a car standing by day.
  */
-class CarTable private constructor(j: JSONObject, place: JSONObject) {
+class CarTable private constructor(j: JSONObject, place: JSONObject, lights: org.json.JSONArray?) {
     val width = j.getJSONArray("textureSize").getInt(0)
     val height = j.getJSONArray("textureSize").getInt(1)
     val box = j.getJSONArray("textureBox").let { a -> FloatArray(4) { a.getDouble(it).toFloat() } }
@@ -57,8 +57,8 @@ class CarTable private constructor(j: JSONObject, place: JSONObject) {
     val restH = restBox[3] - restBox[1]
     val hullX: Array<FloatArray>
     val hullY: Array<FloatArray>
-    /** Its two lowest points, lowest first: x, y, x, y. */
-    val spot: Array<FloatArray>
+    /** The lit lamps, the front pair and the rear pair, then the four tyres where they touch the floor: x, y and how much of each is seen (tools/car3d/lamps.py). */
+    val lamps: Array<FloatArray>
 
     init {
         val f = j.getJSONArray("frames")
@@ -67,21 +67,28 @@ class CarTable private constructor(j: JSONObject, place: JSONObject) {
         dx = FloatArray(count) { d.getDouble(it).toFloat() }
         hullX = Array(count) { FloatArray(4) }
         hullY = Array(count) { FloatArray(4) }
-        spot = Array(count) { FloatArray(4) }
         for (i in 0 until count) {
             val h = f.getJSONObject(i).getJSONArray("hull")
-            val pts = ArrayList<FloatArray>(4)
             for (k in 0 until 4) {
                 val p = h.getJSONArray(k)
-                val x = p.getDouble(0).toFloat()
-                val y = p.getDouble(1).toFloat()
-                hullX[i][k] = x
-                hullY[i][k] = y
-                pts.add(floatArrayOf(x, y))
+                hullX[i][k] = p.getDouble(0).toFloat()
+                hullY[i][k] = p.getDouble(1).toFloat()
             }
-            val low = pts.sortedByDescending { it[1] }
-            spot[i][0] = low[0][0]; spot[i][1] = low[0][1]; spot[i][2] = low[1][0]; spot[i][3] = low[1][1]
+            flatten(hullX[i], hullY[i], 0, 1, -2f)
+            flatten(hullX[i], hullY[i], 3, 2, 2f)
         }
+        lamps = Array(count) { i -> lights?.optJSONArray(i).let { a -> FloatArray(24) { k -> a?.optDouble(k, 0.0)?.toFloat() ?: 0f } } }
+    }
+
+    /**
+     * The line the car stands on, without its steep ends. Seen from the front or the back the outline goes up the car's flank there, where nothing touches the floor, and the shade that follows the line stood
+     * beside it as a thin upright line: from a slope of 1.2 on, the end [e] comes to the tyre [n] beside it, and is there at 3.
+     */
+    private fun flatten(x: FloatArray, y: FloatArray, e: Int, n: Int, gap: Float) {
+        val slope = Math.abs(y[n] - y[e]) / Math.abs(x[n] - x[e]).coerceAtLeast(1f)
+        val t = ((slope - 1.2f) / 1.8f).coerceIn(0f, 1f).let { it * it * (3 - 2 * it) }
+        x[e] += (x[n] + gap - x[e]) * t
+        y[e] += (y[n] - y[e]) * t
     }
 
     companion object {
@@ -94,8 +101,8 @@ class CarTable private constructor(j: JSONObject, place: JSONObject) {
             if (!tried) {
                 tried = true
                 one = try {
-                    fun read(name: String) = JSONObject(ctx.assets.open("car/$name").use { it.readBytes().toString(Charsets.UTF_8) })
-                    CarTable(read("car-stage.json"), read("car-place.json"))
+                    fun text(name: String) = ctx.assets.open("car/$name").use { it.readBytes().toString(Charsets.UTF_8) }
+                    CarTable(JSONObject(text("car-stage.json")), JSONObject(text("car-place.json")), try { org.json.JSONArray(text("car-lamps.json")) } catch (_: Throwable) { null })
                 } catch (t: Throwable) {
                     Log.w("AuraCar", "no car table: $t")
                     null
@@ -120,6 +127,8 @@ internal class CarLook(dark: Boolean) {
     val r0 = 2.2f
     val r1 = .17f
     val tint = if (dark) floatArrayOf(.88f, .91f, 1f) else floatArrayOf(.92f, .94f, .98f)
+    /** How far the lit lamps shine round themselves: nothing by day, when they only are lit. */
+    val glow = if (dark) 1f else 0f
 }
 
 /**
@@ -661,10 +670,15 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         val dolly = u("u_dolly")
         val hx = u("u_hx")
         val hy = u("u_hy")
-        val spot = u("u_spot")
+        val tyreX = u("u_wx")
+        val tyreY = u("u_wy")
+        val tyreS = u("u_ws")
         val boxA = u("u_ba")
         val boxB = u("u_bb")
         val boxM = u("u_bm")
+        val lampX = u("u_lx")
+        val lampY = u("u_ly")
+        val lampS = u("u_ls")
     }
 
     init {
@@ -1135,10 +1149,19 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
             box(p.boxM, texM)
             val hx = table.hullX[near]
             val hy = table.hullY[near]
-            val sp = table.spot[near]
             GLES20.glUniform4f(p.hx, hx[0], hx[1], hx[2], hx[3])
             GLES20.glUniform4f(p.hy, hy[0], hy[1], hy[2], hy[3])
-            GLES20.glUniform4f(p.spot, sp[0], sp[1], sp[2], sp[3])
+            // (between two frames the lamps and the tyres are between their two places)
+            val la = table.lamps[na]
+            val lb = table.lamps[nb]
+            fun lamp(i: Int) = la[i] + (lb[i] - la[i]) * mix
+            val g = look.glow * s.shown
+            GLES20.glUniform4f(p.lampX, lamp(0), lamp(3), lamp(6), lamp(9))
+            GLES20.glUniform4f(p.lampY, lamp(1), lamp(4), lamp(7), lamp(10))
+            GLES20.glUniform4f(p.lampS, lamp(2) * g, lamp(5) * g, lamp(8) * g, lamp(11) * g)
+            GLES20.glUniform4f(p.tyreX, lamp(12), lamp(15), lamp(18), lamp(21))
+            GLES20.glUniform4f(p.tyreY, lamp(13), lamp(16), lamp(19), lamp(22))
+            GLES20.glUniform4f(p.tyreS, lamp(14), lamp(17), lamp(20), lamp(23))
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             if (!EGL14.eglSwapBuffers(display, eglSurface)) {
                 // the surface or the context went away: what stands under the view shows until a new start succeeds
@@ -1266,11 +1289,12 @@ uniform vec4 u_ba, u_bb, u_bm;
 uniform vec4 u_rect;
 uniform vec4 u_dolly;
 uniform vec4 u_hx, u_hy;
-uniform vec4 u_spot;
+uniform vec4 u_wx, u_wy, u_ws;
 uniform vec3 u_k, u_shadow, u_tint;
 uniform vec2 u_key, u_sh;
 uniform float u_keyC;
 uniform vec4 u_refl;
+uniform vec4 u_lx, u_ly, u_ls;
 varying vec2 v_px;
 
 float maxabs(vec3 a) { a = abs(a); return max(a.r, max(a.g, a.b)); }
@@ -1282,21 +1306,31 @@ float ground(float x) {
 }
 vec3 gmix(vec3 a, vec3 b, float s) { return sqrt(a * a * (1. - s) + b * b * s); }
 float keyM(vec3 m) { return smoothstep(.00784, .0549, maxabs(m - u_k)); }
+// the light of the four lamps on what is round them: a bright heart and a wide breath, white in front, red behind
+vec3 lit(vec3 c, vec2 p) {
+  if (dot(u_ls, vec4(1.)) < .004) return c;
+  vec4 x = p.x - u_lx, y = (p.y - u_ly) * 1.2, r = x * x + y * y;
+  vec4 g = u_ls * (exp(-r * vec4(.0022, .0022, .0036, .0036)) * vec4(.26, .26, .20, .20) + exp(-r * vec4(.0003, .0003, .0005, .0005)) * vec4(.11, .11, .10, .10));
+  return c + (1. - c) * (vec3(.82, .91, 1.) * (g.x + g.y) + vec3(1., .10, .07) * (g.z + g.w));
+}
 
 void main() {
   vec2 p = (v_px - vec2(u_dolly.y + u_dolly.w, u_dolly.z)) / u_dolly.x + u_dolly.yz;
   vec3 f = mix(texture2D(u_a, uvIn(u_ba, p)).rgb, texture2D(u_b, uvIn(u_bb, p)).rgb, u_t);
   float a = smoothstep(u_key.x, u_key.y, maxabs(f - u_k) - u_keyC * smoothstep(.04, .063, f.b - f.r));
   a *= step(u_box.x, p.x) * step(p.x, u_box.z) * step(u_box.y, p.y) * step(p.y, u_box.w);
-  if (a * u_shown > .999) { gl_FragColor = vec4(f, 1.); return; }
+  if (a * u_shown > .999) { gl_FragColor = vec4(lit(f, p), 1.); return; }
 
   vec3 c = texture2D(u_wall, (v_px - u_rect.xy) / u_rect.zw).rgb;
   float gy = ground(p.x), d = p.y - gy;
   if (d > -58. && u_shown > .004) {
     float span = clamp((p.x - u_hx.x + 2.) / 24., 0., 1.) * clamp((u_hx.w - 8. - p.x) / 24., 0., 1.);
-    float s = ((1. - smoothstep(-6., 12., d)) * u_sh.x + (1. - smoothstep(-22., 36., d)) * u_sh.y) * span * smoothstep(-58., -40., d);
-    vec2 e = (p - u_spot.xy - vec2(0., 2.)) / vec2(42., 7.); s += exp(-.5 * dot(e, e)) * .85;
-    e = (p - u_spot.zw - vec2(0., 2.)) / vec2(28., 5.); s += exp(-.5 * dot(e, e)) * .75;
+    // (over the ground line it is there for the body to stand in front of: at its two ends the body is not that tall, and up to 2.0.0-beta.14 it stood in the air beside the nose)
+    float up = 14. + 44. * clamp((p.x - u_hx.x - 2.) / 14., 0., 1.) * clamp((u_hx.w - 8. - p.x) / 14., 0., 1.);
+    float s = ((1. - smoothstep(-6., 12., d)) * u_sh.x + (1. - smoothstep(-22., 36., d)) * u_sh.y) * span * smoothstep(-up, -.65 * up, d);
+    // (and darkest under the tyres)
+    vec4 ex = (p.x - u_wx) / 32., ey = (p.y - 2. - u_wy) / 6.;
+    s += .8 * dot(u_ws, exp(-.5 * (ex * ex + ey * ey)));
     c = gmix(c, u_shadow, clamp(s, 0., 1.) * u_shown);
     if (d > 0.) {
       float fade = clamp((512. - v_px.y) / 26., 0., 1.); fade = fade * fade * (3. - 2. * fade);
@@ -1317,7 +1351,7 @@ void main() {
       }
     }
   }
-  gl_FragColor = vec4(mix(c, f, a * u_shown), 1.);
+  gl_FragColor = vec4(lit(mix(c, f, a * u_shown), p), 1.);
 }"""
     }
 }

@@ -1,10 +1,12 @@
 # Runs the car baker (debug build of the app) on the emulator and pulls the frames.
-#   bake.ps1 -Out D:\k2501-work\car3d\bakeN -Params "frames=90`nss=2`nonly=0,45" [-Install] [-PushMesh]
+#   bake.ps1 -Out D:\k2501-work\car3d\bakeN -Params "frames=90`nss=2`nonly=0,45" [-Light night|day] [-Install] [-PushMesh]
+# -Light: the room and the lamps of that theme (light/*.glsl). Without it the studio of before 2.0.0-beta.15.
 param(
     [Parameter(Mandatory = $true)][string]$Out,
     [string]$Params = "frames=90`nss=4",
     [string]$In = "D:\k2501-work\car3d\out",
     [string]$Serial = "emulator-5570",
+    [ValidateSet("", "night", "day")][string]$Light = "",
     [switch]$Install,
     [switch]$PushMesh
 )
@@ -19,6 +21,11 @@ if ($Install) {
 $files = @("basecolor.jpg", "rm.png", "params.txt")
 if ($PushMesh) { $files += "mesh.bin" }
 foreach ($f in $files) { & $adb -s $Serial push (Join-Path $In $f) "$remote/$f" 2>&1 | Out-Null }
+& $adb -s $Serial shell "rm -f $remote/env.glsl $remote/lamps.glsl" | Out-Null
+if ($Light) {
+    & $adb -s $Serial push (Join-Path $PSScriptRoot "light\$Light.glsl") "$remote/env.glsl" 2>&1 | Out-Null
+    & $adb -s $Serial push (Join-Path $PSScriptRoot "light\lamps.glsl") "$remote/lamps.glsl" 2>&1 | Out-Null
+}
 & $adb -s $Serial shell "am force-stop com.abdllh.aura; am start -n com.abdllh.aura/.debug.CarBakerActivity" | Out-Null
 $t0 = Get-Date
 $deadline = $t0.AddMinutes(30)

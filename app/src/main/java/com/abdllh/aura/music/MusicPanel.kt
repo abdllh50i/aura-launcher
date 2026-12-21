@@ -96,8 +96,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
 
     override val root = FrameLayout(this)
     private lateinit var content: FrameLayout
-    private lateinit var wash: ImageView
-    private lateinit var washOld: ImageView
+    private lateinit var field: SongField
     private lateinit var room: View
     /** The cover and its shadow, at section 6's rect: all that moves between the layouts is its transform ([poseCover]). */
     private lateinit var coverGroup: FrameLayout
@@ -304,6 +303,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         progressTick.run()
         (if (lyricsFull) lyricsBig else lyricsView).settle()
         root.visibility = View.VISIBLE
+        field.awake = true
     }
 
     /**
@@ -317,6 +317,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         PhoneLink.removeListener(phoneListener)
         MediaMonitor.unobserve(appListener)
         root.removeCallbacks(progressTick)
+        field.awake = false
         // (listening for the lyrics' timing is the screen's: it stops with it, and starts again when it comes back)
         if (Lyrics.onTimed === timedListener) Lyrics.onTimed = null
         if (LyricsSync.onStatus === syncStatus) LyricsSync.onStatus = null
@@ -1558,6 +1559,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
     private fun playState(playing: Boolean, on: Boolean) {
         sides { it.play.setPlaying(playing) }
         fullPlay.setPlaying(playing)
+        field.playing = playing
         // (no song: the grey cover stands at its full size, nothing is paused)
         breathe(playing || noSong)
         setTransport(on)
@@ -1733,31 +1735,14 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         }
     }
 
-    // ---- the wash: one small opaque bitmap stretched over the panel
+    // ---- what the screen stands in: the cover's colours, adrift ([SongField])
     private var washNow: Backdrop.Wash? = null
 
     private fun applyWash(w: Backdrop.Wash, animate: Boolean) {
         val had = washNow != null
         washNow = w
         lyrics { it.wordColours(w.wordPill, w.wordPillInk) }
-        wash.animate().cancel()
-        if (!animate || !had) {
-            wash.alpha = 1f
-            wash.setImageBitmap(w.panel)
-            wash.background = null
-            washOld.setImageDrawable(null)
-            washOld.visibility = View.INVISIBLE
-            return
-        }
-        // the new one over the old one (both opaque: the old one needs no fading of its own)
-        washOld.setImageDrawable(wash.drawable)
-        washOld.visibility = View.VISIBLE
-        wash.setImageBitmap(w.panel)
-        wash.alpha = 0f
-        wash.animate().alpha(1f).setStartDelay(0).setDuration(Tokens2.MS_coverWash).setInterpolator(Motion.MOVE).withEndAction {
-            washOld.setImageDrawable(null)
-            washOld.visibility = View.INVISIBLE
-        }.start()
+        field.show(w.look, animate && had)
     }
 
     private var emptyShown: Boolean? = null
@@ -2107,11 +2092,8 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
 
     // ------------------------------------------------------------------------------------------ the views, at the spec's pixels
     private fun buildUi() {
-        // (the bottom of the room: until the first wash lands, and the window has no background)
-        washOld = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY; visibility = View.INVISIBLE }
-        wash = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_XY }.look { if (washNow == null) setBackgroundColor(Palette.bg) }
-        root.addView(washOld, at(0, 0, 1024, 600))
-        root.addView(wash, at(0, 0, 1024, 600))
+        field = SongField(this).look { if (washNow == null) invalidate() }
+        root.addView(field, at(0, 0, 1024, 600))
         room = lateImage("room").apply { visibility = View.INVISIBLE; alpha = 0f }
         root.addView(room, at(0, 0, 1024, 600))
         content = FrameLayout(this)

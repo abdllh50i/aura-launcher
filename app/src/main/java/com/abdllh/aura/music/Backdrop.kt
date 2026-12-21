@@ -25,84 +25,34 @@ import com.abdllh.aura.ui.Tokens2
 import java.util.concurrent.Executors
 
 /**
- * What a cover gives the design: its colour, its washes and its rounded copies, once per song on one worker, nothing per frame (SPEC.md section 4, "Song colour, on the unit").
- * Until 1.12 the backdrop was four full-screen layers filled on every frame; now it is one small picture, [W] texels across, that the panel stretches: one opaque fill a frame, two while
- * a new cover crossfades in.
+ * What a cover gives the design: its colour, the lights the music screen stands in ([SongField]), Home's card in the same colours, and its rounded copies, once per song on one worker, nothing per
+ * frame (SPEC.md section 4, "Song colour, on the unit").
  */
 internal object Backdrop {
-    /** Texels across; the height follows the screen's shape. Upscaled with filtering, a blurred picture stays smooth. */
-    private const val W = 48
-
     /** The theme as it was when the look was asked for (read on the main thread; the work runs on another). */
-    class Theme(val dark: Boolean, val bg: Int, val card: Int, val accent: Int, val accentFg: Int, val aspect: Float)
+    class Theme(val dark: Boolean, val bg: Int, val card: Int, val accent: Int, val accentFg: Int)
 
     private val worker = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
 
-    /** The whole cover at 12 × 12, unblurred, for its colour (the backdrop shows only its middle band). */
+    /** The whole cover at 12 × 12, for its colours: halved step by step, as one bilinear step from 600 px samples a few scattered pixels and drops the rest. */
     private fun swatch(cover: Bitmap): IntArray {
-        val s = Bitmap.createScaledBitmap(cover, 12, 12, true)
-        val p = IntArray(144)
-        s.getPixels(p, 0, 12, 0, 0, 12, 12)
+        val n = FieldMath.SIDE
+        var b = cover
+        while (minOf(b.width, b.height) >= n * 2) {
+            val next = Bitmap.createScaledBitmap(b, (b.width / 2).coerceAtLeast(n), (b.height / 2).coerceAtLeast(n), true)
+            if (b !== cover) b.recycle()
+            b = next
+        }
+        val s = Bitmap.createScaledBitmap(b, n, n, true)
+        if (b !== cover && b !== s) b.recycle()
+        val p = IntArray(n * n)
+        s.getPixels(p, 0, n, 0, 0, n, n)
         if (s !== cover) s.recycle()
         return p
     }
 
-    private fun height(aspect: Float) = (W / aspect).toInt().coerceIn(8, W)
-
-    /** The cover cut to the screen's shape (its middle band, as a centre crop shows it), [W] across, blurred. */
-    private fun small(cover: Bitmap, aspect: Float): IntArray {
-        var b = cover
-        val h = height(aspect)
-        // the band: as wide as the cover, as tall as the screen's shape allows (or the other way for a wide cover)
-        val bw: Int; val bh: Int
-        if (b.width / b.height.toFloat() < aspect) { bw = b.width; bh = (b.width / aspect).toInt().coerceAtLeast(1) }
-        else { bh = b.height; bw = (b.height * aspect).toInt().coerceAtLeast(1) }
-        val src = Rect((b.width - bw) / 2, (b.height - bh) / 2, (b.width + bw) / 2, (b.height + bh) / 2)
-        // halved step by step: one bilinear step from 600 px to 48 samples a few scattered pixels and drops the rest
-        var w = bw
-        while (w / 2 >= W * 2) {
-            val next = Bitmap.createBitmap(w / 2, ((w / 2) / aspect).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
-            Canvas(next).drawBitmap(b, src, Rect(0, 0, next.width, next.height), FILTER)
-            if (b !== cover) b.recycle()
-            b = next
-            src.set(0, 0, next.width, next.height)
-            w = next.width
-        }
-        val out = Bitmap.createBitmap(W, h, Bitmap.Config.ARGB_8888)
-        Canvas(out).drawBitmap(b, src, Rect(0, 0, W, h), FILTER)
-        if (b !== cover) b.recycle()
-        val p = IntArray(W * h)
-        out.getPixels(p, 0, W, 0, 0, W, h)
-        out.recycle()
-        // three box passes each way come close to a gaussian (about 2.5 texels: some 50 px on the screen)
-        repeat(3) { boxBlur(p, W, h, 2) }
-        return p
-    }
-
     private val FILTER = Paint(Paint.FILTER_BITMAP_FLAG)
-
-    /** One horizontal and one vertical box pass of [r] texels, edges clamped. */
-    private fun boxBlur(p: IntArray, w: Int, h: Int, r: Int) {
-        val tmp = IntArray(p.size)
-        val n = 2 * r + 1
-        for (y in 0 until h) for (x in 0 until w) {
-            var a = 0; var rr = 0; var g = 0; var bb = 0
-            for (k in -r..r) {
-                val c = p[y * w + (x + k).coerceIn(0, w - 1)]
-                a += c ushr 24; rr += (c shr 16) and 0xFF; g += (c shr 8) and 0xFF; bb += c and 0xFF
-            }
-            tmp[y * w + x] = ((a / n) shl 24) or ((rr / n) shl 16) or ((g / n) shl 8) or (bb / n)
-        }
-        for (y in 0 until h) for (x in 0 until w) {
-            var a = 0; var rr = 0; var g = 0; var bb = 0
-            for (k in -r..r) {
-                val c = tmp[(y + k).coerceIn(0, h - 1) * w + x]
-                a += c ushr 24; rr += (c shr 16) and 0xFF; g += (c shr 8) and 0xFF; bb += c and 0xFF
-            }
-            p[y * w + x] = ((a / n) shl 24) or ((rr / n) shl 16) or ((g / n) shl 8) or (bb / n)
-        }
-    }
 
     /**
      * The cover's most striking colour (pixels grouped by hue, each weighted by how saturated and bright it is; the
@@ -142,25 +92,16 @@ internal object Backdrop {
     // ------------------------------------------------------------------------------------------ the song's colour in 2.0
     /**
      * What a song gives the design (SPEC.md section 4, "Song colour, on the unit"), once per song on the single worker, nothing per
-     * frame. [panel]: the Music panel's background, one 48 x 28 opaque bitmap to stretch with FILTER on to 1024 x 600. [widget]:
-     * Home's widget, card, edge and shadow in one bitmap, to show in a plain ImageView at the card's rect grown
-     * by [CARD_MARGIN]; no clip. [fill]: the song's colour as a fill. [wordPill] and [wordPillInk]: the current word's pill.
+     * frame. [look]: the lights the Music panel stands in ([SongField]). [widget]: Home's widget, card, edge and shadow in one bitmap,
+     * to show in a plain ImageView at the card's rect grown by [CARD_MARGIN]; no clip. [fill]: the song's colour as a fill. [wordPill]
+     * and [wordPillInk]: the current word's pill.
      */
-    class Wash(val night: Boolean, val fill: Int, val wordPill: Int, val wordPillInk: Int, val panel: Bitmap, val widget: Bitmap?)
+    class Wash(val night: Boolean, val fill: Int, val wordPill: Int, val wordPillInk: Int, val look: FieldMath.Look, val widget: Bitmap?)
 
     /** The margin of [Wash.widget] round the card: `wash-*` of the design. */
     const val CARD_MARGIN = 30
     private const val WASH_W = 364
     private const val WIDGET_H = 184
-    private const val ASPECT = 1024f / 600f
-
-    /** Stops of the sea cover, each keeping its saturation and value and taking its hue from the song's fill. */
-    private val NIGHT_STOPS = floatArrayOf(0f, .45f, .8f, 1f)
-    private val NIGHT_RGB = intArrayOf(Color.rgb(5, 13, 24), Color.rgb(7, 28, 44), Color.rgb(9, 50, 72), Color.rgb(12, 64, 88))
-    private val DAY_STOPS = floatArrayOf(0f, .6f, 1f)
-    private val DAY_RGB = intArrayOf(Color.WHITE, Color.rgb(240, 248, 252), Color.rgb(219, 238, 248))
-    /** A song with no cover: its luminance is a constant, so only the vignette gives it shape. */
-    private const val NO_COVER_W = .52f
 
     /** [wash] off the main thread, then [done] on it. */
     fun washAsync(ctx: Context, cover: Bitmap?, night: Boolean, done: (Wash) -> Unit) {
@@ -195,76 +136,29 @@ internal object Backdrop {
     /** On the worker. Never throws for a bad cover: a song with no readable cover has the no-cover wash. */
     fun wash(ctx: Context, cover: Bitmap?, night: Boolean): Wash {
         val c = if (night) Tokens2.NIGHT else Tokens2.DAY
-        val t = Theme(night, c.bg, c.cardFlat, c.accent, c.accentInk, ASPECT)
+        val t = Theme(night, c.bg, c.cardFlat, c.accent, c.accentInk)
         val readable = try {
             cover?.let { if (Build.VERSION.SDK_INT >= 26 && it.config == Bitmap.Config.HARDWARE) it.copy(Bitmap.Config.ARGB_8888, false) else it }
         } catch (_: Throwable) { null }
-        val px = try { readable?.let { small(it, ASPECT) } } catch (_: Throwable) { null }
-        val fill = try { readable?.let { colours(swatch(it), t).first } } catch (_: Throwable) { null } ?: c.accent
-        val h = height(ASPECT)
-        // the luminance, normalised to 0..1
-        val lum = FloatArray(W * h)
-        if (px == null) lum.fill(NO_COVER_W)
-        else {
-            var lo = 1f
-            var hi = 0f
-            for (i in lum.indices) {
-                val p = px[i]
-                val l = (0.299f * ((p shr 16) and 0xFF) + 0.587f * ((p shr 8) and 0xFF) + 0.114f * (p and 0xFF)) / 255f
-                lum[i] = l
-                if (l < lo) lo = l
-                if (l > hi) hi = l
-            }
-            val span = (hi - lo).coerceAtLeast(0.001f)
-            for (i in lum.indices) lum[i] = (lum[i] - lo) / span
-        }
+        val px = try { readable?.let { swatch(it) } } catch (_: Throwable) { null }
+        val fill = try { px?.let { colours(it, t).first } } catch (_: Throwable) { null } ?: c.accent
+        val look = FieldMath.look(px ?: FieldMath.NO_COVER, night)
+        // Home's card: the same lights, still, and nearly bare: they were toned to be read on
+        val still = IntArray(FieldMath.W * FieldMath.H)
+        FieldMath.draw(look, 0f, still)
+        val widget = try {
+            card(ctx, "widget", WIDGET_H, Bitmap.createBitmap(still, FieldMath.W, FieldMath.H, Bitmap.Config.ARGB_8888), if (night) Color.BLACK else Color.WHITE, 0f, if (night) .22f else .30f, night)
+        } catch (_: Throwable) { null }
         val hsv = FloatArray(3)
         Color.colorToHSV(fill, hsv)
         val hue = hsv[0]
-        val stops = if (night) NIGHT_STOPS else DAY_STOPS
-        val rgb = (if (night) NIGHT_RGB else DAY_RGB).map { rehue(it, hue) }.toIntArray()
-        val out = IntArray(W * h)
-        for (y in 0 until h) {
-            val yy = y / h.toFloat()
-            for (x in 0 until W) {
-                val xx = x / W.toFloat()
-                var o = ramp(stops, rgb, (lum[y * W + x] * .9f).coerceIn(0f, 1f))
-                if (night) {
-                    val v = 1f - .38f * ((xx - .55f) * (xx - .55f) * 2.2f + (yy - .42f) * (yy - .42f) * 2.6f)
-                    o = Color.rgb((Color.red(o) * v).toInt(), (Color.green(o) * v).toInt(), (Color.blue(o) * v).toInt())
-                }
-                out[y * W + x] = o
-            }
-        }
-        val panel = Bitmap.createBitmap(out, W, h, Bitmap.Config.ARGB_8888)
-        val coverWash = if (px != null) Bitmap.createBitmap(px, W, h, Bitmap.Config.ARGB_8888) else panel
-        // (the fill's hue at full strength: the design's veil is the sea cover's (5,30,46), which is that mixed 82 % to black; from the fill itself,
-        // whose saturation and value are held down so that it works as a fill, the card came out grey)
-        val black = Palette.mix(Color.HSVToColor(floatArrayOf(hue, .89f, 1f)), Color.BLACK, .82f)
-        val widget = try {
-            if (night) card(ctx, "widget", WIDGET_H, coverWash, black, .68f, .82f, true) else card(ctx, "widget", WIDGET_H, coverWash, Color.WHITE, .80f, .86f, false)
-        } catch (_: Throwable) { null }
         // (the song's hue at the saturation and value of what the sea cover gives, wordPill: from the fill itself the pill was duller than
         // the design's, because the fill's value is held down so that it can be a fill. Then as far as it takes to read.)
         hsv[0] = hue
         hsv[1] = if (night) .55f else .89f
         hsv[2] = if (night) .96f else .525f
         val pill = Palette.reach(Color.HSVToColor(hsv), c.wordPillInk, 4.5, night)
-        return Wash(night, fill, if (px == null) c.wordPill else pill, c.wordPillInk, panel, widget)
-    }
-
-    private fun rehue(c: Int, hue: Float): Int {
-        val hsv = FloatArray(3)
-        Color.colorToHSV(c, hsv)
-        hsv[0] = hue
-        return Color.HSVToColor(hsv)
-    }
-
-    private fun ramp(stops: FloatArray, rgb: IntArray, t: Float): Int {
-        var i = 1
-        while (i < stops.lastIndex && t > stops[i]) i++
-        val k = ((t - stops[i - 1]) / (stops[i] - stops[i - 1])).coerceIn(0f, 1f)
-        return Palette.mix(rgb[i - 1], rgb[i], k)
+        return Wash(night, fill, if (px == null) c.wordPill else pill, c.wordPillInk, look, widget)
     }
 
     /**

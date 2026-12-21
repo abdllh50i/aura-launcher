@@ -106,7 +106,7 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
     /** Panel [name] came to the top: the mark, the song's card and the strip's faces follow it. */
     internal fun show(name: String, animate: Boolean) {
         panel = name
-        row.mark(name)
+        row.mark(name, animate)
         val showClock = name != Screens.HOME
         strip.time.fade(showClock, animate)
         strip.prayer.fade(showClock, animate)

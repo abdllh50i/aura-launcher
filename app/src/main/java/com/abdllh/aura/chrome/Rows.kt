@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.RectF
 import android.graphics.drawable.Drawable
 import android.view.Gravity
 import android.view.MotionEvent
@@ -22,6 +21,7 @@ import com.abdllh.aura.ui.Palette
 import com.abdllh.aura.ui.PlayPauseView
 import com.abdllh.aura.ui.PressGesture
 import com.abdllh.aura.ui.Recolours
+import com.abdllh.aura.ui.Spring
 import com.abdllh.aura.ui.Surface
 import com.abdllh.aura.ui.SurfaceCard
 import com.abdllh.aura.ui.Surfaces
@@ -37,21 +37,25 @@ import com.abdllh.aura.ui.surfaceImage
 
 /**
  * The one bottom row, y 492..600 in its parent, the same pixels on every screen: two capsules and six colour tiles, nearest the driver first ([Asked.ORDER_NEAREST]), their cells filling the capsule
- * ([ChromeRules.tileX]). Bitmaps only, which [Look][com.abdllh.aura.ui.Look] swaps for the other theme's. Nothing here moves when the screen changes: the tile of the screen he is on gets a short bar ([mark]).
+ * ([ChromeRules.tileX]). Bitmaps only, which [Look][com.abdllh.aura.ui.Look] swaps for the other theme's. Only the short bar under the tile of the screen he is on moves when the screen changes ([mark]).
  * The volume and the mic lie over the left capsule ([VolumeCluster], [VoiceButton]). Its own group has no layer, and a touch on its blank parts under y 516 stops here: it is not meant for the map under it.
  */
 internal class Row(ctx: Context, open: (String) -> Unit) : FrameLayout(ctx) {
     private val tiles = Asked.ORDER_NEAREST.map { panel -> Tile(ctx, panel).apply { setOnClickListener { open(panel) } } }
+    private val bar = Mark(ctx)
 
     init {
         addView(ctx.surfaceImage("cap-left"), at(-12, 0, 320, 128))
         addView(ctx.surfaceImage("cap-dock"), at(264, 0, 772, 128))
+        addView(bar, at(0, SOLID + Mark.Y, 1024, Mark.H))
         for ((i, t) in tiles.withIndex()) addView(t, at(ChromeRules.tileX(i) - Tile.W / 2, SOLID, Tile.W, 84))
     }
 
     /** The screen he is on: its tile is marked, and a press on it does nothing. A panel with no tile: none. */
-    fun mark(panel: String) {
+    fun mark(panel: String, animate: Boolean) {
         for (t in tiles) t.current = t.panel == panel
+        val i = tiles.indexOfFirst { it.panel == panel }
+        bar.goTo(if (i < 0) null else ChromeRules.tileX(i).toFloat(), animate)
     }
 
     override fun hasOverlappingRendering() = false
@@ -66,7 +70,7 @@ internal class Row(ctx: Context, open: (String) -> Unit) : FrameLayout(ctx) {
 
 /**
  * A tile of the row: 60 x 60, its bitmap and white glyph, in a hit as wide as its cell with the row's centre at its own centre line. One view with no children, drawn in one go, so its alpha needs no layer.
- * [current]: the short bar in `ink` under it, in the 6 px between the tile and the capsule's edge.
+ * [current]: the screen he is on is this one's, and a touch does nothing.
  */
 internal class Tile(ctx: Context, val panel: String) : View(ctx), Recolours {
     private val art: Bitmap? = Surfaces.res(ctx, when (panel) {
@@ -86,7 +90,6 @@ internal class Tile(ctx: Context, val panel: String) : View(ctx), Recolours {
         else -> null // (the map has its art)
     }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-    private val bar = RectF(W / 2f - MARK_W / 2f, MARK_TOP, W / 2f + MARK_W / 2f, MARK_TOP + MARK_H)
     private val gesture = PressGesture(this, PressGesture.ICON)
 
     var current = false
@@ -97,7 +100,6 @@ internal class Tile(ctx: Context, val panel: String) : View(ctx), Recolours {
                 gesture.reset() // (the press that brought him here, if the finger is still on it)
                 isPressed = false
             }
-            invalidate()
         }
 
     init {
@@ -122,10 +124,6 @@ internal class Tile(ctx: Context, val panel: String) : View(ctx), Recolours {
     override fun onDraw(c: Canvas) {
         art?.let { c.drawBitmap(it, (W - ART) / 2f, 10f, paint) }
         glyph?.draw(c)
-        if (current) {
-            paint.color = Palette.ink
-            c.drawRoundRect(bar, MARK_H / 2f, MARK_H / 2f, paint)
-        }
     }
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
@@ -148,10 +146,57 @@ internal class Tile(ctx: Context, val panel: String) : View(ctx), Recolours {
         private const val ART = 60
         /** The row's centre line, y 556, in a view from y 516. */
         private const val CY = 40f
-        private const val MARK_W = 20f
-        private const val MARK_H = 3f
-        /** y 587: 1 px under the tile, 2 above the capsule's edge. */
-        private const val MARK_TOP = 71f
+    }
+}
+
+/**
+ * The short bar in `ink` under the tile of the screen he is on, in the 6 px between the tile and the capsule's edge. One for the whole row: it goes from tile to tile with the screens, its front end ahead of
+ * its back end, so it stretches on the way and gathers under the new one. Nothing but its own strip of [H] px is drawn anew for it.
+ */
+internal class Mark(ctx: Context) : View(ctx), Recolours {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val left = Spring(0f, BACK, 1f, .05f) { invalidate() }
+    private val right = Spring(0f, BACK, 1f, .05f) { invalidate() }
+
+    init { visibility = INVISIBLE }
+
+    /** Under the tile whose centre is [x]: on its way there ([animate]), or there at once, as when it was not on the screen before. Null: gone. */
+    fun goTo(x: Float?, animate: Boolean) {
+        val was = isShown
+        visibility = if (x == null) INVISIBLE else VISIBLE
+        if (x == null) return
+        val l = x - W / 2
+        val r = x + W / 2
+        if (!was || !animate) { left.snapTo(l); right.snapTo(r); return }
+        val on = l > left.value
+        left.stiffness = if (on) BACK else FRONT
+        right.stiffness = if (on) FRONT else BACK
+        left.animateTo(l)
+        right.animateTo(r)
+    }
+
+    override fun onLook() = invalidate()
+
+    override fun hasOverlappingRendering() = false
+
+    override fun onDraw(c: Canvas) {
+        paint.color = Palette.ink
+        c.drawRoundRect(left.value, 0f, right.value, H.toFloat(), H / 2f, H / 2f, paint)
+    }
+
+    override fun onDetachedFromWindow() {
+        left.snapTo(left.target)
+        right.snapTo(right.target)
+        super.onDetachedFromWindow()
+    }
+
+    companion object {
+        /** From the row's solid part: y 587, 1 px under the tile and 2 above the capsule's edge. */
+        const val Y = 71
+        const val H = 3
+        private const val W = 20f
+        private const val FRONT = 760f
+        private const val BACK = 340f
     }
 }
 

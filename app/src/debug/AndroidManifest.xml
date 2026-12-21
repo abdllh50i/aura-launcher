@@ -14,6 +14,10 @@
         <receiver
             android:name=".debug.HomeProbe"
             android:exported="true" />
+        <!-- A phone's song with its cover and timed words, no phone needed: am broadcast -n com.abdllh.aura/.debug.MusicProbe (MusicProbe.kt) -->
+        <receiver
+            android:name=".debug.MusicProbe"
+            android:exported="true" />
         <!-- The system's own sound heard for a while (SysCaptureProbe.kt): am broadcast -n com.abdllh.aura/.debug.SysCaptureProbe -->
         <receiver
             android:name=".debug.SysCaptureProbe"

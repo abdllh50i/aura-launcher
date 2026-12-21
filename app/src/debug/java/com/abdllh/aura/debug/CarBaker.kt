@@ -124,7 +124,10 @@ class CarBaker(private val dir: File, private val log: (String) -> Unit) {
         log("camera distance ${"%.1f".format(dist)}, ${w}x$h")
 
         // ---- programs
-        val carProg = program(VS_CAR, fsCar(nDir, pi("spec", 48)))
+        // (another light and its lamps, for a bake of its own: env.glsl and lamps.glsl beside the mesh, tools/car3d has them; without them the studio and no lamp is lit)
+        val env = File(dir, "env.glsl").takeIf { it.exists() && params["look"] != "studio" }?.readText() ?: ENV
+        val lamps = File(dir, "lamps.glsl").takeIf { it.exists() && params["look"] != "studio" }?.readText() ?: LAMPS_OFF
+        val carProg = program(VS_CAR, fsCar(nDir, pi("spec", 48), env, lamps))
         val floorProg = program(VS_FLOOR, FS_FLOOR)
         val xi = FloatArray(pi("spec", 48) * 2)
         for (i in 0 until xi.size / 2) {
@@ -169,7 +172,7 @@ class CarBaker(private val dir: File, private val log: (String) -> Unit) {
             glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pixels)
             val err = glGetError()
             check(err == GL_NO_ERROR) { "GL error $err on frame $f" }
-            savePng(pixels, w, h, File(outDir, "frame_%03d.png".format(f)))
+            savePng(pixels, w, h, File(outDir, "frame_%03d.png".format(java.util.Locale.ROOT, f)))
             log("frame ${f + 1}/$frames (yaw ${"%.1f".format(yaw)})")
         }
     }
@@ -370,6 +373,9 @@ class CarBaker(private val dir: File, private val log: (String) -> Unit) {
         glUniform1f(glGetUniformLocation(prog, "uExposure"), pf("exposure", 1.0f))
         glUniform1f(glGetUniformLocation(prog, "uClearcoat"), pf("clearcoat", 1.0f))
         glUniform1f(glGetUniformLocation(prog, "uEnvScale"), pf("env", 1.0f))
+        // (1: the paint's own colour with no light on it, for the stage's masks)
+        glUniform1f(glGetUniformLocation(prog, "uFlat"), if (params["pass"] == "base") 1f else 0f)
+        glUniform1f(glGetUniformLocation(prog, "uLamps"), pf("lamps", 1.0f))
         glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, base)
         glUniform1i(glGetUniformLocation(prog, "uBase"), 1)
         glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, rm)
@@ -580,14 +586,18 @@ $body
   }
 """
 
-        private fun fsCar(n: Int, ns: Int) = """
+        /** What shines by itself at [p] of the car, over the light on it: nothing. */
+        private const val LAMPS_OFF = "vec3 lampLight(vec3 p, vec3 n, vec3 base) { return vec3(0.0); }\nvoid surfaceFix(vec3 p, mat3 rot, inout vec3 base, inout vec2 rm, inout vec3 N) { }"
+
+        private fun fsCar(n: Int, ns: Int, env: String, lamps: String) = """
 precision highp float;
 varying vec3 vW; varying vec3 vN; varying vec3 vLP; varying vec3 vLN; varying vec2 vUV;
 uniform sampler2D uAtlas; uniform sampler2D uBase; uniform sampler2D uRM;
 uniform vec3 uDir[$n]; uniform mat4 uDirVP[$n]; uniform mat3 uRot;
 uniform float uTiles; uniform float uTexel; uniform float uBias;
-uniform vec3 uCam; uniform vec2 uXi[$ns]; uniform float uExposure; uniform float uClearcoat;
-$ENV
+uniform vec3 uCam; uniform vec2 uXi[$ns]; uniform float uExposure; uniform float uClearcoat; uniform float uFlat; uniform float uLamps;
+$env
+$lamps
 $VIS
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
 vec3 ggx(vec2 xi, vec3 N, float a) {
@@ -605,7 +615,9 @@ void main() {
   vec3 LN = normalize(vLN);
   if (dot(uRot * LN, V) < 0.0) LN = -LN;
   vec3 base = pow(texture2D(uBase, vUV).rgb, vec3(2.2));
+  if (uFlat > 0.5) { gl_FragColor = vec4(texture2D(uBase, vUV).rgb, 1.0); return; }
   vec2 rmv = texture2D(uRM, vUV).rg;
+  surfaceFix(vLP, uRot, base, rmv, N);
   float rough = clamp(rmv.r, 0.05, 1.0);
   float metal = rmv.g;
   float NoV = max(dot(N, V), 1e-3);
@@ -643,6 +655,7 @@ ${visLoop(n, """
   vec3 cc = env(R) * Fcc * paint;
   float kd = 1.0 - metal;
   vec3 col = base * kd * diff + (spec + cc) * specOcc;
+  col += lampLight(vLP, LN, base) * uLamps / max(uExposure, 0.01);
   col = aces(col * uExposure);
   gl_FragColor = vec4(pow(col, vec3(1.0 / 2.2)), 1.0);
 }

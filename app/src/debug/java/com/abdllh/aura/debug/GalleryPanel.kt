@@ -246,7 +246,7 @@ class GalleryPanel(shell: HomeActivity) : Panel(shell, "gallery") {
 
     /** The real row, with [active] as the screen it is on. */
     private fun FrameLayout.dockRow(active: String) {
-        addView(Row(ctx) { }.apply { mark(active) }, at(0, Row.TOP, 1024, 600 - Row.TOP))
+        addView(Row(ctx) { }.apply { mark(active, false) }, at(0, Row.TOP, 1024, 600 - Row.TOP))
         addView(VolumeCluster(ctx).apply { hold(12, false) }, at(0, 516, 204, 84))
         addView(VoiceButton(ctx) { }, at(186, 502, VoiceButton.SIZE, VoiceButton.SIZE))
     }
@@ -633,12 +633,12 @@ class GalleryPanel(shell: HomeActivity) : Panel(shell, "gallery") {
 
     // ------------------------------------------------------------------------------------------ song colour
     private fun wash(s: FrameLayout) {
-        s.head("Backdrop, computed here in this theme: panel 48 x 28 stretched; widget; word pill", 12, 4)
+        s.head("Backdrop, computed here in this theme: the music screen's lights; widget; word pill", 12, 4)
         val names = listOf("sea", "dusk", "neon", "oud", null)
         for ((i, n) in names.withIndex()) {
             val b = n?.let { name -> ctx.assets.open("gallery/$name.jpg").use { BitmapFactory.decodeStream(it) } }
             val y = 36 + 112 * i
-            val panel = ImageView(ctx).apply { scaleType = ImageView.ScaleType.FIT_XY }
+            val panel = com.abdllh.aura.music.SongField(ctx)
             s.addView(panel, at(4, y, 180, 105))
             val widget = ImageView(ctx)
             if (i == 0) s.addView(widget, at(600, 36, 424, 242))
@@ -647,7 +647,7 @@ class GalleryPanel(shell: HomeActivity) : Panel(shell, "gallery") {
             val word = ctx.label(Type.chip, { Palette.ink }, gravity = Gravity.CENTER).apply { text = "توقفني" }
             s.addView(word, at(630, 318 + 44 * i, 180, 36))
             Backdrop.washAsync(ctx, b, Palette.dark) { w ->
-                panel.setImageBitmap(w.panel)
+                panel.show(w.look, false)
                 if (i == 0) widget.setImageBitmap(w.widget)
                 pill.background = GradientDrawable().apply { cornerRadius = 14f; setColor(w.wordPill) }
                 word.setTextColor(w.wordPillInk)
