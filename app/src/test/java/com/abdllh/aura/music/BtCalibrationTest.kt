@@ -98,17 +98,31 @@ class BtCalibrationTest {
 
     @Test
     fun whyASongWasOff() {
-        val c = BtCalibration::cause
+        fun v(cause: BtCalibration.Cause, own: Long, moved: Boolean, found: Long, dStart: Long, dNow: Long, lock: Boolean = true,
+              known: Boolean = true, bt: Boolean = true, words: Boolean = true, before: Long = 0L) {
+            val x = BtCalibration.verdict(found, lock, dStart, dNow, dNow != dStart, known, bt, words, before)
+            assertEquals(cause, x.cause)
+            assertEquals(own, x.offsetMs)
+            assertEquals(moved, x.moved)
+        }
         // heard with 350 set and found right 700 ms early: the delay became 1050, nothing is left for the song
-        assertEquals(BtCalibration.Cause.DELAY, c(-700L, 350L, 1_050L, true, true))
+        v(BtCalibration.Cause.DELAY, 0L, false, -700L, 350L, 1_050L)
+        v(BtCalibration.Cause.DELAY, 0L, false, -620L, 350L, 1_050L)
+        // (found right where it stood, and the delay changed by a little: the song goes with it)
+        v(BtCalibration.Cause.DELAY, 0L, false, -120L, 350L, 470L, lock = false)
         // the delay became 1050 and the song is still 900 ms off by itself
-        assertEquals(BtCalibration.Cause.BOTH, c(200L, 350L, 1_050L, true, true))
-        assertEquals(900L, BtCalibration.ownOffset(200L, 350L, 1_050L))
-        // the delay known and unchanged: the song's own
-        assertEquals(BtCalibration.Cause.LYRICS, c(600L, 1_050L, 1_050L, true, true))
-        // not known: no telling yet; and what is within a word's (a line's) own looseness is nothing
-        assertEquals(BtCalibration.Cause.UNSURE, c(600L, 350L, 350L, false, true))
-        assertEquals(BtCalibration.Cause.NONE, c(100L, 1_050L, 1_050L, true, true))
-        assertEquals(BtCalibration.Cause.NONE, c(200L, 1_050L, 1_050L, true, false))
+        v(BtCalibration.Cause.BOTH, 900L, true, 200L, 350L, 1_050L)
+        // the delay known and unchanged: the song's own; and with no Bluetooth in it at once
+        v(BtCalibration.Cause.LYRICS, 600L, true, 600L, 1_050L, 1_050L)
+        v(BtCalibration.Cause.LYRICS, 600L, true, 600L, 350L, 350L, known = false, bt = false)
+        // not known (or the clock is the module's): set, but not said whose fault it was
+        v(BtCalibration.Cause.UNSURE, 600L, true, 600L, 350L, 350L, known = false)
+        // what is within a word's (a line's) own looseness is nothing
+        v(BtCalibration.Cause.NONE, 0L, false, 120L, 1_050L, 1_050L)
+        v(BtCalibration.Cause.NONE, 0L, false, 210L, 1_050L, 1_050L, words = false)
+        // an offset kept before is wrong now: taken away, and the lyrics are not blamed for it
+        v(BtCalibration.Cause.UNSURE, 0L, true, 60L, 1_050L, 1_050L, before = 400L)
+        // found right where it stood: as it was
+        v(BtCalibration.Cause.NONE, 400L, false, 330L, 1_050L, 1_050L, lock = false, before = 400L)
     }
 }

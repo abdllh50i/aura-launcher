@@ -2,6 +2,7 @@ package com.abdllh.aura.music.autosync
 
 import com.abdllh.aura.music.Lyrics
 import com.abdllh.aura.music.LyricsAutoSyncMath
+import com.abdllh.aura.music.LyricsTimingEvidence
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -22,25 +23,6 @@ class AutoSyncParityTest {
     private fun fixture(name: String): Map<String, Any?> {
         val text = javaClass.classLoader!!.getResourceAsStream("autosync/$name")!!.readBytes().toString(Charsets.UTF_8)
         return MiniJson.parse(text) as Map<String, Any?>
-    }
-
-    /** fixtures.py's synth(): the same samples, the same LCG. */
-    private fun synth(seconds: Double = 4.0): ShortArray {
-        val n = (seconds * 16000).toInt()
-        var seed = 12345L
-        return ShortArray(n) { i ->
-            val t = i / 16000.0
-            var v = 0.04 * sin(2 * PI * 220.0 * t) + 0.03 * sin(2 * PI * 330.0 * t) + 0.02 * sin(2 * PI * 440.0 * t)
-            if (t >= 1.0 && t < 2.6) {
-                val u = t - 1.0
-                val ph = 2 * PI * (180.0 * u + 25.0 * u * u - 6.0 / (2 * PI * 5.5) * cos(2 * PI * 5.5 * u))
-                for (h in 1..8) v += 0.05 / h * sin(h * ph)
-            }
-            if (i % 8000 < 40) v += 0.3 * (1.0 - (i % 8000) / 40.0) * (if ((i / 8000) % 2 == 0) 1 else -1)
-            seed = (seed * 1103515245L + 12345L) and 0x7FFFFFFFL
-            v += 0.004 * ((seed.toDouble() / 0x7FFFFFFF) * 2.0 - 1.0)
-            Math.rint(v * 32767.0).coerceIn(-32768.0, 32767.0).toInt().toShort()
-        }
     }
 
     @Test
@@ -129,7 +111,87 @@ class AutoSyncParityTest {
         assertEquals(partials.size, checkedPartials)
     }
 
+    companion object {
+        /** fixtures.py's synth(): the same samples, the same LCG. */
+        fun synth(seconds: Double = 4.0): ShortArray {
+            val n = (seconds * 16000).toInt()
+            var seed = 12345L
+            return ShortArray(n) { i ->
+                val t = i / 16000.0
+                var v = 0.04 * sin(2 * PI * 220.0 * t) + 0.03 * sin(2 * PI * 330.0 * t) + 0.02 * sin(2 * PI * 440.0 * t)
+                if (t >= 1.0 && t < 2.6) {
+                    val u = t - 1.0
+                    val ph = 2 * PI * (180.0 * u + 25.0 * u * u - 6.0 / (2 * PI * 5.5) * cos(2 * PI * 5.5 * u))
+                    for (h in 1..8) v += 0.05 / h * sin(h * ph)
+                }
+                if (i % 8000 < 40) v += 0.3 * (1.0 - (i % 8000) / 40.0) * (if ((i / 8000) % 2 == 0) 1 else -1)
+                seed = (seed * 1103515245L + 12345L) and 0x7FFFFFFFL
+                v += 0.004 * ((seed.toDouble() / 0x7FFFFFFF) * 2.0 - 1.0)
+                Math.rint(v * 32767.0).coerceIn(-32768.0, 32767.0).toInt().toShort()
+            }
+        }
+    }
+
     @Test fun wordTimedLockMatches() = detectorMatches("detector-1.json")
     @Test fun lrcLockMatches() = detectorMatches("detector-2.json")
     @Test fun confirmedOffsetMatches() = detectorMatches("detector-3.json")
+}
+
+/**
+ * beta 15's rule against its numpy twin (tools/autosync/evidence.py): the four numbers of each frame on the same made-up
+ * signal, and on two renderings (a word-timed song, an LRC) the evidence of every lag, the chance and what is shown or
+ * kept after each 5 s. Numbers and masked words only.
+ */
+class EvidenceParityTest {
+    @Suppress("UNCHECKED_CAST")
+    private fun fixture(name: String) =
+        MiniJson.parse(javaClass.classLoader!!.getResourceAsStream("autosync/$name")!!.readBytes().toString(Charsets.UTF_8)) as Map<String, Any?>
+
+    @Test
+    @Suppress("UNCHECKED_CAST")
+    fun earsHearTheSame() {
+        val want = (fixture("ears.json")["rows"] as List<List<Number>>)
+        val pcm = AutoSyncParityTest.synth()
+        val got = ArrayList<DoubleArray>()
+        val ears = LyricsTimingEvidence.Ears()
+        var i = 0
+        while (i < pcm.size) { val n = minOf(640, pcm.size - i); ears.feed(pcm, i, n) { got.add(it.copyOf()) }; i += n }
+        assertEquals(want.size, got.size)
+        for (t in want.indices) for (c in 0 until LyricsTimingEvidence.PAIRS)
+            assertEquals("frame $t channel $c", want[t][c].toDouble(), got[t][c], 1e-3)
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    private fun songMatches(name: String, kinds: Set<String>) {
+        val fx = fixture(name)
+        fun longs(v: Any?) = (v as List<Number>?)?.let { a -> LongArray(a.size) { a[it].toLong() } }
+        val lines = (fx["lines"] as List<Map<String, Any?>>).map { l ->
+            Lyrics.Line((l["ms"] as Number).toLong(), l["text"] as String, longs(l["words"]), longs(l["ends"]), (l["endMs"] as Number?)?.toLong() ?: -1L)
+        }
+        val ev = LyricsTimingEvidence.Evidence(lines, LyricsAutoSyncMath.Params())
+        assertEquals(fx["kind"] == "words", ev.wordTimed)
+        val terms = if (ev.wordTimed) LyricsTimingEvidence.TERMS_WORDS else LyricsTimingEvidence.TERMS_LINES
+        val delay = (fx["delay"] as List<List<Number>>).map { LyricsTimingEvidence.Likely(it[0].toDouble(), it[1].toDouble(), it[2].toDouble()) }
+        val lp = LyricsTimingEvidence.Before(delay).logPrior(ev.half, ev.wordTimed, 0.0)
+        val chooser = LyricsTimingEvidence.Chooser(0.0, terms, LyricsTimingEvidence.posterior(DoubleArray(lp.size), lp, terms.window))
+        val seen = HashSet<String>()
+        val blocks = fx["blocks"] as List<Map<String, Any?>>
+        for ((k, e) in (fx["expect"] as List<Map<String, Any?>>).withIndex()) {
+            val f = (blocks[k]["f"] as List<List<Number>>).map { c -> DoubleArray(c.size) { c[it].toDouble() } }.toTypedArray()
+            ev.add(f, (blocks[k]["song0"] as Number).toDouble(), f[0].size, chooser.shown)
+            val score = ev.score()!!
+            for ((j, v) in (e["score"] as List<Number>).withIndex()) assertEquals("$name block $k lag ${j * 20}", v.toDouble(), score[j * 20], 1e-6 * max(1.0, abs(v.toDouble())))
+            val post = LyricsTimingEvidence.posterior(score, lp, terms.window)
+            assertEquals("$name block $k best", (e["best"] as Number).toDouble(), post.bestMs, 1e-3)
+            assertEquals("$name block $k chance", (e["chance"] as Number).toDouble(), post.best, 1e-6)
+            val (kind, why) = chooser.step(post, (k + 1) * 5.0)
+            assertEquals("$name block $k ($why)", e["kind"], kind.name.lowercase())
+            assertEquals("$name block $k shown", (e["shown"] as Number).toDouble(), chooser.shown, 1e-3)
+            seen.add(kind.name.lowercase())
+        }
+        assertTrue("$name: $seen", seen.containsAll(kinds))
+    }
+
+    @Test fun aWordTimedSongIsHeardTheSame() = songMatches("evidence-1.json", setOf("show", "lock"))
+    @Test fun anLrcIsHeardTheSame() = songMatches("evidence-2.json", setOf("show", "lock"))
 }

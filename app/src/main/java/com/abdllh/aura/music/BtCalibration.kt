@@ -37,12 +37,15 @@ object BtCalibration {
     private const val KEY_MEASURES = "measures"
     private const val KEY_LEGACY = "legacyD"
     private const val KEY_CHANGES = "changes"
+    private const val KEY_APART = "apart"
     /** The last songs' measures counted, and how old one may be. */
     const val KEEP = 12
     const val MAX_AGE_MS = 30L * 24 * 3600 * 1000
     /** The delay set and the delay believed are the same within this; a change smaller than [MIN_CHANGE_MS] is not made. */
     const val AGREE_MS = 150L
     const val MIN_CHANGE_MS = 80L
+    /** A song's old offset is told apart in words only when the delay it was found with was this far from the true one. */
+    const val TELL_MS = 200L
     /**
      * The chance about a delay for it to be set, and that of the one set for it to be [known]. About it: [SURE_MS] on both
      * sides, twice what one word-timed song leaves open (its words' own looseness and the listening's), so one is enough.
@@ -173,20 +176,30 @@ object BtCalibration {
     /** The part of a song's offset that is the lyrics' own is taken as nothing below this (an LRC is good to a quarter of a second). */
     fun ownLeast(words: Boolean): Long = if (words) 130L else 220L
 
+    /** What a decision leaves a song with: its own offset, as against the delay as it is now; whether that moves it; and why it was off. */
+    class Verdict(val offsetMs: Long, val moved: Boolean, val cause: Cause)
+
     /**
-     * Song's offset [mMs] was found right while the delay was [dStart]; the delay is [dNow] now ([known]: by what the
-     * songs told) and what is left of the offset is the lyrics' own: [ownOffset].
+     * A song was decided on: [found] is right as against the delay it was heard with ([dStart]), [lock]: which is not where
+     * it stood. The delay is [dNow] now ([set]: just set, by this very song), the song's own offset stands at [before] as
+     * against it. What is left of [found] once the delay is as it is now is the lyrics' own ([ownOffset]); for a Bluetooth
+     * song ([bt]) less than its lyrics' own looseness is nothing. The lyrics are said to be the cause only when that can be
+     * told: the delay is [known] by the songs heard and this one's clock is exact, or there is no Bluetooth in it.
      */
-    fun cause(mMs: Long, dStart: Long, dNow: Long, known: Boolean, words: Boolean): Cause {
-        val delay = abs(dNow - dStart) >= MIN_CHANGE_MS
-        val own = abs(ownOffset(mMs, dStart, dNow)) >= ownLeast(words)
-        return when {
-            delay && own -> Cause.BOTH
-            delay -> Cause.DELAY
-            !own -> Cause.NONE
-            known -> Cause.LYRICS
-            else -> Cause.UNSURE
+    fun verdict(found: Long, lock: Boolean, dStart: Long, dNow: Long, set: Boolean, known: Boolean, bt: Boolean, words: Boolean, before: Long): Verdict {
+        val left = ownOffset(found, dStart, dNow)
+        val next = when {
+            !lock && !set -> before
+            bt && abs(left) < ownLeast(words) -> 0L
+            else -> left.coerceIn(-15_000L, 15_000L)
         }
+        val moved = abs(next - before) >= 100L
+        return Verdict(next, moved, when {
+            set -> if (moved && next != 0L) Cause.BOTH else Cause.DELAY
+            !moved -> Cause.NONE
+            next != 0L && (known || !bt) -> Cause.LYRICS
+            else -> Cause.UNSURE
+        })
     }
 
     /** What is left of an offset [mMs] found with the delay at [dStart] once the delay is [dNow]. */
@@ -255,13 +268,26 @@ object BtCalibration {
         val b = beliefNow(c)
         val to = change(b, dNow, BtMusic.delaySource) ?: return null
         BtMusic.setDelayByEar(to)
-        val ch = try { JSONArray(prefs(c).getString(KEY_CHANGES, "[]")) } catch (_: Throwable) { JSONArray() }
+        val ch = list(c, KEY_CHANGES)
         ch.put(JSONObject().put("at", now).put("from", dNow).put("to", to).put("chance", Math.round(b.sure * 100)).put("songs", b.songs))
-        val keep = JSONArray()
-        for (i in maxOf(0, ch.length() - 8) until ch.length()) keep.put(ch.get(i))
-        prefs(c).edit().putString(KEY_CHANGES, keep.toString()).apply()
+        prefs(c).edit().putString(KEY_CHANGES, last(ch, 8).toString()).apply()
         return Applied(dNow, to)
     }
+
+    /**
+     * A song's kept offset [was] was taken apart ([SyncOrigin.split]): [own] of it is the lyrics' own, the rest was the
+     * delay's ([why]: what he was told; the last few, for the Screen check; [song]: a hash).
+     */
+    fun noteApart(c: Context, song: String, was: SyncOrigin.Origin, own: Long, why: Cause) {
+        val a = list(c, KEY_APART)
+        a.put(JSONObject().put("at", System.currentTimeMillis()).put("song", song).put("was", was.offsetMs)
+            .put("with", SyncOrigin.foundWith(was, legacyD(c))).put("own", own).put("delay", BtMusic.effectiveDelayMs)
+            .put("cause", why.name.lowercase()))
+        prefs(c).edit().putString(KEY_APART, last(a, 8).toString()).apply()
+    }
+
+    private fun list(c: Context, key: String) = try { JSONArray(prefs(c).getString(key, "[]")) } catch (_: Throwable) { JSONArray() }
+    private fun last(a: JSONArray, n: Int) = JSONArray().also { for (i in max(0, a.length() - n) until a.length()) it.put(a.get(i)) }
 
     /** The Screen check's part: the delay now and whose, the songs' measures, the estimate, and the changes made. */
     fun report(c: Context): JSONObject {
@@ -280,6 +306,8 @@ object BtCalibration {
                 .put("chanceOfSet", Math.round(b.chance(BtMusic.effectiveDelayMs) * 100)))
             .put("known", agrees(b, BtMusic.effectiveDelayMs))
             .put("measures", arr)
-            .put("changes", try { JSONArray(prefs(c).getString(KEY_CHANGES, "[]")) } catch (_: Throwable) { JSONArray() })
+            .put("changes", list(c, KEY_CHANGES))
+            // (beta 15: kept offsets taken apart into the delay's part and the lyrics' own)
+            .put("apart", list(c, KEY_APART))
     }
 }

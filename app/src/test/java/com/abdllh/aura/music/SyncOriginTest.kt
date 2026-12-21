@@ -151,6 +151,19 @@ class SampleHeardAtTest {
     }
 
     @Test
+    fun whyATakenApartSongHadBeenOff() {
+        fun why(o: SyncOrigin.Origin, dNow: Long) = SyncOrigin.whyApart(o, 850L, dNow, SyncOrigin.split(o, 850L, dNow, 130L)!!.offsetMs)
+        // its offset held the delay's error and its lyrics' own
+        assertEquals(BtCalibration.Cause.BOTH, why(auto(250L, 150L), 760L))
+        // the delay's only: he was told when the delay was set
+        assertEquals(BtCalibration.Cause.NONE, why(auto(-650L, 150L), 760L))
+        // its lyrics' own error had passed for the delay's
+        assertEquals(BtCalibration.Cause.LYRICS, why(auto(0L, SyncOrigin.BTD_FOLLOW, 1_360L, 1), 760L))
+        // the delay is only a little other than it was: the song goes with it without a word
+        assertEquals(BtCalibration.Cause.NONE, why(auto(400L, SyncOrigin.BTD_FOLLOW, 860L, 1), 760L))
+    }
+
+    @Test
     fun hisOwnAndNaghmsAreNeverTakenApart() {
         for (k in listOf(SyncOrigin.Kind.MANUAL, SyncOrigin.Kind.PHONE, SyncOrigin.Kind.CHECKED, SyncOrigin.Kind.LEGACY_AUTO, SyncOrigin.Kind.NONE))
             assertNull(SyncOrigin.split(SyncOrigin.Origin(k, -650L, 0, 1L, 150L, 150L), 850L, 760L, 130L))

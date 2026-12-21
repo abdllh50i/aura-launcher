@@ -546,7 +546,7 @@ object LyricsTimingEvidence {
 
     val TERMS_WORDS = Terms(window = 5, moveMs = 250.0, show = 0.65, gain = 0.35, steps = 3, leaveShow = 0.75, leaveGain = 0.5, leaveSteps = 4,
         moves = 4, showAfterS = 10.0, keep = 0.985, keepAfterS = 15.0, keepSteps = 3)
-    val TERMS_LINES = Terms(window = 7, moveMs = 300.0, show = 0.75, gain = 0.35, steps = 4, leaveShow = 0.85, leaveGain = 0.5, leaveSteps = 5,
+    val TERMS_LINES = Terms(window = 7, moveMs = 300.0, show = 0.75, gain = 0.65, steps = 6, leaveShow = 0.85, leaveGain = 0.65, leaveSteps = 7,
         moves = 4, keep = 0.99, keepAfterS = 20.0, keepSteps = 5)
 
     /** A quiet move: [heardS] seconds in, to [ms] (as against the delay at the listening's start), the chance [p] it had. */
