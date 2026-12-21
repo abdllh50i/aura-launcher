@@ -1473,7 +1473,8 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         }
         OnDeviceAudioSync.noteCause(s.key, v.cause, dAtStart, dNow, known, next)
         val msg = causeText(v.cause, dNow, next) ?: return
-        if (!v.moved) { Snack.show(this, msg, aboveDp = snackAbove); return }
+        // (nothing of the song's own to take back when it was the delay alone)
+        if (!v.moved || v.cause == BtCalibration.Cause.DELAY) { Snack.show(this, msg, aboveDp = snackAbove); return }
         Snack.show(this, msg, aboveDp = snackAbove, action = getString(R.string.music_auto_listen_undo)) {
             // (only while it is still this song with the timing just set: it shows again as it did before, and is his; the
             // delay, which is every song's, stays as it is, so what it was is kept in this song's offset)

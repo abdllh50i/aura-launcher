@@ -3660,3 +3660,89 @@ What changed:
 * The rule is pure (`BtCalibration.change`). Test: `hisCarsTwoSongsSetTheDelay`.
 
 What it should give: a song whose lyrics are right (Apple Music's word-timed ones) shows right from its start, and listening only confirms it. A move, with its half a minute to a minute, is left for lyrics that are themselves off. Not yet seen on the unit.
+
+## The offset as a chance, shown early, and why it was off (2.0.0-beta.15: `music/AutoSyncEvidence.kt`, `AutoSyncMath.kt`, `OnDeviceAudioSync.kt`, `BtCalibration.kt`, `SyncOrigin.kt`, `MusicPanel.kt`, `tools/autosync/evidence.py`, `worlds.py`)
+
+His words on beta.14: make the lateness more exact and faster, and let the unit know whether it comes from the Bluetooth delay, from the lyrics themselves or from both, and put that one right.
+
+What he feels is seconds of wrong lines, so that is the measure now: of the first 60 s of a song, the seconds in which the offset shown is more than 0.3 s off. Beside it: the songs shown at a wrong place for a while, and the offsets kept wrong.
+
+**What changed in the listening**
+
+* More is heard in a second (`LyricsTimingEvidence.Ears`): four numbers for each 20 ms instead of two. The singing voice and its rises were there. New are harmonics that appear, and the hiss of س ص ش ز ث ج, s, z, x and sh. The hiss is set against where those letters stand inside the timed words, so it counts for word-timed lyrics only.
+* Every offset within ±8 s has a chance (`Posterior`). It is what was heard, times what was likely before the song: the lyrics are right and only the Bluetooth delay's own uncertainty is in the way, or the lyrics are off by themselves (an LRC more often than Apple Music's words).
+* The best offset is shown early and quietly, and taken back the same way if the evidence turns. It is kept, told to Naghm and counted for the Bluetooth delay only when it is nearly certain (`Chooser`):
+
+  | | Word-timed | LRC |
+  |---|---|---|
+  | Shown at a chance of | 65 % | 75 % |
+  | and above the chance of the one shown by | 35 % | 65 % |
+  | for this many seconds in a row, not before | 3 s, 10 s heard | 6 s, 6 s heard |
+  | The same, to leave a place that was likely before the song | 75 %, 50 %, 4 s | 85 %, 65 %, 7 s |
+  | Smallest move | 0.25 s | 0.3 s |
+  | Kept at a chance of | 98.5 % for 3 s, from 15 s heard | 99 % for 5 s, from 20 s heard |
+
+  A song moves at most 4 times, and each move makes the next one harder.
+* The place shown for now is `MusicPanel.quiet`. It is never saved. It goes with the decision, another song, his own tap or slider, or an offset from Naghm.
+* A line's last word time is where its last word ends (`LyricsEngine.toLines`). Up to beta.14 the listening took it for one more word, so every line had 400 ms of singing after it that nobody sang. `wordsOf` leaves it out. Test: `whereTheLastWordEndsIsNotAWord`.
+
+**The Bluetooth delay, and the cause**
+
+* `BtCalibration.Belief` keeps the chance of every delay from 0 to 2 s. Each decided song with Naghm's exact clock adds what it implies, with room for its lyrics being off by themselves. The delay is set when 72 % of the chance lies within 0.18 s of it. One word-timed song is usually enough; beta.14 asked for two that agree. A song that is off by itself is an unlikely delay to the others and moves nothing.
+* `BtCalibration.verdict` says why a song was off, and what is left as its own offset:
+
+  | Cause | When | He reads, once |
+  |---|---|---|
+  | Bluetooth | the song set the delay and nothing is left for its lyrics | «التأخير كان من البلوتوث، وانضبط لكل الأغاني (0.75 ث)» |
+  | Lyrics | the delay is known, and the song is still off | «التأخير من كلمات الأغنية، وانضبط (+0.40 ث)» |
+  | Both | the song set the delay and its lyrics are off besides; or its offset was kept while the delay was wrong, and held both | «الاثنين: البلوتوث 0.75 ث والكلمات +0.40 ث» |
+  | Not told | the delay is not known yet, or the clock is the module's | «تم ضبط التوقيت تلقائياً (+0.40 ث)», as before |
+
+  Less than 0.13 s (word-timed) or 0.22 s (LRC) counts as nothing.
+* Offsets saved while the delay was wrong are taken apart as their song starts (`SyncOrigin.split`). The delay's part goes with the delay. What is left stays as the lyrics' own, or as nothing, and the song shows as it did. If the delay had been 0.2 s or more off and something is left, he reads why, once (`whyApart`). For this an automatic offset keeps the delay it was found with (`Origin.foundD`, the sixth field of its record). His own offsets and Naghm's are never touched.
+
+**The Screen check** (`p_autosync`) has for each song: `cause`, `delay` (before and after), `own`, `moves` (seconds heard, offset, chance in %), `rightAt` (seconds heard when the offset shown first became right for good; null if the song was not decided), `chance` and the chance at each second. `btDelay` has the estimate with its chance, and `apart`, the offsets taken apart.
+
+**The numbers.** `worlds.py` draws, for each cabin rendering, how far its lyrics are off and what the Bluetooth delay really is. `AutoSyncWorldsTest` runs beta.14 and beta.15 on the same songs. These two sets were not used for any choice and were run once (free singing, and singing on the beat, which is harder):
+
+| Set | Lyrics | Bluetooth delay | Songs | Seconds wrong of the first 60 | Seconds to a right decision (median / 9 in 10) | Decided right | Kept wrong | Not decided | Shown wrong for a while |
+|---|---|---|---|---|---|---|---|---|---|
+| free | word-timed | known | 288 | 7.4 → 4.5 | 32 / 65 → 20 / 38 | 195 → 287 | 1 → 0 | 92 → 1 | 1 → 0 |
+| free | word-timed | not known | 288 | 35.4 → 14.6 | 35 / 67 → 29 / 52 | 157 → 285 | 1 → 0 | 130 → 3 | 1 → 0 |
+| free | LRC | known | 300 | 22.5 → 17.9 | 46 / 68 → 44 / 67 | 153 → 255 | 8 → 4 | 139 → 41 | 1 → 0 |
+| free | LRC | not known | 300 | 40.0 → 24.7 | 48 / 75 → 48 / 67 | 136 → 245 | 11 → 3 | 153 → 52 | 1 → 5 |
+| on the beat | word-timed | known | 240 | 9.2 → 6.0 | 34 / 59 → 24 / 45 | 130 → 232 | 3 → 0 | 107 → 8 | 3 → 0 |
+| on the beat | word-timed | not known | 240 | 37.3 → 17.4 | 39 / 59 → 38 / 59 | 107 → 219 | 8 → 0 | 125 → 21 | 7 → 1 |
+| on the beat | LRC | known | 240 | 21.2 → 17.5 | 48 / 69 → 47 / 66 | 88 → 176 | 6 → 2 | 146 → 62 | 0 → 4 |
+| on the beat | LRC | not known | 240 | 42.1 → 27.8 | 54 / 72 → 52 / 68 | 72 → 159 | 17 → 0 | 151 → 81 | 0 → 8 |
+
+Six songs one after the other in one car, the delay wrong at first (seconds wrong of each song's first 60, and in how many of the drives the delay set was then within 0.15 s of the true one):
+
+| Set | | 1st | 2nd | 3rd | 4th | 5th | 6th | All |
+|---|---|---|---|---|---|---|---|---|
+| free | seconds wrong | 40.1 → 17.5 | 35.3 → 11.5 | 36.1 → 8.5 | 30.6 → 9.0 | 31.3 → 10.1 | 25.5 → 8.9 | 33.1 → 10.9 |
+| free | delay right | 8 → 68 % | 14 → 79 % | 34 → 86 % | 45 → 90 % | 50 → 94 % | 56 → 96 % | |
+| on the beat | seconds wrong | 37.5 → 18.4 | 37.6 → 16.8 | 38.3 → 14.3 | 42.3 → 10.4 | 39.1 → 10.5 | 36.0 → 10.6 | 38.5 → 13.5 |
+| on the beat | delay right | 6 → 63 % | 14 → 78 % | 23 → 88 % | 31 → 93 % | 39 → 95 % | 46 → 96 % | |
+
+In plain terms: with the delay not known yet, a word-timed song shows wrong for 15-17 s of its first minute instead of 35-37, and an LRC for 25-28 s instead of 40-42. Once the first songs have told the delay, a song shows wrong for about 10 s instead of 25-42. The time to a kept decision is a little shorter; what changed is that nearly all word-timed songs are now decided, and three LRCs of four instead of fewer than half.
+
+The processor does less than before, 0.24-0.37 % of one desktop core for each second heard (beta.14: 0.53-0.71 %).
+
+How the terms were chosen: on two other sets, so that at most about 8 % of the songs of any kind are shown at a wrong place for a while. LRC songs pay for that with one or two seconds more.
+
+**Seen on the emulator** (a stand-in for Naghm on the PC, a pretend link of 0.90 s, word-timed songs, 2026-12-22):
+
+* The delay set wrong at first (0.28 s): the lines moved quietly after 13 s and were kept at 17 s. The delay became 0.90 s, with its message. The next song was right from its start.
+* A song whose lyrics are off by 0.95 s: moved quietly after 19 s, kept at 27 s as the lyrics' own (0.98 s), told to Naghm, with its message.
+* The worst start: the first song's own error (0.90 s) hid the delay's, so the delay was set to 0.10 s and the message blamed Bluetooth wrongly. The next two or three songs each showed wrong until their quiet move (14-17 s). After two of them that agreed the delay was 0.91 s. The songs kept before were then taken apart at their next start: 0.47 s of its own for one that is off by 0.50 s, 0.81 s for the one off by 0.90 s, both told once.
+
+**What did not pay** (checked on songs it was not fitted to): the ratio of the vowel bands, falls of the voice against the lines' ends, the plain level, guessed syllables, every word at full weight, a mask that knows which sounds are voiced, starts in the high band (worse for singing on the beat), the voice's rises for word-timed lyrics (kept for LRC only). A feature track of songs heard before was not built.
+
+**Still open: a song he left and came back to is not heard again.** The listening ends when the music screen is left, and no new recording is opened after a song's first 20 s, because opening one in the middle of a song is what cut his music in beta.11. Keeping the recorder open for a while after the screen is left would solve it, but it changes `onHide`, holds the microphone while nothing shows, and cannot be measured on the PC.
+
+**Not known**
+
+* All the songs are made up. The size of the lyrics' own errors is drawn from the same guess that the rule starts from, so the gain on his songs may be smaller if his lyrics are off more often.
+* The emulator heard those same made-up songs, from files and not through a microphone. English was only measured, not looked at.
+* Not on the unit yet: how it does with real singing in his car, and the load on its processor.
