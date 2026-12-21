@@ -38,7 +38,7 @@ import kotlin.math.ceil
 
 /**
  * Apps (SPEC.md section 6.6): six by two a page, on the colour tiles of Home, in a room of its own. A known app of the firmware has its own glyph on its tile and AMRI's word for it, any other
- * its own icon on the dark tile. A long press: its Android page, and removing it where the root shell can (as the old drawer did; a pin is gone with the old dock). The list and the icons are
+ * its own icon on the dark tile, or by day on a white one. A long press: its Android page, and removing it where the root shell can (as the old drawer did; a pin is gone with the old dock). The list and the icons are
  * read when it opens; the frame answers in the first frame, what is in it follows.
  */
 class AppsPanel(shell: HomeActivity) : Panel(shell, Screens.APPS) {
@@ -241,9 +241,10 @@ private fun order(c: Context, apps: List<AppInfo>): List<AppEntry> {
     return out
 }
 
-/** The tile: one view with no children. Its own glyph in white, or the app's icon, which comes when it comes. */
-private class TileView(ctx: Context, e: AppEntry, private val size: Int, private val glyphPx: Int, private val iconPx: Int) : View(ctx) {
-    private val tile: Bitmap? = Surfaces.res(ctx, e.tile)
+/** The tile: one view with no children. Its own glyph in white, or the app's icon, which comes when it comes; that one stands on the dark tile by night and on a white one by day. */
+private class TileView(ctx: Context, e: AppEntry, private val size: Int, private val glyphPx: Int, private val iconPx: Int) : View(ctx), com.abdllh.aura.ui.Recolours {
+    private val res = e.tile
+    private var tile: Bitmap? = null
     private val glyph: Drawable? = if (e.glyph != 0) ctx.getDrawable(e.glyph)!!.mutate().also { it.setTint(WHITE) } else null
     private var icon: Bitmap? = null
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
@@ -252,6 +253,7 @@ private class TileView(ctx: Context, e: AppEntry, private val size: Int, private
     private var pkg: String? = null
 
     init {
+        onLook()
         if (glyph != null) {
             val o = (size - glyphPx) / 2
             glyph.setBounds(o, o, o + glyphPx, o + glyphPx)
@@ -264,6 +266,11 @@ private class TileView(ctx: Context, e: AppEntry, private val size: Int, private
                 }
             }
         }
+    }
+
+    override fun onLook() {
+        tile = Surfaces.res(context, if (glyph == null && !Palette.dark) R.drawable.apptile_white else res)
+        invalidate()
     }
 
     override fun hasOverlappingRendering() = false

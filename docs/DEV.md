@@ -749,6 +749,8 @@ bake.ps1 -Out D:\k2501-work\car3d\day180 -Light day -Params "frames=180`nwidth=6
 
 **Music stands in the cover's own colours.** The wash was the cover's brightness in one hue: violet, red and orange gave a brown, and a grey cover a blue. `FieldMath.look`: the cover at 12 x 12, five groups of its colours (k-means from fixed starts, so one cover gives one look), each a soft light with a place of its own, toned to what the theme can be read on, mixed in OKLab (`draw`, 48 x 28, stretched by one opaque fill). A grey cover stays grey. `FieldMathTest` holds the promise for 70-odd covers, the worst there are: a title at 7:1, the line under it 4.5:1, lyrics to come 4:1, by night and by day; by night a light is held under a luminance, as a green is brighter than a red of the same lightness. `SongField` lets the lights drift while the song plays, ten steps a second, each too small to be seen (a test holds that too), comes to rest on a pause and asks for no frame then (0 in 8 s), and the next song's colours come out of the last one's in 900 ms. Home's card is the same look, still. Cost on the emulator, lyrics on, the drift on and off in turn: p50 32, 36, 42 ms against 28, 46, 46 (the computer was at 100 % throughout, so only the comparison says anything).
 
+**Apps by day.** Another app's own icon stood on the dark tile in both themes, a row of black squares on a light page. By day it is on `apptile_white` now (`TileView.onLook`; `install_surfaces.py` makes it from the dark one's outline).
+
 **Not known until the unit says so:** its frame times with the drift, and the time of the one new bake.
 
 ## The volume to 50 and the wheel's guard (2.0.0-beta.4: `system/VolumeRules.kt`, `VolumeBoost.kt`, `VolumeLog.kt`, `CarAudio.kt`)
