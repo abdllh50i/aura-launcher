@@ -176,6 +176,7 @@ class MapController(private val shell: HomeActivity) {
             return
         }
         wanted = false
+        if (MapLib.whenLoaded { build(onRequest) }) return
         val t0 = SystemClock.uptimeMillis()
         val m = try {
             if (BuildConfig.DEBUG && SystemProps.get("debug.aura.mapfail") == "1") throw IllegalStateException("debug.aura.mapfail")

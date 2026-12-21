@@ -1728,20 +1728,39 @@ private class CarMarker(ctx: Context) : View(ctx) {
  * Since the map lies under everything (2.0), the same for a map that goes down later: a second mark from its first frame to its
  * stop ([live], [notLive]). A process found gone with that mark means it went down with the map up, which counts only in the
  * boot it happened and within [LIVE_WINDOW_MS] of the map coming up: a car losing its power with the map on the screen is normal,
- * and that is another boot. [LIVE_LIMIT] of those and no map at the home screen until the next boot: fewer than the guard's three
+ * and that is another boot. [LIVE_LIMIT] of those and no map at the home screen for a while: fewer than the guard's three
  * dead starts in a row ([com.abdllh.aura.guard.GuardWatch]), so a map that cannot run costs the map and not the home screen.
+ *
+ * And it must never be the driver's update that counts. Installing one ends the process with the map up, two of them within minutes
+ * of a start were taken for a map that cannot run, and the unit sleeps where another car switches off: it had not started again
+ * for 38 days, so its home screen had no map for as long (the Screen check of 2.0.0-beta.13). So a mark names the install it was
+ * made by, the count belongs to one install and one boot, a map that has been up for [LIVE_WINDOW_MS] clears it, and it lapses
+ * after [LIVE_REST_MS].
  */
 object MapGuard {
     private const val LIVE_WINDOW_MS = 3 * 60_000L
     private const val LIVE_LIMIT = 2
+    /** How long the count holds with nothing new to add to it. */
+    private const val LIVE_REST_MS = 12 * 3600_000L
     // (a new file for what is new: 1.19 reads aura_mapguard, and 1.19 must start on whatever this leaves)
     private const val PREFS_LIVE = "aura_shell"
     private const val KEY_LIVE_BOOT = "mapLiveBoot"
     private const val KEY_LIVE_FAILS = "mapLiveFails"
+    private const val KEY_LIVE_INSTALL = "mapLiveInstall"
+    private const val KEY_LIVE_AT = "mapLiveAt"
 
     private fun liveMark(c: Context) = File(c.noBackupFilesDir, "map-live")
     private fun bootId() = com.abdllh.aura.guard.GuardMarks.bootId()
     private fun spLive(c: Context) = c.getSharedPreferences(PREFS_LIVE, Context.MODE_PRIVATE)
+    private val main by lazy { android.os.Handler(android.os.Looper.getMainLooper()) }
+    private var lasted: Runnable? = null
+
+    /** When this copy of the app was installed: another one is another app, with a map of its own to prove. */
+    private var installed = 0L
+    private fun install(c: Context): Long {
+        if (installed == 0L) installed = try { c.packageManager.getPackageInfo(c.packageName, 0).lastUpdateTime } catch (_: Throwable) { 1L }
+        return installed
+    }
 
     // the count of failed starts, in a tiny preferences file of its own (written only when it changes)
     private fun sp(c: Context) = c.getSharedPreferences("aura_mapguard", Context.MODE_PRIVATE)
@@ -1778,30 +1797,40 @@ object MapGuard {
             val mark = f.readText()
             f.delete()
             val boot = bootId()
-            if (!liveMarkCounts(mark, boot, SystemClock.elapsedRealtime())) return
+            val now = SystemClock.elapsedRealtime()
+            if (!liveMarkCounts(mark, boot, now, install(c))) return
             val n = liveFails(c) + 1
-            spLive(c).edit().putString(KEY_LIVE_BOOT, boot).putInt(KEY_LIVE_FAILS, n).commit()
+            spLive(c).edit().putString(KEY_LIVE_BOOT, boot).putInt(KEY_LIVE_FAILS, n).putLong(KEY_LIVE_INSTALL, install(c)).putLong(KEY_LIVE_AT, now).commit()
             Log.w("AuraMap", "the process went down with the map up: $n in this boot")
         } catch (t: Throwable) {
             Log.w("AuraMap", "guard: $t")
         }
     }
 
-    /** A mark left by a process that is gone ("<boot id> <elapsedRealtime at the map's first frame>"), found at [now] in [boot]: it was the map's fault, as far as can be told. */
-    fun liveMarkCounts(mark: String, boot: String, now: Long): Boolean {
+    /**
+     * A mark left by a process that is gone ("<boot id> <elapsedRealtime at the map's first frame> <when that app was installed>"),
+     * found at [now] in [boot] by the app installed at [install]: it was the map's fault, as far as can be told. One of another
+     * install (or of an app from before the marks named theirs) was ended by the update.
+     */
+    fun liveMarkCounts(mark: String, boot: String, now: Long, install: Long): Boolean {
         val p = mark.trim().split(' ')
         val at = p.getOrNull(1)?.toLongOrNull() ?: return false
-        return p[0] == boot && now - at in 0..LIVE_WINDOW_MS
+        return p[0] == boot && p.getOrNull(2)?.toLongOrNull() == install && now - at in 0..LIVE_WINDOW_MS
     }
 
-    /** How many times the process went down with the map up, in this boot. */
-    private fun liveFails(c: Context): Int = spLive(c).let { if (it.getString(KEY_LIVE_BOOT, "") == bootId()) it.getInt(KEY_LIVE_FAILS, 0) else 0 }
+    /** Whether a count made at [at] still says anything at [now]. */
+    fun liveCountStands(sameBoot: Boolean, sameInstall: Boolean, at: Long, now: Long): Boolean = sameBoot && sameInstall && now - at in 0..LIVE_REST_MS
+
+    /** How many times the process went down with the map up, lately. */
+    private fun liveFails(c: Context): Int = spLive(c).let {
+        if (liveCountStands(it.getString(KEY_LIVE_BOOT, "") == bootId(), it.getLong(KEY_LIVE_INSTALL, 0L) == install(c), it.getLong(KEY_LIVE_AT, 0L), SystemClock.elapsedRealtime())) it.getInt(KEY_LIVE_FAILS, 0) else 0
+    }
 
     /** Why the home screen has no live map (for the Screen check's report); empty when it may have one. */
     fun whyNot(c: Context): String = try {
         val live = liveFails(c)
         when {
-            live >= LIVE_LIMIT -> "not at the home screen until the next start of the unit: the process went down $live times with the map up"
+            live >= LIVE_LIMIT -> "not at the home screen for ${LIVE_REST_MS / 3600_000L} hours: the process went down $live times with the map up"
             sp(c).getInt("fails", 0) >= 2 -> "not at the home screen until it has drawn once in Maps: two starts never drew"
             else -> ""
         }
@@ -1825,11 +1854,14 @@ object MapGuard {
 
     /** The map has drawn its first frame after a start. */
     fun live(c: Context) {
-        try { liveMark(c).writeText("${bootId()} ${SystemClock.elapsedRealtime()}") } catch (_: Throwable) { }
+        try { liveMark(c).writeText("${bootId()} ${SystemClock.elapsedRealtime()} ${install(c)}") } catch (_: Throwable) { }
+        lasted?.let(main::removeCallbacks)
+        lasted = Runnable { lasted = null; if (liveFails(c) != 0) spLive(c).edit().remove(KEY_LIVE_FAILS).apply() }.also { main.postDelayed(it, LIVE_WINDOW_MS) }
     }
 
     /** It stopped in good order. */
     fun notLive(c: Context) {
+        lasted?.let(main::removeCallbacks); lasted = null
         try { liveMark(c).let { if (it.exists()) it.delete() } } catch (_: Throwable) { }
     }
 }

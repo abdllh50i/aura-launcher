@@ -25,16 +25,19 @@ import java.util.concurrent.Executors
  * parked, so the screen opens on the real streets and the live map takes over almost unseen. Before there is such a
  * picture it is the map's plain land colour: invented streets cross-fading over the real ones read as a ghost map.
  * In place of the live map when it cannot run ([com.abdllh.aura.nav.MapGuard], [grid]) it is a quiet street grid
- * with a park and a waterfront in the map's own colours, made once per size on a background thread. Either comes in
- * as it is when it is ready before the view's first frame, else faded in; static afterwards.
+ * with a park and a waterfront in the map's own colours, made once per size and theme on a background thread. Either comes
+ * in as it is when it is ready before the view's first frame, else faded in; static afterwards, until the other theme comes
+ * (up to 2.0.0-beta.14 it kept the look it was built in, so a home screen started by night had a black map all day).
  */
-class MapBackdropView(context: Context, picture: File?, private val grid: Boolean) : View(context) {
+class MapBackdropView(context: Context, private val picture: (() -> File)?, private val grid: Boolean) : View(context), Recolours {
     private var bmp: Bitmap? = null
     private var reveal = 0f
     private var generation = 0
     private var drawnOnce = false
     private val p = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val land = MapStyle.tones().land
+    private var dark = Palette.dark
+    private var land = MapStyle.tones().land
+    private var fade: ValueAnimator? = null
     private val from = Rect()
     private val to = Rect()
 
@@ -42,20 +45,39 @@ class MapBackdropView(context: Context, picture: File?, private val grid: Boolea
         // The kept picture is read from the moment the home screen is built, not once the view has its size: on a
         // cold start that size comes with the first frame, and the picture came long after it, by when the live map
         // was nearly up (the panel stood empty all along). It needs no size: it is scaled as it is drawn.
-        if (picture != null) {
-            val gen = generation
-            RENDER.execute {
-                val b = try { if (picture.isFile) BitmapFactory.decodeFile(picture.path) else null } catch (_: Throwable) { null }
-                MAIN.post { if (gen == generation && b != null) show(b) }
-            }
+        read()
+    }
+
+    private fun read() {
+        val file = picture?.invoke() ?: return
+        val gen = ++generation
+        RENDER.execute {
+            val b = try { if (file.isFile) BitmapFactory.decodeFile(file.path) else null } catch (_: Throwable) { null }
+            MAIN.post { if (gen == generation && b != null) show(b) }
         }
+    }
+
+    /** The other theme: its land at once, then its own picture or grid. */
+    override fun onLook() {
+        if (dark == Palette.dark) return
+        dark = Palette.dark
+        land = MapStyle.tones().land
+        fade?.cancel()
+        bmp = null
+        reveal = 0f
+        invalidate()
+        if (grid) draw(width, height) else read()
     }
 
     // (one flat picture: faded as it is, without an offscreen copy)
     override fun hasOverlappingRendering() = false
 
     override fun onSizeChanged(w: Int, h: Int, ow: Int, oh: Int) {
-        if (w <= 0 || h <= 0 || !grid) return
+        if (grid) draw(w, h)
+    }
+
+    private fun draw(w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
         val rtl = layoutDirection == LAYOUT_DIRECTION_RTL
         val gen = ++generation
         val tones = MapStyle.tones()
@@ -75,7 +97,7 @@ class MapBackdropView(context: Context, picture: File?, private val grid: Boolea
             invalidate()
             return
         }
-        ValueAnimator.ofFloat(0f, 1f).apply {
+        fade = ValueAnimator.ofFloat(0f, 1f).apply {
             duration = Motion.MEDIUM
             interpolator = Motion.STANDARD
             addUpdateListener { reveal = it.animatedValue as Float; invalidate() }

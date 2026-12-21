@@ -74,7 +74,7 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
     }
 
     /** What stands in the card's hole until the map has drawn: its kept picture, or the grid in place of a map that cannot run. */
-    private val backdrop = MapBackdropView(shell, if (shell.map.allowed) MapBackdropView.pictureFile(shell) else null, grid = !shell.map.allowed)
+    private val backdrop = MapBackdropView(shell, if (shell.map.allowed) ({ MapBackdropView.pictureFile(shell) }) else null, grid = !shell.map.allowed)
     private val wall = shell.surfaceImage("wall-hole")
     private val stage = CarStage(shell)
 
@@ -520,7 +520,7 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
         private const val CARD_W = 364
         private const val CARD_H = 264
         private const val HANDOFF_STIFFNESS = 80f
-        private const val DIM_NIGHT = .55f
+        private const val DIM_NIGHT = .74f
         private const val DIM_MS = 300L
         private const val LOGO_X = 412
         private const val LOGO_W = 200
