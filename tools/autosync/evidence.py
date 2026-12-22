@@ -31,9 +31,10 @@ WORDS = dict(lin=(.276, 0, .098, .141), quad=(.275, 0, .442, .249), trust=.85, l
 LINES = dict(lin=(.221, .277, .524, 0), quad=(.052, 0, 0, 0), trust=.8, late=135.0)
 OWN_WORDS, OWN_LINES = (.78, 70.0, .17, 1000.0), (.55, 160.0, .37, 1000.0)
 TERMS_WORDS = dict(window=5, move=250.0, show=.65, gain=.35, steps=3, leave_show=.75, leave_gain=.5, leave_steps=4, moves=4,
-                   show_after=10.0, keep=.985, keep_after=15.0, keep_steps=3, keep_ms=200.0, again=.5)
+                   show_after=10.0, keep=.985, keep_after=15.0, keep_steps=3, keep_ms=200.0, again=.5, keep_lines=0)
 TERMS_LINES = dict(window=7, move=300.0, show=.75, gain=.65, steps=6, leave_show=.85, leave_gain=.65, leave_steps=7, moves=4,
-                   show_after=6.0, keep=.99, keep_after=20.0, keep_steps=5, keep_ms=200.0, again=.5)
+                   show_after=6.0, keep=.99, keep_after=20.0, keep_steps=5, keep_ms=200.0, again=.5, keep_lines=4)
+AROUND_STEP = 100  # (frames: how alike the lyrics are from one moment to the next is taken every 2 s of the places a song may be found at, beta 16)
 
 
 # ---------------------------------------------------------------------------------------------- the front end
@@ -118,6 +119,12 @@ class Evidence:
         self.half = int(round(p["max_lag_ms"] / STEP_MS)) // LAG_STEP
         self.lags = 2 * self.half + 1
         self.t0, self.closed = None, None
+        self.starts, self.stretches = np.array([l["ms"] for l in sung], float), []
+
+    def lines_heard(self, ms):
+        """How many lines began in what was heard, had the song the offset [ms]."""
+        at = self.starts - ms
+        return int(np.any([(at >= a) & (at < b) for a, b in self.stretches], axis=0).sum()) if self.stretches else 0
 
     def _templates(self, song):
         if self.t0 is not None:
@@ -130,11 +137,11 @@ class Evidence:
         self.mask, self.known, self.ons = algo_new.templates(ls, self.t0, n, self.p)
         self.hiss = hiss_template(self.lines, self.t0, n) if self.word_timed else np.zeros(n)
 
-    def sums(self, F, song, near):
+    def sums(self, F, song):
         """The sums of the block's frames F (n, 4), the first heard at song time [song] ms, for every lag."""
         self._templates(song)
         n, ng = len(F), len(self.mask)
-        g0, near = int(np.rint((song - self.w["late"] - self.t0) / STEP_MS)), int(np.rint(near / STEP_MS))
+        g0, far = int(np.rint((song - self.w["late"] - self.t0) / STEP_MS)), int(round(self.p["max_lag_ms"] / STEP_MS))
         S, af, ag = np.zeros((4, 6, self.lags)), np.zeros((4, ACF_K + 1)), np.zeros((4, ACF_K + 1))
         for c in range(4):
             if not (self.w["lin"][c] or self.w["quad"][c]):
@@ -148,14 +155,19 @@ class Evidence:
                     ok &= self.known[np.clip(i, 0, ng - 1)] != 0
                 fv, gv = x[ok], g[i[ok]]
                 S[c, :, k] = len(fv), fv.sum(), (fv * fv).sum(), gv.sum(), (gv * gv).sum(), (fv * gv).sum()
-            a, b = x - x.mean(), g[np.clip(g0 + near + np.arange(n), 0, ng - 1)]
-            b = b - b.mean()
+            a = x - x.mean()
             for k in range(min(ACF_K, n - 1) + 1):
-                af[c, k], ag[c, k] = (a[:n - k] * a[k:]).sum(), (b[:n - k] * b[k:]).sum()
+                af[c, k] = (a[:n - k] * a[k:]).sum()
+            for shift in range(-far, far + 1, AROUND_STEP):
+                b = g[np.clip(g0 + shift + np.arange(n), 0, ng - 1)]
+                b = b - b.mean()
+                for k in range(min(ACF_K, n - 1) + 1):
+                    ag[c, k] += (b[:n - k] * b[k:]).sum()
         return n, S, af, ag
 
-    def add(self, F, song, near):
-        b = self.sums(F, song, near)
+    def add(self, F, song):
+        b = self.sums(F, song)
+        self.stretches.append((song, song + len(F) * STEP_MS))
         self.closed = b if self.closed is None else tuple(x + y for x, y in zip(self.closed, b))
 
     def score(self):
@@ -185,11 +197,11 @@ def own_at(x, sd, own):
     return near * np.exp(-.5 * (x / s) ** 2) / (s * math.sqrt(2 * math.pi)) + off * np.exp(-np.abs(x) / b) / (2 * b) + (1 - near - off) / 16000
 
 
-def prior(half, own, delay=((0.0, 1.0, 60.0),), kept=None):
+def prior(half, own, delay=((0.0, 1.0, 60.0),), cur=0.0, kept=0.0):
     o = (np.arange(2 * half + 1) - half) * LAG_MS
     v = sum(w * own_at(o - ms, sd, own) for ms, w, sd in delay) / sum(w for _, w, _ in delay)
-    if kept is not None:
-        v = .3 * v + .7 * np.exp(-.5 * ((o - kept) / 110.0) ** 2) / (110.0 * math.sqrt(2 * math.pi))
+    if kept:
+        v = (1 - kept) * v + kept * np.exp(-.5 * ((o - cur) / 110.0) ** 2) / (110.0 * math.sqrt(2 * math.pi))
     return np.log(v)
 
 
@@ -217,10 +229,10 @@ class Chooser:
     def _i(self, ms):
         return min(max(int(np.rint(ms / LAG_MS)) + self.half, 0), len(self.home) - 1)
 
-    def step(self, post, heard_s):
+    def step(self, post, heard_s, lines=1 << 30):
         best, p, ch = post
         t = self.t
-        if heard_s >= t["keep_after"] and p >= t["keep"]:
+        if heard_s >= t["keep_after"] and lines >= t["keep_lines"] and p >= t["keep"]:
             if self.sure and abs(best - self.sure_ms) > 200:
                 self.sure = 0
             self.sure += 1
@@ -283,10 +295,10 @@ def song_fixture(world, sid, off, delay, blocks):
     for k in range(blocks):
         f = np.array([[float("%.7g" % v) for v in r] for r in F[k * algo_new.BLOCK:(k + 1) * algo_new.BLOCK]])
         song = clk + (s0 + k * algo_new.BLOCK * HOP + FRAME / 2) * 1000.0 / SR
-        ev.add(f, song, ch.shown)
+        ev.add(f, song)
         sc = ev.score()
         post = posterior(sc, lp, terms["window"])
-        kind = ch.step(post, (k + 1) * 5.0)
+        kind = ch.step(post, (k + 1) * 5.0, ev.lines_heard(post[0]))
         out.append({"song0": song, "f": [[float(v) for v in f[:, c]] for c in range(4)]})
         expect.append({"kind": kind, "best": post[0], "chance": post[1], "shown": float(ch.shown), "score": [float(v) for v in sc[::20]]})
         if kind in ("lock", "right"):

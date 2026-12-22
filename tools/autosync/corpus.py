@@ -28,17 +28,17 @@ LISTEN_S = 150.0  # what a case holds at most (the new detector listens up to 15
 
 
 def _grid_song(args):
-    voice, k, seed = args
+    voice, k, seed, intro = args
     plist = compose.pieces()[voice]
     lang = "ar" if voice.startswith("ar") else "en"
-    return compose.compose(plist, np.random.default_rng(seed), "%s-%d" % (voice.split("-")[2].replace("Neural", ""), k), lang, True)
+    return compose.compose(plist, np.random.default_rng(seed), "%s-%d" % (voice.split("-")[2].replace("Neural", ""), k), lang, True, intro)
 
 
-def make_songs(rng, per_voice, grid=False, workers=6):
+def make_songs(rng, per_voice, grid=False, workers=6, intro=None):
     by_voice = compose.pieces()
     songs = []
     if grid:   # (each song from its own seed, several at once: singing to a beat takes the phase vocoder word by word)
-        jobs = [(v, k, int(rng.integers(0, 2 ** 31))) for v, pl in sorted(by_voice.items()) if len(pl) >= 8
+        jobs = [(v, k, int(rng.integers(0, 2 ** 31)), intro) for v, pl in sorted(by_voice.items()) if len(pl) >= 8
                 for k in range(per_voice.get(v, 0))]
         from concurrent.futures import ProcessPoolExecutor
         with ProcessPoolExecutor(workers) as ex:
@@ -48,7 +48,7 @@ def make_songs(rng, per_voice, grid=False, workers=6):
             continue
         lang = "ar" if voice.startswith("ar") else "en"
         for k in range(per_voice.get(voice, 0)):
-            s = compose.compose(plist, rng, "%s-%d" % (voice.split("-")[2].replace("Neural", ""), k), lang, grid)
+            s = compose.compose(plist, rng, "%s-%d" % (voice.split("-")[2].replace("Neural", ""), k), lang, grid, intro)
             songs.append(s)
     return songs, by_voice
 
@@ -149,8 +149,8 @@ def make_case(args):
         _, mix, lines = pre[name]
         duration = len(mix) / SR
         vocal_db, lang, info = None, ("en" if name.endswith("en") else "ar"), {}
-    # where listening starts: at the song's start, or anywhere (the screen opened late, a second play)
-    if rng.random() < 0.4 or duration < 80:
+    # where listening starts: at the song's start (always with --intro), or anywhere (the screen opened late, a second play)
+    if os.environ.get("AUTOSYNC_INTRO") or rng.random() < 0.4 or duration < 80:
         p0 = float(rng.uniform(0.0, 3.0))
     else:
         p0 = float(rng.uniform(8.0, max(9.0, duration - 70.0)))
@@ -212,19 +212,21 @@ def main():
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--grid", action="store_true", help="songs sung to the band's beat (compose.py), none of the prerendered ones")
     ap.add_argument("--listen", type=float, default=LISTEN_S, help="seconds a case holds at most")
+    ap.add_argument("--intro", type=float, nargs=2, metavar=("FROM", "TO"), help="songs where nobody sings for so many seconds, heard from their start (none of the prerendered ones)")
     a = ap.parse_args()
     os.environ["AUTOSYNC_LISTEN_S"] = str(a.listen)   # (the workers read it)
+    os.environ["AUTOSYNC_INTRO"] = "1" if a.intro else ""
     os.makedirs(os.path.join(a.out, "songs"), exist_ok=True)
     rng = np.random.default_rng(a.seed)
     per_voice = {"ar-SA-HamedNeural": a.songs_per_voice + 2, "en-US-JennyNeural": a.songs_per_voice,
                  "en-US-GuyNeural": a.songs_per_voice}
-    songs, by_voice = make_songs(rng, per_voice, a.grid, a.workers)
+    songs, by_voice = make_songs(rng, per_voice, a.grid, a.workers, tuple(a.intro) if a.intro else None)
     for s in songs:
         np.savez(os.path.join(a.out, "songs", s.name + ".npz"), voice=s.voice, band=s.band)
         with open(os.path.join(a.out, "songs", s.name + ".json"), "w", encoding="utf-8") as fh:
             json.dump({"lines": s.lines, "duration": s.duration, "lang": s.lang, "info": s.info}, fh,
                       default=lambda o: o.item() if hasattr(o, "item") else str(o))
-    pre = [] if a.grid else compose.prerendered()
+    pre = [] if a.grid or a.intro else compose.prerendered()
     talk = talkers(by_voice, rng)
     np.savez(os.path.join(a.out, "songs", "talk.npz"), **{"t%02d" % k: x for k, x in enumerate(talk)})
     print("songs: %d composed, %d prerendered" % (len(songs), len(pre)), flush=True)

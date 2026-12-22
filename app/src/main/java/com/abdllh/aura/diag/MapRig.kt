@@ -92,6 +92,8 @@ internal class MapRig(private val a: Activity, private val root: FrameLayout, va
     fun glass(every: Int) {
         val g = map.glass ?: return
         map.judging = every == 0
+        // (a unit whose trips go without it has it at rest at 60: measured all the same)
+        g.rest = every == 0 && g.tripsWithout
         g.every = every.coerceAtLeast(1)
         g.set(if (every == 0) emptyList() else PANES.map { MapGlass.Pane(it[0], it[1], it[2], it[3], it[4], 1f) }, Palette.dark)
     }

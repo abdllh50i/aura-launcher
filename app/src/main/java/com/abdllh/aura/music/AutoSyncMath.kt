@@ -143,7 +143,16 @@ object LyricsAutoSyncMath {
         /** Up to beta 14 a line's last entry of word times, where its last word ends, was taken for one more word ([wordsOf]). */
         val endIsWord: Boolean = false,
         /** The chance of every offset ([LyricsTimingEvidence]) instead of the z-scores' terms above. */
-        val weigh: Boolean = true
+        val weigh: Boolean = true,
+        // ---- beta 16
+        /**
+         * How many of the frames heard count as independent ([LyricsTimingEvidence.Evidence]) is reckoned with the lyrics all
+         * around the place heard, not only at the offset shown: during an intro nothing is sung there, so nothing said how
+         * alike its frames are, and each of them passed for one more thing heard (on his car a song that was right went 4.5 s
+         * wrong for 3 s after 40 s of intro). And an LRC's offset is kept only once four of its lines were heard to begin
+         * ([LyricsTimingEvidence.Terms.keepLines]).
+         */
+        val around: Boolean = true
     ) {
         val loBin: Int get() = Math.rint(loHz / (RATE.toDouble() / FRAME)).toInt()
         val hiBin: Int get() = Math.rint(hiHz / (RATE.toDouble() / FRAME)).toInt()
@@ -157,6 +166,9 @@ object LyricsAutoSyncMath {
 
             /** What beta 13 and 14 shipped. */
             fun beta14() = Params(endIsWord = true, weigh = false)
+
+            /** What beta 15 shipped. */
+            fun beta15() = Params(around = false)
         }
     }
 
@@ -343,7 +355,7 @@ object LyricsAutoSyncMath {
     /** The lyrics as templates, [n] steps of 20 ms from [t0Ms]. */
     class Templates(val t0Ms: Double, val mask: DoubleArray, val known: DoubleArray, val onsets: DoubleArray)
 
-    private fun sung(l: Lyrics.Line): Boolean {
+    internal fun sung(l: Lyrics.Line): Boolean {
         val t = l.text.trim()
         return !(t.isEmpty() || t == "♪" || t == "♫" || t == "..." || t == "•••")
     }
@@ -1038,7 +1050,8 @@ object LyricsAutoSyncMath {
             val score = heard.score(open)
                 ?: return decided(Decision(Kind.NONE, "short", Math.rint(shownBefore).toLong(), null, null, null, heard.peaks.size))
             val post = LyricsTimingEvidence.posterior(score, logPrior, terms.window)
-            val (kind, why) = chooser.step(post, heardSec)
+            val lines = if (p.around) heard.linesHeard(post.bestMs, song(bb), inBlock) else Int.MAX_VALUE
+            val (kind, why) = chooser.step(post, heardSec, lines)
             val half = heard.half
             fun index(ms: Double) = (Math.rint(ms / LyricsTimingEvidence.LAG_MS).toInt() + half).coerceIn(0, score.size - 1)
             val k = index(post.bestMs)

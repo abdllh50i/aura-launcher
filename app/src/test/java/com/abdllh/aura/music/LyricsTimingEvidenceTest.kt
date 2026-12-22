@@ -87,12 +87,30 @@ class LyricsTimingEvidenceTest {
         val open = home(prior(open()), 5)
         assertTrue("open: ${open.at(0.0)}", open.at(0.0) < 0.25)
         // a song put right before: there, wherever that is
-        val kept = home(prior(Before(kept = true), cur = 900.0), 5)
+        val kept = home(prior(Before(kept = 0.7), cur = 900.0), 5)
         assertTrue("kept: ${kept.at(920.0)}", kept.at(920.0) > 0.6)
         // the same evidence for an offset says far more when it was likely before
         val lp = prior(Before())
         assertTrue(LyricsTimingEvidence.posterior(heard(0.0, 4.0), lp, 5).best > 0.95)
         assertTrue(LyricsTimingEvidence.posterior(heard(2_000.0, 4.0), lp, 5).at(2_000.0) < 0.5)
+    }
+
+    /** beta 16: an offset nobody vouches for is not shown before the song is heard when the lyrics as they are are likelier. */
+    @Test
+    fun aSongStartsFromTheLikeliestPlace() {
+        val known = listOf(Likely(0.0, 1.0, 45.0))
+        fun start(cur: Double, kept: Double, words: Boolean = true, delay: List<Likely> = known) =
+            LyricsTimingEvidence.startOf(Before(delay = delay, kept = kept), words, cur)
+        // his song of 2026-12-22: 1.06 s early by an old offset, the delay known
+        assertEquals(0.0, start(1_060.0, 0.35), 0.0)
+        assertEquals(0.0, start(450.0, 0.3), 0.0)
+        // a guess as likely as not stays, and so does one found by listening
+        assertEquals(500.0, start(500.0, 0.65, words = false), 0.0)
+        assertEquals(900.0, start(900.0, 0.7), 0.0)
+        // near enough already: no move for that
+        assertEquals(150.0, start(150.0, 0.3), 0.0)
+        // the delay not known: nowhere is likely, so it stays
+        assertEquals(450.0, start(450.0, 0.3, delay = open().delay), 0.0)
     }
 
     // ------------------------------------------------------------------------------------------ shown and kept

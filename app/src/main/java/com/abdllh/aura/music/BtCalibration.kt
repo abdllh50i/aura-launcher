@@ -184,20 +184,21 @@ object BtCalibration {
      * it stood. The delay is [dNow] now ([set]: just set, by this very song), the song's own offset stands at [before] as
      * against it. What is left of [found] once the delay is as it is now is the lyrics' own ([ownOffset]); for a Bluetooth
      * song ([bt]) less than its lyrics' own looseness is nothing. The lyrics are said to be the cause only when that can be
-     * told: the delay is [known] by the songs heard and this one's clock is exact, or there is no Bluetooth in it.
+     * told: the delay is [known] by the songs heard and this one's clock is exact, or there is no Bluetooth in it. A song
+     * left with no offset of its own was not off by itself: an old one went, and there is nothing to tell (beta 16).
      */
     fun verdict(found: Long, lock: Boolean, dStart: Long, dNow: Long, set: Boolean, known: Boolean, bt: Boolean, words: Boolean, before: Long): Verdict {
         val left = ownOffset(found, dStart, dNow)
         val next = when {
             !lock && !set -> before
             bt && abs(left) < ownLeast(words) -> 0L
-            else -> left.coerceIn(-15_000L, 15_000L)
+            else -> SyncOrigin.grid(left).coerceIn(-15_000L, 15_000L)
         }
         val moved = abs(next - before) >= 100L
         return Verdict(next, moved, when {
             set -> if (moved && next != 0L) Cause.BOTH else Cause.DELAY
-            !moved -> Cause.NONE
-            next != 0L && (known || !bt) -> Cause.LYRICS
+            !moved || next == 0L -> Cause.NONE
+            known || !bt -> Cause.LYRICS
             else -> Cause.UNSURE
         })
     }

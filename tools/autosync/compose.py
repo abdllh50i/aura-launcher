@@ -188,6 +188,31 @@ def _string_line(f0, dur, rng):
     return v * env
 
 
+def _lead(n, a, b, rng, root, beat, kind):
+    """The tune an intro plays from [a] to [b] s, before anybody sings: phrases of a melody on bowed or plucked strings, or
+    hummed ("ooh"). To the ear of the listener it is a voice the lyrics say nothing of."""
+    y = np.zeros(n)
+    scale = [0, 2, 3, 5, 7, 8, 10, 12]
+    at, t = int(rng.integers(0, len(scale))), a
+    while t < b - 0.4:
+        end = min(b - rng.uniform(0.0, 0.6), t + rng.uniform(2.0, 6.0))
+        while t < end - 0.15:
+            d = min(beat * float(rng.choice([0.5, 0.5, 1.0, 1.0, 2.0])), end - t)
+            at = int(np.clip(at + rng.integers(-2, 3), 0, len(scale) - 1))
+            f = root * (2 if kind == "ooh" else 4) * 2 ** (scale[at] / 12)
+            if kind == "pluck":
+                x = _pluck(f, max(0.35, d), rng, bright=rng.uniform(0.4, 0.75))
+            else:
+                x = _string_line(f, max(0.2, d + 0.05), rng)
+                if kind == "ooh":
+                    x = dsp.bandpass(x, 450, 800, 2) + 0.6 * dsp.bandpass(x, 900, 1300, 2)
+            s = int(t * SR)
+            y[s:s + len(x)] += x[:n - s]
+            t += d
+        t += beat * float(rng.choice([0.5, 1.0, 2.0]))
+    return dsp.bandpass(y, 300, 3500, 2)
+
+
 def band(seconds, rng, style, gaps, sections, bpm=None):
     """A backing of [seconds]: style flags, the sung lines' gaps [(a, b)] (a string line answers in some of them),
     sections [(a, b, gain_db)]. [bpm]: the beat the singing keeps (None: its own, unrelated to the singing). Returns
@@ -301,6 +326,11 @@ def band(seconds, rng, style, gaps, sections, bpm=None):
             ld[s:s + L] += v * env
             stt += d + rng.uniform(2.0, 8.0)
         y += ld / (np.std(ld) + 1e-9) * np.std(y) * 0.35
+    if style.get("lead"):
+        kind, a, b, g = style["lead"]
+        ld = _lead(n, a, b, rng, root, beat, kind)
+        on = ld[int(a * SR):int(b * SR)]
+        y += ld / (dsp.rms(on) + 1e-9) * dsp.rms(y) * g
     for (a, b, g) in sections:
         s, e = int(a * SR), int(min(b, seconds) * SR)
         y[s:e] *= 10 ** (g / 20)
@@ -336,11 +366,13 @@ class Song:
         return (m / (np.abs(m).max() + 1e-9) * 0.89).astype(np.float32)
 
 
-def compose(voice_pieces, rng, name, lang, grid=False):
+def compose(voice_pieces, rng, name, lang, grid=False, intro=None):
     """A song from one voice's pieces: intro, verse, chorus, break, verse, chorus, (bridge), chorus. [grid] (beta 15):
     sung to the band's beat, as real songs are: every line starts on a beat, one or two bars after the one before, every
     word on a half beat. What beats together repeats together, so the lyrics fit the sound almost as well a beat, a bar or
-    a line away: the hard case that the free singing of the other sets does not have."""
+    a line away: the hard case that the free singing of the other sets does not have. [intro] (beta 16): how long nobody
+    sings at first (s, from and to), with a tune playing most of the time and the band growing: Arabic songs often begin so,
+    and up to beta 15 no set had more than 16 s of it."""
     pool = list(range(len(voice_pieces)))
     rng.shuffle(pool)
     n_chorus = int(rng.integers(2, 4))
@@ -364,7 +396,7 @@ def compose(voice_pieces, rng, name, lang, grid=False):
     pieces_at = []
     lines = []
     gaps = []
-    t = rng.uniform(6.0, 16.0)  # intro
+    t = rng.uniform(6.0, 16.0) if intro is None else rng.uniform(*intro)  # intro
     sections = []
     prev_end = None
     for kind, p in plan:
@@ -412,6 +444,13 @@ def compose(voice_pieces, rng, name, lang, grid=False):
     if grid:
         style["grid"] = True
         style["riq"] = rng.random() < 0.65
+    if intro is not None:
+        first = lines[0]["start"]
+        if rng.random() < 0.85:
+            style["lead"] = (str(rng.choice(["strings", "pluck", "ooh"], p=[0.45, 0.35, 0.2])), float(rng.uniform(0.5, 6.0)),
+                             first - float(rng.uniform(0.0, 1.5)), float(rng.uniform(0.4, 1.0)))
+        if rng.random() < 0.6:
+            sections.append((0.0, first * float(rng.uniform(0.3, 0.9)), -float(rng.uniform(2.0, 8.0))))
     bd = band(duration, rng, style, gaps, sections, bpm)[:n]
     info = {"style": style, "legato": round(legato, 2), "lines": len(lines), "bpm": None if bpm is None else round(bpm, 1)}
     return Song(name, vox, bd, lines, duration, lang, info)

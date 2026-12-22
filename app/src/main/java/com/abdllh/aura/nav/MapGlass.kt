@@ -311,7 +311,7 @@ internal class MapGlass private constructor(private val app: Context, private va
 
     /** For the screen check. */
     fun report(): JSONObject = JSONObject().put("live", live).put("frames", frames).put("cpuMsPerFrame", if (frames > 0) Math.round(spentNs / 1e4 / frames) / 100.0 else 0.0)
-        .put("panes", scene?.panes?.size ?: 0).put("every", every).put("rest", rest).put("blamed", state.blamed).put("refused", state.why ?: "")
+        .put("panes", scene?.panes?.size ?: 0).put("every", every).put("rest", rest).put("blamed", state.blamed).put("judged", state.judged).put("refused", state.why ?: "")
 
     private class Prog(vs: String, fs: String, attr: Int) {
         val id = GLES20.glCreateProgram()
@@ -379,6 +379,11 @@ internal class MapGlass private constructor(private val app: Context, private va
             p.edit().putString("why", why).remove("trying").apply()
         }
 
+        /** What the map drew on trips with it and without it, fps, the last few times it was looked at: "44>57 51>53". */
+        var judged: String
+            get() = p.getString("judged", "").orEmpty()
+            set(v) = p.edit().putString("judged", v).apply()
+
         /** The trips on which the map drew better without it. */
         var blamed: Int
             get() = p.getInt("blamed", 0)
@@ -388,8 +393,11 @@ internal class MapGlass private constructor(private val app: Context, private va
     /** Trips start without it: the map drew better without on two of them, since one can be a bad moment. */
     val tripsWithout: Boolean get() = state.blamed >= BLAMED_MOST
 
-    /** On this trip the map drew better without it. */
-    fun blame() { state.blamed++ }
+    /** On a trip the map drew [with] fps with it and [without] without: [worth] going without for the rest of it. */
+    fun judged(with: Double, without: Double, worth: Boolean) {
+        state.judged = (state.judged.split(' ').filter { it.isNotEmpty() } + "${Math.round(with)}>${Math.round(without)}").takeLast(8).joinToString(" ")
+        if (worth) state.blamed++
+    }
 
     companion object {
         private const val TAG = "AuraGlass"

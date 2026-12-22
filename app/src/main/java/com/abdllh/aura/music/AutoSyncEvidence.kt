@@ -48,6 +48,8 @@ object LyricsTimingEvidence {
     /** The lags are looked at every 40 ms (the peak is refined between them). */
     const val LAG_STEP = 2
     const val LAG_MS = LAG_STEP * STEP_MS
+    /** The template's own autocorrelation is taken every 2 s of the places a song may be found at ([LyricsAutoSyncMath.Params.around]). */
+    private const val AROUND_STEP = 100
 
     // ------------------------------------------------------------------------------------------ what is heard
     /** Bands (Hz) whose level is kept beside the voice's bins: the voice's (1..6), and those a hiss fills (8..12). */
@@ -326,15 +328,26 @@ object LyricsTimingEvidence {
             return LyricsAutoSyncMath.templates(lines, t0, n, p).also { tpl = it }
         }
 
+        /** When each sung line begins (ms), and the stretches of the song heard so far (their start and end, ms). */
+        private val starts = lines.filter { LyricsAutoSyncMath.sung(it) }.map { it.ms }
+        private val stretches = ArrayList<DoubleArray>()
+
+        /** How many lines began in what was heard, had the song the offset [ms] ([openMs]: the unfinished block's start; [openN] frames). */
+        fun linesHeard(ms: Double, openMs: Double = 0.0, openN: Int = 0): Int = starts.count { l ->
+            val at = l - ms
+            stretches.any { at >= it[0] && at < it[1] } || (at >= openMs && at < openMs + openN * STEP_MS)
+        }
+
         fun add(f: Array<DoubleArray>, songMs: Double, n: Int, near: Double) {
             val b = sums(f, songMs, n, near)
+            stretches.add(doubleArrayOf(songMs, songMs + n * STEP_MS))
             closed.add(b)
             scoreOf(b, null)?.let { z -> val k = z.indices.maxByOrNull { z[it] }!!; peaks.add(doubleArrayOf((k - half) * LAG_MS, z[k])) }
         }
 
         /**
          * The sums of [n] frames 20 ms apart, the first heard at song time [songMs]: [f] their [PAIRS] series. [near]: the
-         * offset the template's own autocorrelation is taken at (the one shown).
+         * offset shown, which the template's own autocorrelation was taken at up to beta 15 (beta 16: all around, [Params.around]).
          */
         fun sums(f: Array<DoubleArray>, songMs: Double, n: Int, near: Double): Sums {
             val t = templatesFor(songMs)
@@ -365,20 +378,24 @@ object LyricsTimingEvidence {
                     }
                     s[0][k] = a0; s[1][k] = a1; s[2][k] = a2; s[3][k] = a3; s[4][k] = a4; s[5][k] = a5
                 }
-                var mf = 0.0
-                var mg = 0.0
-                for (i in 0 until n) { af[i] = x[i]; ag[i] = g[(g0 + gNear + i).coerceIn(0, ng - 1)]; mf += af[i]; mg += ag[i] }
-                mf /= n; mg /= n
-                for (i in 0 until n) { af[i] -= mf; ag[i] -= mg }
-                for (k in 0..min(ACF_K, n - 1)) {
-                    var a = 0.0
-                    var b = 0.0
-                    for (i in 0 until n - k) { a += af[i] * af[i + k]; b += ag[i] * ag[i + k] }
-                    out.acfF[c][k] = a
-                    out.acfG[c][k] = b
-                }
+                autocorrelation(af, n, out.acfF[c]) { x[it] }
+                if (p.around) for (shift in -p.maxLag..p.maxLag step AROUND_STEP) autocorrelation(ag, n, out.acfG[c]) { g[(g0 + shift + it).coerceIn(0, ng - 1)] }
+                else autocorrelation(ag, n, out.acfG[c]) { g[(g0 + gNear + it).coerceIn(0, ng - 1)] }
             }
             return out
+        }
+
+        /** Added to [into]: the autocorrelation of the [n] values of [at] less their mean ([a]: room for them). */
+        private inline fun autocorrelation(a: DoubleArray, n: Int, into: DoubleArray, at: (Int) -> Double) {
+            var m = 0.0
+            for (i in 0 until n) { a[i] = at(i); m += a[i] }
+            m /= n
+            for (i in 0 until n) a[i] -= m
+            for (k in 0..min(ACF_K, n - 1)) {
+                var s = 0.0
+                for (i in 0 until n - k) s += a[i] * a[i + k]
+                into[k] += s
+            }
         }
 
         /** What was heard says for each lag, in nats (its logarithm), the closed blocks and [open]; null while too little was. */
@@ -444,18 +461,18 @@ object LyricsTimingEvidence {
 
     /**
      * The chance of each offset before anything is heard (logarithms, by lag index of [half]): the lyrics' own error
-     * ([own]) about what the delay's error makes of it ([delay]). A song with an offset of its own already, found by
-     * listening before ([kept], as against the delay now): most of the chance is there.
+     * ([own]) about what the delay's error makes of it ([delay]). A song with an offset of its own already ([cur], as
+     * against the delay now): [kept] of the chance is there.
      */
-    fun prior(half: Int, own: Own, delay: List<Likely>, kept: Double? = null): DoubleArray {
+    fun prior(half: Int, own: Own, delay: List<Likely>, cur: Double = 0.0, kept: Double = 0.0): DoubleArray {
         val total = delay.sumOf { it.weight }
         return DoubleArray(2 * half + 1) { k ->
             val o = (k - half) * LAG_MS
             var v = 0.0
             for (d in delay) v += d.weight / total * own.at(o - d.ms, d.sdMs)
-            if (kept != null) {
-                val x = (o - kept) / KEPT_SD_MS
-                v = (1.0 - KEPT_SHARE) * v + KEPT_SHARE * exp(-0.5 * x * x) / (KEPT_SD_MS * SQRT_2PI)
+            if (kept > 0.0) {
+                val x = (o - cur) / KEPT_SD_MS
+                v = (1.0 - kept) * v + kept * exp(-0.5 * x * x) / (KEPT_SD_MS * SQRT_2PI)
             }
             ln(v)
         }
@@ -463,18 +480,34 @@ object LyricsTimingEvidence {
 
     /**
      * What was known before a song was heard. [delay]: how far its sound's place may be off ([Likely]; nothing said: an
-     * output known to a few hundredths). [kept]: it came with an offset found by listening before. [exactClock]: its place
-     * is known to the millisecond on both sides of a seek (the unit's own file, Naghm). [shown]: what the song shows
-     * already, when an earlier listening of the same play had moved it.
+     * output known to a few hundredths). [kept]: how much of the chance is at the offset it came with
+     * ([SyncOrigin.chanceOf]). [exactClock]: its place is known to the millisecond on both sides of a seek (the unit's own
+     * file, Naghm). [shown]: what the song shows, when that is not the offset it came with: an earlier listening of the same
+     * play had moved it, or it started from somewhere likelier ([startOf]).
      */
-    class Before(val delay: List<Likely> = listOf(Likely(0.0, 1.0, 60.0)), val kept: Boolean = false, val exactClock: Boolean = false,
+    class Before(val delay: List<Likely> = listOf(Likely(0.0, 1.0, 60.0)), val kept: Double = 0.0, val exactClock: Boolean = false,
                  val own: Own? = null, val shown: Double? = null) {
         fun logPrior(half: Int, wordTimed: Boolean, cur: Double): DoubleArray =
-            prior(half, own ?: if (wordTimed) OWN_WORDS else OWN_LINES, delay, if (kept) cur else null)
+            prior(half, own ?: if (wordTimed) OWN_WORDS else OWN_LINES, delay, cur, kept)
     }
 
-    private const val KEPT_SHARE = 0.7
     private const val KEPT_SD_MS = 110.0
+
+    /**
+     * Where a song that came with the offset [cur] starts from, before any of it is heard (beta 16): there, or at the
+     * likeliest place when that is clearly likelier and a move worth making. For an offset nobody vouches for (Naghm's own
+     * estimate, an old one): the lines need not show it until the listening has found it wrong.
+     */
+    fun startOf(before: Before, wordTimed: Boolean, cur: Double): Double {
+        val t = if (wordTimed) TERMS_WORDS else TERMS_LINES
+        val lp = before.logPrior(LyricsAutoSyncMath.Params().maxLag / LAG_STEP, wordTimed, cur)
+        val p = posterior(DoubleArray(lp.size), lp, t.window)
+        if (p.best - p.at(cur) < START_GAIN || abs(p.bestMs - cur) < t.moveMs) return cur
+        // (the lyrics as they are, when the likeliest place is only the delay's own looseness from there)
+        return if (abs(p.bestMs) < BtCalibration.ownLeast(wordTimed)) 0.0 else p.bestMs
+    }
+
+    private const val START_GAIN = 0.1
 
     /** The chance of an offset, summed about each lag ([chance]: within the window), with where it is centred. */
     class Posterior(val p: DoubleArray, val half: Int, window: Int) {
@@ -541,13 +574,18 @@ object LyricsTimingEvidence {
         val keepAfterS: Double,
         val keepSteps: Int,
         /** Kept as a new offset from this far off the song's own (ms); nearer, the song's own is confirmed. */
-        val keepMs: Double = 200.0
+        val keepMs: Double = 200.0,
+        /**
+         * Kept only once this many lines were heard to begin (beta 16): after an intro of half a minute the time heard says
+         * little, and a line of an LRC is up to a quarter of a second off by itself.
+         */
+        val keepLines: Int = 0
     )
 
     val TERMS_WORDS = Terms(window = 5, moveMs = 250.0, show = 0.65, gain = 0.35, steps = 3, leaveShow = 0.75, leaveGain = 0.5, leaveSteps = 4,
         moves = 4, showAfterS = 10.0, keep = 0.985, keepAfterS = 15.0, keepSteps = 3)
     val TERMS_LINES = Terms(window = 7, moveMs = 300.0, show = 0.75, gain = 0.65, steps = 6, leaveShow = 0.85, leaveGain = 0.65, leaveSteps = 7,
-        moves = 4, keep = 0.99, keepAfterS = 20.0, keepSteps = 5)
+        moves = 4, keep = 0.99, keepAfterS = 20.0, keepSteps = 5, keepLines = 4)
 
     /** A quiet move: [heardS] seconds in, to [ms] (as against the delay at the listening's start), the chance [p] it had. */
     class Move(val heardS: Double, val ms: Double, val p: Double)
@@ -583,9 +621,9 @@ object LyricsTimingEvidence {
         private var sure = 0
         private var sureMs = 0.0
 
-        /** The decision after [heardS] seconds: SHOW (now [shown]), LOCK or RIGHT (the end), or NONE and why. */
-        fun step(p: Posterior, heardS: Double): Pair<LyricsAutoSyncMath.Kind, String> {
-            if (heardS >= t.keepAfterS && p.best >= t.keep) {
+        /** The decision after [heardS] seconds, [lines] of them begun at the best offset: SHOW (now [shown]), LOCK or RIGHT (the end), or NONE and why. */
+        fun step(p: Posterior, heardS: Double, lines: Int = Int.MAX_VALUE): Pair<LyricsAutoSyncMath.Kind, String> {
+            if (heardS >= t.keepAfterS && lines >= t.keepLines && p.best >= t.keep) {
                 if (sure > 0 && abs(p.bestMs - sureMs) > 200.0) sure = 0
                 sure++
                 sureMs = p.bestMs

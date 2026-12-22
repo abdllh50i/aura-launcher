@@ -1393,7 +1393,7 @@ class AuraMap(ctx: Context, interactive: Boolean, texture: Boolean, private val 
 
     /**
      * The map before its glass. On a trip that is not drawn at close to 60 for two looks in a row, the glass does less ([MapGlass.every]), and after two more it goes for a moment: if that is clearly better it stays away for
-     * this trip ([MapGlass.blame]), and if not it was not to blame and comes back. True: nothing is said of the map itself yet.
+     * this trip ([MapGlass.judged]), and if not it was not to blame and comes back. True: nothing is said of the map itself yet.
      */
     private fun judgeGlass(rate: Double): Boolean {
         val g = glass ?: return false
@@ -1412,7 +1412,8 @@ class AuraMap(ctx: Context, interactive: Boolean, texture: Boolean, private val 
                 glassStep = 3
                 val worth = rate > rateWithGlass * GLASS_GAIN
                 Log.i(TAG, "the map drew ${"%.0f".format(Locale.ROOT, rateWithGlass)} fps with its glass and ${"%.0f".format(Locale.ROOT, rate)} without: ${if (worth) "without on this trip" else "it stays"}")
-                if (worth) g.blame() else g.rest = false
+                g.judged(rateWithGlass, rate, worth)
+                if (!worth) g.rest = false
                 return true
             }
         }

@@ -225,6 +225,9 @@ object Lyrics {
     fun sameLines(a: List<Line>, b: List<Line>) =
         a.size == b.size && a.indices.all { Words.sameText(a[it].text, b[it].text) && abs(a[it].ms - b[it].ms) <= 2000L }
 
+    /** Every line at the very time the other has it (beta 16): what was heard of the one's timing holds for the other's. */
+    fun sameTiming(a: List<Line>, b: List<Line>) = a === b || (a.size == b.size && a.indices.all { a[it].ms == b[it].ms })
+
     /**
      * A timing made by listening ([LyricsSync]) kept as the song's lyrics: the next play is timed at once. [lines] are
      * the lines shown with their times; [covered], how much of the song was heard.

@@ -184,7 +184,7 @@ class EvidenceParityTest {
             val post = LyricsTimingEvidence.posterior(score, lp, terms.window)
             assertEquals("$name block $k best", (e["best"] as Number).toDouble(), post.bestMs, 1e-3)
             assertEquals("$name block $k chance", (e["chance"] as Number).toDouble(), post.best, 1e-6)
-            val (kind, why) = chooser.step(post, (k + 1) * 5.0)
+            val (kind, why) = chooser.step(post, (k + 1) * 5.0, ev.linesHeard(post.bestMs))
             assertEquals("$name block $k ($why)", e["kind"], kind.name.lowercase())
             assertEquals("$name block $k shown", (e["shown"] as Number).toDouble(), chooser.shown, 1e-3)
             seen.add(kind.name.lowercase())

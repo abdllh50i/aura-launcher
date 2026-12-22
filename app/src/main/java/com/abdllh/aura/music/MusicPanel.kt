@@ -212,6 +212,8 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
      * plays from (the unit's own file, or the phone over Bluetooth).
      */
     private class LyricSong(val key: String, val title: String, val artist: String, val sec: Int, val track: Track? = null, val bt: Boolean = false) {
+        /** Naghm's own id of it, from the first moment it is known to be what Naghm plays ([isNaghmSong]). */
+        var naghmId = ""
         /** The length "no lyrics for this song" is kept by: not a Bluetooth song's, which the phone tells on some plays and not on others. */
         val offSec: Int get() = if (bt) 0 else sec
     }
@@ -465,28 +467,39 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
                 lyricsView.removeCallbacks(naghmWaitFallback)
                 startFallbackLyricsLookup(s)
             }
-            // Mirror live per-track timing offset updates from Naghm (manual iPhone tweak or internal audio auto-sync).
-            val liveOff = PhoneLink.lyricsOffsetMs
-            if (lyricsShown == s.key && lyricsResult != null && liveOff != lastPhoneOffsetSynced) {
-                lastPhoneOffsetSynced = liveOff
-                if (liveOff != lyricsOffset) {
-                    // (Naghm's own timing, the owner's on the phone or its own listening: the unit's listening never
-                    // fights it — beta 11)
-                    if (OnDeviceAudioSync.active) OnDeviceAudioSync.end("Naghm's timing", close = false)
-                    SyncOrigin.keep(this, s.title, s.artist, SyncOrigin.Origin(SyncOrigin.Kind.PHONE, liveOff, at = System.currentTimeMillis()))
-                    lyricsOffset = liveOff
-                    lyricsBtD = SyncOrigin.BTD_FOLLOW
-                    quiet = null
-                    lyrics { it.at(positionNow() + lyricsShift) }
-                    moreSheet?.takeIf { it.isOpen }?.refresh()
-                }
-            }
-        }
+            // (a guess or no offset any more, taken while the song goes on: it is listened to from there)
+            val shown = lyricsResult
+            if (shown != null && lyricsShown == s.key && hearNaghm(s, shown)) startAutoAudioSync(shown)
+        } else if (!PhoneLink.connected) naghmOffsetSeen = null // (when it is back its first word is a first look again)
         syncRows()
     }
     /** Naghm's lyrics already looked at (the listener runs with its every state). */
     private var phoneSeen: Lyrics.Result? = null
-    private var lastPhoneOffsetSynced: Long = Long.MIN_VALUE
+    /** Naghm's offset for the song that shows as last looked at, or as it was sent there; null: not looked at yet. */
+    private var naghmOffsetSeen: Long? = null
+
+    /**
+     * What Naghm says of the timing of the song that shows, once per word of it ([SyncOrigin.phoneWord], beta 16): the owner's
+     * own is taken and kept as his; what may be only Naghm's estimate is taken as a guess. True when the song's offset is
+     * another one now that may be listened to.
+     */
+    private fun hearNaghm(s: LyricSong, r: Lyrics.Result): Boolean {
+        val says = PhoneLink.lyricsOffsetMs
+        val seen = naghmOffsetSeen
+        if (says == seen) return false
+        naghmOffsetSeen = says
+        val kind = when (SyncOrigin.phoneWord(says, seen, SyncOrigin.of(this, s.title, s.artist, lyricsOffset))) {
+            SyncOrigin.Word.NOTHING -> return false
+            // (his reset to 0 is kept as set here: at the song's next play a 0 says only that Naghm has none)
+            SyncOrigin.Word.HIS -> if (says == 0L) SyncOrigin.Kind.MANUAL else SyncOrigin.Kind.PHONE
+            SyncOrigin.Word.GUESS -> SyncOrigin.Kind.GUESS
+            SyncOrigin.Word.GONE -> SyncOrigin.Kind.NONE
+        }
+        if (OnDeviceAudioSync.active) OnDeviceAudioSync.end("Naghm's timing", close = false)
+        applySongOffset(s, r, says, notifyPhone = false, showSnack = false,
+            origin = SyncOrigin.Origin(kind, says, at = System.currentTimeMillis(), btD = SyncOrigin.BTD_FOLLOW))
+        return kind == SyncOrigin.Kind.GUESS || kind == SyncOrigin.Kind.NONE
+    }
     private var naghmWaitKey: String? = null
     private val naghmWaitFallback = Runnable {
         val s = lyricsSong
@@ -496,9 +509,19 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         }
     }
 
-    /** True when [s] is the song currently playing through Naghm on the iPhone. */
-    private fun isNaghmSong(s: LyricSong?): Boolean =
-        s != null && s.bt && PhoneLink.active && (BtMusic.viaNaghm || BtMusic.sameSong(PhoneLink.title, s.title))
+    /**
+     * [s] is the song Naghm plays ([SyncOrigin.isNaghms]). As the songs change Naghm says the next one first, while the one
+     * before still shows here: nothing it says then is about that one (beta 16).
+     */
+    private fun isNaghmSong(s: LyricSong?): Boolean {
+        if (s == null || !s.bt || !PhoneLink.active || !SyncOrigin.isNaghms(s.naghmId, s.title, PhoneLink.id, PhoneLink.title)) return false
+        s.naghmId = PhoneLink.id
+        return true
+    }
+
+    /** Naghm went on to another recording under the very names of the song that shows: another song, with its own lyrics and timing. */
+    private fun anotherRecording(): Boolean =
+        BtMusic.viaNaghm && lyricsSong?.naghmId.orEmpty().let { it.isNotEmpty() && it != PhoneLink.id }
 
     /** Naghm's own lyrics for the Bluetooth song [s], matched directly by active Naghm track id. */
     private fun phoneLyrics(s: LyricSong?): Lyrics.Result? {
@@ -770,19 +793,23 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
             // (once per song: the phone's own length, when it told one, helps to pick the right recording)
             else LyricSong("bt:${BtMusic.title}|${BtMusic.artist}", BtMusic.title, BtMusic.artist, BtMusic.phoneDurationSec, bt = true)
         } else Player.current?.let { LyricSong("lib:${it.id}", it.title, it.artist, (it.durationMs / 1000).toInt(), track = it) }
-        if (s?.key == lyricsKey && lyricsKey != null) return
+        if (s?.key == lyricsKey && lyricsKey != null) {
+            if (s?.bt != true || !anotherRecording()) return
+            lyricsShown = null
+            autoDoneKey = null
+        }
         // another song: what listened to the one before stops (its timing goes on being made, and is kept)
         LyricsSync.end()
         OnDeviceAudioSync.end("another song", close = false)
         lyrics { it.note(null) }
         lyricsKey = s?.key
         lyricsSong = s
+        naghmOffsetSeen = null
         // (another song: its own correction comes with its lyrics; the same one shown again keeps its own meanwhile)
         if (lyricsShown != s?.key) {
             lyricsOffset = 0L
             lyricsBtD = SyncOrigin.BTD_FOLLOW
             quiet = null
-            lastPhoneOffsetSynced = Long.MIN_VALUE
             lyricsResult = null
             translatedKey = null
             translatedLines = null
@@ -802,7 +829,6 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
             val phone = phoneLyrics(s)
             if (phone != null) {
                 phoneSeen = phone
-                lastPhoneOffsetSynced = PhoneLink.lyricsOffsetMs
                 PhoneLink.lyricsTranslations?.let { tr ->
                     translatedKey = s.key
                     translatedLines = tr
@@ -868,33 +894,40 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
                 val old = lyricsResult
                 val same = lyricsShown == key && old != null && Lyrics.sameLines(old.lines, r.lines)
                 val gainedWords = old != null && r.wordsCovered > old.wordsCovered + 0.05f
+                // (other times than those that show, Naghm's after the unit's own: up to beta 15 the same words kept the old
+                // ones on the screen, with the new ones' offset)
+                val anew = old != null && !Lyrics.sameTiming(old.lines, r.lines)
                 lyricsResult = r
                 // the owner's correction kept with these lyrics (a Bluetooth song's: see onLineTap; the very lyrics that
                 // show go on with the one they have, which may be newer than what they were read with)
                 if (r !== old) {
-                    val keepPrev = same && lyricsOffset != 0L && r.offsetMs == 0L
+                    // (Naghm's lyrics come with Naghm's offset: what it says, not the unit's own — [hearNaghm] below)
+                    val carried = if (r === PhoneLink.lyrics) 0L else r.offsetMs
+                    val keepPrev = same && lyricsOffset != 0L && carried == 0L
                     if (!keepPrev) {
                         val s0 = lyricsSong
-                        lyricsOffset = if (s0 != null) {
-                            if (r.offsetMs != 0L) r.offsetMs else Lyrics.savedOffset(this, s0.title, s0.artist)
-                        } else 0L
+                        lyricsOffset = if (s0 == null) 0L else if (carried != 0L) carried else Lyrics.savedOffset(this, s0.title, s0.artist)
                         lyricsBtD = btRefOf(s0, lyricsOffset)
                         // (other lines, or another offset with them: what was shown for the ones before is not theirs)
                         if (!same) quiet = null
                     }
+                    if (anew) quiet = null
                 }
-                val at = positionNow() + lyricsShift
                 if (!same) {
                     translatedKey = null; translatedLines = null; translationOn = false; translating = false
                     lyrics { it.show(r) }
-                } else if (gainedWords) {
+                } else if (gainedWords || anew) {
                     lyrics { it.timeLines(r) }
                 }
-                if (com.abdllh.aura.BuildConfig.DEBUG) android.util.Log.d("AuraMusic", "lyrics up: ${r.source}, ${r.lines.size} lines, words=${r.wordsCovered}, offset $lyricsOffset, put up: ${!same}")
                 lyricsShown = key
+                lyricsSong?.let { if (isNaghmSong(it)) hearNaghm(it, r) }
+                val at = positionNow() + lyricsShift
+                if (com.abdllh.aura.BuildConfig.DEBUG) android.util.Log.d("AuraMusic", "lyrics up: ${r.source}, ${r.lines.size} lines, words=${r.wordsCovered}, offset $lyricsOffset, put up: ${!same}, timed again: ${same && (gainedWords || anew)}")
                 lyrics { it.needSync = unknown; it.at(at) }
                 listenFor(r)
-                startAutoAudioSync(r, force = false)
+                // (what listens began with the other times: again, with these)
+                if (anew) OnDeviceAudioSync.end("other lines", close = false)
+                startAutoAudioSync(r, force = anew)
                 if (r.synced && lyricsSong?.bt == true) offerDelayHint()
                 if (fullWaits) { fullWaits = false; showFull(true, remember = false) }
             }
@@ -943,14 +976,20 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
             // (another source's timed lyrics carry their recording's length, as LRCLIB's do: see refreshLyrics)
             if (s.bt && r.durationSec > 0) BtMusic.offerDuration(r.durationSec, title, artist, BtMusic.FROM_LYRICS)
             val unknown = positionUnknown
-            // (a new timing: a correction made on the one before does not apply to it, and was not kept with it)
+            // (a new timing: a correction made on the one before does not apply to it, and was not kept with it; and what
+            // listens for that begins again. The very times that show, with their words: all stays as it is — beta 16)
+            val anew = lyricsResult?.let { !Lyrics.sameTiming(it.lines, r.lines) } ?: true
             lyricsResult = r
-            lyricsOffset = r.offsetMs
-            lyricsBtD = btRefOf(s, lyricsOffset)
-            quiet = null
+            if (anew) {
+                lyricsOffset = r.offsetMs
+                lyricsBtD = btRefOf(s, lyricsOffset)
+                quiet = null
+                OnDeviceAudioSync.end("other lines", close = false)
+            }
             val at = positionNow() + lyricsShift
             lyrics { it.timeLines(r); it.needSync = unknown; it.at(at) }
             listenFor(r)
+            if (anew) startAutoAudioSync(r, force = true)
         }
     }
 
@@ -1037,27 +1076,32 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
                                 origin: SyncOrigin.Origin? = null) {
         // (an offset found as against the delay as it is now: kept with it, or as the lyrics' own while the delay is
         // known by ear — beta 13)
-        val o = origin ?: SyncOrigin.Origin(SyncOrigin.Kind.MANUAL, newOffset, at = System.currentTimeMillis(), btD = newBtRef(s))
+        val off = SyncOrigin.grid(newOffset)
+        val o = origin?.at(off) ?: SyncOrigin.Origin(SyncOrigin.Kind.MANUAL, off, at = System.currentTimeMillis(), btD = newBtRef(s))
         if (o.kind == SyncOrigin.Kind.MANUAL && OnDeviceAudioSync.active) OnDeviceAudioSync.end("the owner's own timing", close = false)
         SyncOrigin.keep(this, s.title, s.artist, o)
         quiet = null
-        lyricsOffset = newOffset
+        lyricsOffset = off
         lyricsBtD = if (s.bt) SyncOrigin.refOf(o, BtCalibration.legacyD(this)) else SyncOrigin.BTD_FOLLOW
         tapLitUntil = 0L
-        Lyrics.keepOffset(this, s.title, s.artist, s.sec, newOffset, r.lines)
+        Lyrics.keepOffset(this, s.title, s.artist, s.sec, off, r.lines)
         // (Naghm on the phone is told only the lyrics' own timing: the Bluetooth delay is the car's, not the phone's)
-        if (notifyPhone && isNaghmSong(s) && (newOffset == 0L || lyricsBtD == SyncOrigin.BTD_FOLLOW)) {
-            lastPhoneOffsetSynced = newOffset
-            PhoneLink.sendLyricsOffset(PhoneLink.id, newOffset)
-        }
+        if (notifyPhone && (off == 0L || lyricsBtD == SyncOrigin.BTD_FOLLOW)) tellNaghm(s, off)
         lyrics { it.needSync = false; it.at(positionNow() + lyricsShift) }
         if (showSnack) {
-            val msg = if (newOffset == 0L) getString(R.string.kar_timing_reset)
-            else getString(R.string.music_timing_synced_val, formatSignedSec(newOffset))
+            val msg = if (off == 0L) getString(R.string.kar_timing_reset)
+            else getString(R.string.music_timing_synced_val, formatSignedSec(off))
             Snack.show(this, msg, aboveDp = snackAbove)
         }
         if (LyricsSync.wordsOnly) listenFor(r)
         moreSheet?.takeIf { it.isOpen }?.refresh()
+    }
+
+    /** Naghm keeps [off] for song [s] while it plays it: as set by hand there, so its own estimate leaves the song alone. */
+    private fun tellNaghm(s: LyricSong, off: Long) {
+        if (!isNaghmSong(s)) return
+        naghmOffsetSeen = off
+        PhoneLink.sendLyricsOffset(PhoneLink.id, off)
     }
 
     private fun formatSignedSec(ms: Long): String {
@@ -1265,7 +1309,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
     /** Quick timing controls in MoreSheet: available on any song with synced lyrics (BT, Naghm, YouTube, USB). */
     internal val lyricsCanAdjustTiming: Boolean get() = fullLyricsOk && lyricsResult?.synced == true
     internal val lyricsTimingSub: String get() {
-        quietNow?.let { return getString(R.string.music_timing_by_ear, formatSignedSec(it)) }
+        quietNow?.let { return if (it == 0L) getString(R.string.music_timing_auto) else getString(R.string.music_timing_by_ear, formatSignedSec(it)) }
         if (lyricsOffset == 0L) return getString(R.string.music_timing_auto)
         val s = lyricsSong
         val auto = s != null && SyncOrigin.of(this, s.title, s.artist, lyricsOffset).kind == SyncOrigin.Kind.AUTO
@@ -1370,24 +1414,30 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         val calibrateOnly = kind == "calibrate"
         // beta 15: where this song's timing may be found before it is heard. Naghm's clock is exact, so it is the delay's
         // own uncertainty (with the lyrics' own error, or Naghm's offset, about it); the module's whole seconds leave more
-        val before = LyricsTimingEvidence.Before(
-            delay = if (!s.bt) listOf(LyricsTimingEvidence.Likely(0.0, 1.0, 60.0))
-                else BtCalibration.beliefNow(this).errors(dAtStart).map { LyricsTimingEvidence.Likely(it.ms + lKnown, it.weight, if (naghm) it.sdMs else 300.0) },
-            // (found right by listening before, and what it was found with still holds)
-            kept = origin.kind == SyncOrigin.Kind.AUTO && (lyricsBtD != SyncOrigin.BTD_FOLLOW ||
-                (if (origin.foundD >= 0L) abs(dAtStart - origin.foundD) < BtCalibration.MIN_CHANGE_MS else lyricsOffset != 0L)),
-            exactClock = exact,
-            own = if (calibrateOnly && measureKind != null) BtCalibration.ownOf(measureKind) else null,
-            shown = quietNow?.toDouble())
+        val delay = if (!s.bt) listOf(LyricsTimingEvidence.Likely(0.0, 1.0, 60.0))
+            else BtCalibration.beliefNow(this).errors(dAtStart).map { LyricsTimingEvidence.Likely(it.ms + lKnown, it.weight, if (naghm) it.sdMs else 300.0) }
+        // (found right by listening before, and what it was found with still holds)
+        val holds = lyricsBtD != SyncOrigin.BTD_FOLLOW ||
+            (if (origin.foundD >= 0L) abs(dAtStart - origin.foundD) < BtCalibration.MIN_CHANGE_MS else lyricsOffset != 0L)
+        val wordTimed = LyricsAutoSyncMath.wordTimed(r.lines)
+        fun before(shown: Long?) = LyricsTimingEvidence.Before(delay, SyncOrigin.chanceOf(origin, holds, wordTimed), exactClock = exact,
+            own = if (calibrateOnly && measureKind != null) BtCalibration.ownOf(measureKind) else null, shown = shown?.toDouble())
+        // beta 16: an offset nobody vouches for is only where the song may be; it starts from the likeliest place
+        if (kind == "recheck" && quietNow == null) {
+            val start = SyncOrigin.grid(LyricsTimingEvidence.startOf(before(null), wordTimed, curNow.toDouble()).toLong())
+            if (abs(start - curNow) >= 100L) autoShow(s, r, start, dAtStart)
+        }
         OnDeviceAudioSync.begin(this, OnDeviceAudioSync.Session(
             key = s.key, result = r, curOffset = curNow, kind = kind, source = source, clockKind = clock,
             heardPosMs = heardPos,
             onDecision = { out -> autoOutcome(s, r, origin, out, dAtStart, measureKind, lKnown, calibrateOnly) },
             // (nothing on the screen while it listens: the owner did not want the note, beta 12)
             onListeningChanged = { },
-            before = before,
+            before = before(quietNow),
             // (a song heard for the delay alone shows as it does until the delay itself is known)
-            onShow = { ms -> if (!calibrateOnly) autoShow(s, r, ms, dAtStart) }
+            onShow = { ms -> if (!calibrateOnly) autoShow(s, r, ms, dAtStart) },
+            origin = "${origin.kind.name.lowercase()} ${origin.offsetMs}" + (if (lyricsBtD != SyncOrigin.BTD_FOLLOW) " at $lyricsBtD" else "") +
+                (if (naghm) ", naghm ${PhoneLink.lyricsOffsetMs}" else "")
         ))
     }
 
@@ -1400,9 +1450,16 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         BtCalibration.Cause.UNSURE -> getString(R.string.music_auto_listen_locked, formatSignedSec(own))
     }
 
+    /**
+     * The timing of [r] is still what shows for [s]. beta 16: the lines count, not the very object: Naghm sends its lyrics
+     * again with every offset it is told, and up to beta 15 whatever was heard after that went nowhere.
+     */
+    private fun stillShows(s: LyricSong, r: Lyrics.Result): Boolean = !isGone && lyricsKey == s.key && lyricsSong?.naghmId == s.naghmId &&
+        lyricsResult?.let { Lyrics.sameTiming(it.lines, r.lines) } == true
+
     /** The best offset so far is shown for now (beta 15): the lines go there, and nothing is kept or said. */
     private fun autoShow(s: LyricSong, r: Lyrics.Result, ms: Long, dAtStart: Long) {
-        if (isGone || lyricsKey != s.key || lyricsResult !== r) return
+        if (!stillShows(s, r)) return
         quiet = Quiet(s.key, ms, dAtStart)
         lyrics { it.at(positionNow() + lyricsShift) }
         moreSheet?.takeIf { it.isOpen }?.refresh()
@@ -1437,7 +1494,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         val change = if (measureKind == null || !decided) null else BtCalibration.add(this,
             BtCalibration.Measure(now, Integer.toHexString(s.key.hashCode()), BtCalibration.implied(dAtStart, found, lKnown),
                 BtCalibration.weightOf(measureKind), measureKind))
-        if (isGone || lyricsKey != s.key || lyricsResult !== r) return
+        if (!stillShows(s, r)) return
         if (calibrateOnly) {
             if (decided) OnDeviceAudioSync.noteCause(s.key, if (change != null) BtCalibration.Cause.DELAY else BtCalibration.Cause.NONE,
                 dAtStart, BtMusic.effectiveDelayMs, BtCalibration.known(this), lKnown)
@@ -1445,7 +1502,9 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
             return
         }
         if (!decided) {
-            if (was.kind == SyncOrigin.Kind.LEGACY_AUTO && out.heardSec >= RECHECK_ENOUGH_S)
+            // (one that shows somewhere else by now is heard again at the next play)
+            if ((was.kind == SyncOrigin.Kind.LEGACY_AUTO || was.kind == SyncOrigin.Kind.GUESS) && out.heardSec >= RECHECK_ENOUGH_S &&
+                abs((quietNow ?: lyricsOffsetNow) - lyricsOffsetNow) < 100L)
                 SyncOrigin.keep(this, s.title, s.artist, SyncOrigin.Origin(SyncOrigin.Kind.CHECKED, lyricsOffset, 0, now, lyricsBtD))
             return
         }
@@ -1468,6 +1527,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
             val confirms = if (was.kind == SyncOrigin.Kind.AUTO) was.confirms + 1 else 1
             SyncOrigin.keep(this, s.title, s.artist, SyncOrigin.Origin(SyncOrigin.Kind.AUTO, lyricsOffset, confirms, now,
                 if (lyricsOffset == 0L) SyncOrigin.BTD_FOLLOW else lyricsBtD, foundD))
+            if (known && (lyricsOffset == 0L || lyricsBtD == SyncOrigin.BTD_FOLLOW)) tellNaghm(s, lyricsOffset)
             lyrics { it.at(positionNow() + lyricsShift) }
             moreSheet?.takeIf { it.isOpen }?.refresh()
         }
@@ -1478,13 +1538,13 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         Snack.show(this, msg, aboveDp = snackAbove, action = getString(R.string.music_auto_listen_undo)) {
             // (only while it is still this song with the timing just set: it shows again as it did before, and is his; the
             // delay, which is every song's, stays as it is, so what it was is kept in this song's offset)
-            if (!isGone && lyricsKey == s.key && lyricsResult === r && lyricsOffset == next) {
+            if (stillShows(s, r) && lyricsOffset == next) {
                 val apart = change != null && prevBtD == SyncOrigin.BTD_FOLLOW
                 val back = if (apart) prev + (dNow - dAtStart) else prev
                 applySongOffset(s, r, back, notifyPhone = isNaghmSong(s) && !apart, showSnack = false,
                     origin = SyncOrigin.Origin(SyncOrigin.Kind.MANUAL, back, at = System.currentTimeMillis(), btD = if (apart) dNow else prevBtD))
                 // (Naghm knows only the lyrics' own: as it was before this)
-                if (apart && isNaghmSong(s)) { lastPhoneOffsetSynced = prev; PhoneLink.sendLyricsOffset(PhoneLink.id, prev) }
+                if (apart) tellNaghm(s, prev)
                 OnDeviceAudioSync.noteUndone(s.key)
                 Snack.show(this, R.string.music_auto_listen_undone, aboveDp = snackAbove)
             }

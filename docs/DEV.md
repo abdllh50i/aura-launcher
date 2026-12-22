@@ -3786,3 +3786,84 @@ How the terms were chosen: on two other sets, so that at most about 8 % of the s
 * All the songs are made up. The size of the lyrics' own errors is drawn from the same guess that the rule starts from, so the gain on his songs may be smaller if his lyrics are off more often.
 * The emulator heard those same made-up songs, from files and not through a microphone. English was only measured, not looked at.
 * Not on the unit yet: how it does with real singing in his car, and the load on its processor.
+
+## Whose offset it is, a long intro, and lyrics that come twice (2.0.0-beta.16: `music/SyncOrigin.kt`, `PhoneLink.kt`, `MusicPanel.kt`, `AutoSyncEvidence.kt`, `OnDeviceAudioSync.kt`, `BtCalibration.kt`, `Lyrics.kt`, `LyricsView.kt`)
+
+From his first Screen check with beta.15 (2026-12-22, 12:40). The Bluetooth delay was right and stays: 0.76 s, set by ear, a chance of 99 % from seven songs. What was late or early came from the songs' own offsets, and all of it from what the unit made of them, not from what it heard.
+
+**What went wrong on the car**
+
+* A song came 1.06 s early. The ear put it right at −0.05 s with a chance of 99 % after 7.4 s, but moved it only after 12.5 s. Its 450 ms was the lyrics' own, from Naghm; its record of whose it is had been written over, so it was read against the delay of before beta.13 (150 ms), which adds 610 ms.
+* As that song ended, Naghm's word of the *next* one was taken for a new timing of this one: its listening ended there, and the next song's 0 went into its record. That is how records were written over in the first place, once per song change with Naghm.
+* A song that was right from its start went 4.5 s wrong for 3 s, after 40 s of intro.
+
+**Whose an offset is** (`SyncOrigin`)
+
+* A song is Naghm's by Naghm's own id, taken once its title fits (`isNaghms`). Up to beta.15 any Bluetooth song was, while Naghm played. Another recording under the same title is another song.
+* Naghm sends one number and does not say who set it. `phoneWord` reads it as what it must be:
+
+  | Naghm says | At the first look at a song | While it plays |
+  |---|---|---|
+  | what the unit has, within 10 ms | nothing new (the unit's own, back from the phone) | nothing new |
+  | 0 | it has none: an offset that was Naghm's goes, the unit's own stays | he reset it: kept as his |
+  | 0.25 s more or less than before | | his tap |
+  | a number Naghm never finds by itself (under 0.45 s, or not in steps of 0.05 s) | his | his |
+  | any other | a guess (`Kind.GUESS`), unless the unit's ear or his hand has set the song here | left for the next play: the unit is listening itself |
+
+  Naghm listens too, on the phone, 12 and 22 s into a song nobody set (`AudioSyncDetector` there). On the made-up songs it spoke for 15-17 % of those whose lyrics are right (always wrong then) and for 53-58 % of those that are off (right in about half to two thirds). So before the song is heard a guess has 30 % of the chance, 45 % for an LRC, and 20 % more when it is whole taps (`chanceOf`), and it is listened to.
+* What beta.15 and before kept as the phone's was every number Naghm sent. Of those records a 0 counts for nothing now, and one Naghm may have found itself is a guess (`resolve`; they are told by their delay, which they do not have).
+* An offset whose record is another's (`resolve`) is listened to once more, and is read the way that leaves the song nearer to its lyrics as they are.
+* A guess, or an old offset nobody vouches for, no longer shows until the listening finds it wrong: the song starts from its likeliest place (`LyricsTimingEvidence.startOf`), which with the delay known is mostly the lyrics as they are.
+* Offsets are kept and sent to 10 ms, as Naghm keeps them. What the unit decided is told to Naghm also when it is 0, so the phone shows the same and its own estimate leaves the song alone.
+* Until Naghm says the offset the unit has just sent, what it had before is no news (`PhoneLink.Sent`).
+
+**Lyrics that come twice.** Naghm sends its lyrics again with every offset it is told, the unit's included. The panel compared the object, not the lines, so whatever was heard after that was dropped, and «تراجع» did nothing. It goes by the lines' times now (`Lyrics.sameTiming`). When other lines do come (Naghm's after the unit's own, or a better source), the listening begins again with them. If they were the same words at other times, the screen even kept the old times and took the new lyrics' offset with them; it takes the new times now (`LyricsView.timeLines`).
+
+**A long intro.** How much is said by a second heard depends on how alike the seconds are. That was reckoned with the lyrics at the offset shown; in an intro nothing is sung there, so every frame counted as new and the music of the intro soon said a lot. Now it is reckoned with the lyrics all around that place (`Params.around`). An LRC's offset is also kept only once four of its lines were heard (`Terms.keepLines`).
+
+**The numbers.** The made-up songs of beta.15 had intros of a few seconds, which is why none of this showed. `corpus.py --intro 15 60` makes them with an intro of 15-60 s: a tune on strings, plucked or hummed, and a band that grows. Counted is the minute from the first line on, since nothing shows before. Set o was used to choose, set n was run once (free singing); f and i are beta.15's own sets, with short intros:
+
+| Set | Lyrics | Bluetooth delay | Songs | Seconds wrong of the 60 from the first line | Shown wrong for a while | Kept wrong |
+|---|---|---|---|---|---|---|
+| n, long intros, free singing, held out | word-timed | known | 150 | 6.2 → 5.1 | 6.0 % → 0.0 % | 2.0 % → 0.0 % |
+| n, long intros, free singing, held out | word-timed | not known | 150 | 11.8 → 10.9 | 8.7 % → 0.0 % | 2.0 % → 0.7 % |
+| n, long intros, free singing, held out | LRC | known | 150 | 13.5 → 13.9 | 4.0 % → 4.0 % | 1.3 % → 1.3 % |
+| n, long intros, free singing, held out | LRC | not known | 150 | 21.2 → 21.3 | 6.0 % → 6.0 % | 0.0 % → 0.0 % |
+| o, long intros, on the beat | word-timed | known | 150 | 9.5 → 5.8 | 13.3 % → 0.0 % | 6.0 % → 0.0 % |
+| o, long intros, on the beat | word-timed | not known | 150 | 14.5 → 13.1 | 13.3 % → 1.3 % | 2.7 % → 0.0 % |
+| o, long intros, on the beat | LRC | known | 150 | 16.0 → 15.6 | 6.0 % → 4.7 % | 6.0 % → 4.7 % |
+| o, long intros, on the beat | LRC | not known | 150 | 22.8 → 22.7 | 12.7 % → 10.7 % | 6.7 % → 4.0 % |
+| f, short intros, free singing | word-timed | known | 288 | 4.2 → 4.2 | 0.0 % → 0.0 % | 0.0 % → 0.0 % |
+| f, short intros, free singing | word-timed | not known | 288 | 13.3 → 13.3 | 0.0 % → 0.0 % | 0.0 % → 0.0 % |
+| f, short intros, free singing | LRC | known | 300 | 17.3 → 17.4 | 0.0 % → 0.0 % | 1.3 % → 1.3 % |
+| f, short intros, free singing | LRC | not known | 300 | 23.7 → 23.7 | 1.7 % → 2.0 % | 1.0 % → 1.0 % |
+| i, short intros, on the beat | word-timed | known | 240 | 5.6 → 5.6 | 0.0 % → 0.0 % | 0.0 % → 0.0 % |
+| i, short intros, on the beat | word-timed | not known | 240 | 16.2 → 16.1 | 0.4 % → 0.4 % | 0.0 % → 0.0 % |
+| i, short intros, on the beat | LRC | known | 240 | 17.1 → 17.0 | 1.7 % → 1.7 % | 0.8 % → 0.8 % |
+| i, short intros, on the beat | LRC | not known | 240 | 26.8 → 26.7 | 3.3 % → 2.9 % | 0.0 % → 0.4 % |
+
+Six songs one after the other in one car, seconds wrong of the same minute: n 9.3 → 7.9, o 11.5 → 10.6, f 10.4 → 10.3, i 12.8 → 12.9. The processor does about the same, 0.28-0.35 % of one desktop core for each second heard (beta.15 on the same songs: 0.26-0.34 %).
+
+In plain terms: with a long intro about one word-timed song in ten was shown at a wrong place for a while, and one in thirty kept there. Now it is 2 and 1 of those 600 songs. An LRC gains little, and songs with a short intro are as they were. These numbers know nothing of whose offset is whose; that part is in the unit tests (`SyncOriginTest`) and the drive below.
+
+**Tried and left out:** showing an LRC's move only after two or three of its lines, and six lines before keeping one. Neither was better.
+
+**Seen on the emulator** (2026-12-22; a stand-in for Naghm that keeps offsets to 10 ms, sends its lyrics again with each one, and makes its own estimates; the delay set by ear to 0.76 s as on his car):
+
+* A song with beta.15's leftovers (450 ms and the next song's record) showed right from its start, and was kept at 0 after 18 s. When Naghm went on to the next song in the middle of its listening, its record stayed as it was.
+* A song for which Naghm sent its own wrong 450 ms showed right from its start. Another wrong estimate 10 s in changed nothing. It was kept at 0 after 25 s and Naghm was told.
+* 41 s of intro: nothing moved, and the song was found right after 54 s, 13 s after its first line.
+* Lyrics off by 0.95 s: moved after 20 s, kept at 0.96 s after 26 s with its message. Naghm sent the lyrics again at that moment, and «تراجع» put it back, on the phone too.
+* Lyrics off by −0.42 s: kept at −0.44 s, the same on the phone, and right from the start at the next play.
+* A tap of 0.25 s on the phone and then a reset there: both taken as his.
+* The same words sent again 1.9 s earlier in the middle of a song: the lines and their words went by the new times at once, and the listening began again and found them right.
+
+**The glass over the map** (same report). On two of his trips the map drew over 10 % better without the glass, so his trips start without it (`MapGlass.tripsWithout`). For the same reason the check's glass steps measured a glass at rest. They measure it now whatever the trips do, and the report has what the map drew with and without it on trips (`judged`, "44>57" for 44 fps with it and 57 without). Nothing else was changed in it: that needs those numbers first.
+
+**The Screen check** (`p_autosync`) keeps the last 24 listenings instead of 8, with whose offset the song had and what Naghm said (`origin`), where it started from (`startedAt`), and how many songs have an offset of each kind (`songs`: with a record, and of those not 0).
+
+**Not known**
+
+* Not on the unit yet. The songs are made up, and the stand-in does what Naghm's source says it does.
+* Naghm could say who set the offset it sends (its own estimate or the owner). Then nothing would have to be guessed. That is a change in the iPhone app and was not made here.
+* A song he left and came back to is still not heard again (see beta.15).

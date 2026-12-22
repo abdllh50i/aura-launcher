@@ -120,8 +120,10 @@ class BtCalibrationTest {
         // what is within a word's (a line's) own looseness is nothing
         v(BtCalibration.Cause.NONE, 0L, false, 120L, 1_050L, 1_050L)
         v(BtCalibration.Cause.NONE, 0L, false, 210L, 1_050L, 1_050L, words = false)
-        // an offset kept before is wrong now: taken away, and the lyrics are not blamed for it
-        v(BtCalibration.Cause.UNSURE, 0L, true, 60L, 1_050L, 1_050L, before = 400L)
+        // an offset kept before is wrong now: taken away, and there is nothing to tell
+        v(BtCalibration.Cause.NONE, 0L, true, 60L, 1_050L, 1_050L, before = 400L)
+        // (to 10 ms, as Naghm keeps it)
+        v(BtCalibration.Cause.LYRICS, 420L, true, 417L, 1_050L, 1_050L)
         // found right where it stood: as it was
         v(BtCalibration.Cause.NONE, 400L, false, 330L, 1_050L, 1_050L, lock = false, before = 400L)
     }

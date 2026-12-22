@@ -63,7 +63,8 @@ object OnDeviceAudioSync {
      */
     private const val POLL_MS = 250L
     private const val STEP_EVERY = 4
-    private const val KEEP_SESSIONS = 8
+    /** The last sessions kept for the report (beta 16: 8 were a drive's last twenty minutes). */
+    private const val KEEP_SESSIONS = 24
 
     /** The system's own sound is not used on its own (beta 12, see above); [SystemAudio] stays for a later decision. */
     private const val USE_SYSTEM_AUDIO = false
@@ -94,7 +95,9 @@ object OnDeviceAudioSync {
         /** What was likely before the song was heard (beta 15: the delay's chance, an offset found before). */
         val before: LyricsTimingEvidence.Before = LyricsTimingEvidence.Before(),
         /** The offset to show for now, not sure yet (beta 15; main thread). */
-        val onShow: (Long) -> Unit = {}
+        val onShow: (Long) -> Unit = {},
+        /** Whose the song's offset was as it began, and what Naghm said of it ([SyncOrigin]; for the report). */
+        val origin: String = ""
     ) {
         val listener = LyricsAutoSyncMath.Listener(result.lines, curOffset, params, before)
         val startedAt = System.currentTimeMillis()
@@ -631,6 +634,8 @@ object OnDeviceAudioSync {
             .put("wordTimed", s.result.wordsCovered >= 0.9f)
             .put("lines", s.result.lines.size)
             .put("cur", s.curOffset)
+            .put("origin", s.origin)
+            .put("startedAt", s.before.shown?.let { Math.round(it) } ?: JSONObject.NULL)
             .put("heardSec", round1(l.heardSec))
             .put("levelDb", round1(l.levelDb))
             .put("stretches", s.stretches)
@@ -742,7 +747,7 @@ object OnDeviceAudioSync {
     }
 
     private fun terms(t: LyricsTimingEvidence.Terms) = JSONObject().put("show", t.show).put("gain", t.gain).put("steps", t.steps)
-        .put("keep", t.keep).put("keepAfterS", t.keepAfterS).put("keepSteps", t.keepSteps).put("keepMs", t.keepMs)
+        .put("keep", t.keep).put("keepAfterS", t.keepAfterS).put("keepSteps", t.keepSteps).put("keepMs", t.keepMs).put("keepLines", t.keepLines)
 
     /**
      * The Screen check's part: the last sessions' summaries, whether the system's own sound can be had here and why not
@@ -752,6 +757,7 @@ object OnDeviceAudioSync {
         val arr = try { file(c).takeIf { it.isFile }?.let { JSONArray(it.readText()) } } catch (_: Throwable) { null } ?: JSONArray()
         return JSONObject()
             .put("sessions", arr)
+            .put("songs", try { SyncOrigin.count(c) } catch (t: Throwable) { JSONObject().put("error", t.toString()) })
             .put("systemAudio", try { SystemAudio.status(c) } catch (t: Throwable) { JSONObject().put("error", t.toString()) })
             // (beta 13: the Bluetooth delay heard from the songs, apart from each song's own lyrics)
             .put("btDelay", try { BtCalibration.report(c) } catch (t: Throwable) { JSONObject().put("error", t.toString()) })

@@ -430,18 +430,33 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
 
     /**
      * Times (or newly arrived real word/syllable timings) for the lines already shown: updates word/syllable timings
-     * in place with zero layout jump whenever the same lines are already displayed.
+     * in place with zero layout jump whenever the same lines are already displayed. Line times that are others too
+     * (beta 16: another source's) take the breaks between the lines with them; where those fall elsewhere, the lines go up anew.
      */
     fun timeLines(r: Lyrics.Result) {
         if (!r.synced) return
         val same = pending == null && sourceLines.size == r.lines.size && views.size == displayRows.size &&
             r.lines.indices.all { Words.sameText(sourceLines[it].text, r.lines[it].text) }
         if (!same || !synced) { show(r); return }
+        val moved = !Lyrics.sameTiming(sourceLines, r.lines)
+        val fresh = if (moved) LyricsEngine.buildDisplayRows(r.lines, true) else emptyList()
+        if (moved && (fresh.size != displayRows.size || fresh.indices.any { fresh[it].isInterlude != displayRows[it].isInterlude || fresh[it].sourceIndex != displayRows[it].sourceIndex })) {
+            // (the same words: what is written under them stays)
+            val under = translations
+            show(r)
+            translations = under
+            return
+        }
         sourceLines = r.lines
         val updatedRows = ArrayList<LyricsEngine.DisplayRow>(displayRows.size)
         for ((k, row) in displayRows.withIndex()) {
             val v = views[k]
-            if (!row.isInterlude && row.sourceIndex in r.lines.indices) {
+            if (moved) {
+                val n = fresh[k]
+                updatedRows.add(n)
+                if (n.isInterlude) { v.interludeStartMs = n.ms; v.interludeEndMs = n.endMs }
+                else v.words(Words.times(r.lines, n.sourceIndex), n.line.ends, n.line.syllables)
+            } else if (!row.isInterlude && row.sourceIndex in r.lines.indices) {
                 val srcLine = r.lines[row.sourceIndex]
                 val nextMs = r.lines.getOrNull(row.sourceIndex + 1)?.ms ?: (srcLine.ms + 4500L)
                 val endMs = if (srcLine.endMs > srcLine.ms) srcLine.endMs else nextMs

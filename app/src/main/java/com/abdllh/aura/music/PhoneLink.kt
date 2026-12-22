@@ -70,9 +70,40 @@ object PhoneLink {
     /** Live iOS AVAudioSession Bluetooth output latency reported by Naghm (ms, 0 when unknown). */
     var outputLatencyMs = 0L
         private set
-    /** Live per-track lyrics timing offset reported by Naghm (ms; positive advances lyrics earlier). */
+    /**
+     * The lyrics' timing offset Naghm has for the song [id] (ms; positive: the lyrics earlier), or the one just sent there
+     * ([sendLyricsOffset]). Naghm does not say who set it ([SyncOrigin.phoneWord]).
+     */
     var lyricsOffsetMs = 0L
         private set
+    private val sent = Sent()
+
+    /**
+     * An offset on its way to Naghm (beta 16): until Naghm says that one, what it had before is only what it said before it
+     * got ours, and not the owner taking it back.
+     */
+    class Sent {
+        private var last: Long? = null
+        private val old = ArrayList<Long>()
+        private fun same(a: Long, b: Long) = kotlin.math.abs(a - b) <= SyncOrigin.GRID_MS
+        fun sent(ms: Long, before: Long) { old.add(before); last = ms }
+        fun clear() { last = null; old.clear() }
+        /** Naghm says [ms]: whether that is news. */
+        fun news(ms: Long): Boolean {
+            val l = last ?: return true
+            if (!same(ms, l) && old.any { same(it, ms) }) return false
+            clear()
+            return true
+        }
+    }
+
+    private fun offsetSaid(message: JSONObject, key: String) {
+        if (!message.has(key) || message.isNull(key)) return
+        val sec = message.optDouble(key, 0.0)
+        if (sec.isNaN()) return
+        val ms = Math.round(sec * 1000.0).coerceIn(-15_000L, 15_000L)
+        if (sent.news(ms)) lyricsOffsetMs = ms
+    }
     /** Measured TCP ping/pong round-trip time to the iPhone (ms), used to halve network clock lag. */
     var rttMs = 0L
         private set
@@ -137,7 +168,7 @@ object PhoneLink {
     fun sendLyricsOffset(songId: String, offsetMs: Long) {
         if (!connected || songId.isBlank()) return
         val clamped = offsetMs.coerceIn(-15_000L, 15_000L)
-        lyricsOffsetMs = clamped
+        if (songId == id) { sent.sent(clamped, lyricsOffsetMs); lyricsOffsetMs = clamped }
         send(JSONObject().put("type", "lyricsOffset").put("id", songId).put("offset", clamped / 1000.0))
     }
 
@@ -242,7 +273,7 @@ object PhoneLink {
                 val was = connected
                 connected = false
                 id = ""; title = ""; artist = ""; artUrl = ""; art = null; durationMs = 0L; playing = false
-                outputLatencyMs = 0L; lyricsOffsetMs = 0L; rttMs = 0L; pingSentAt = 0L
+                outputLatencyMs = 0L; lyricsOffsetMs = 0L; sent.clear(); rttMs = 0L; pingSentAt = 0L
                 lyrics = null; lyricsId = ""; lyricsTitle = ""; lyricsReceivedId = ""; lyricsTranslations = null
                 if (was) { note("lost $host"); changed() }
             }
@@ -277,6 +308,8 @@ object PhoneLink {
                 val newId = text(message, "id")
                 val newArt = text(message, "art")
                 if (newId != id) {
+                    sent.clear()
+                    lyricsOffsetMs = 0L
                     lyrics = null
                     lyricsId = ""
                     lyricsTitle = ""
@@ -295,10 +328,7 @@ object PhoneLink {
                     val lat = message.optDouble("outputLatency", 0.0)
                     if (!lat.isNaN() && lat >= 0.0) outputLatencyMs = (lat * 1000.0).toLong().coerceIn(0L, 1500L)
                 }
-                if (message.has("lyricsOffset") && !message.isNull("lyricsOffset")) {
-                    val off = message.optDouble("lyricsOffset", 0.0)
-                    if (!off.isNaN()) lyricsOffsetMs = (off * 1000.0).toLong().coerceIn(-15_000L, 15_000L)
-                }
+                offsetSaid(message, "lyricsOffset")
                 if (newArt != artUrl) { artUrl = newArt; art = null; loadArt(newArt) }
                 changed()
                 if (askedId.isNotEmpty() && newId == askedId) asked(true)
@@ -311,10 +341,7 @@ object PhoneLink {
                 lyricsTitle = text(message, "title")
                 lyrics = lyricsOf(message)
                 lyricsTranslations = LyricsEngine.parsePhoneTranslationsJson(rawJson)
-                if (message.has("offset") && !message.isNull("offset")) {
-                    val off = message.optDouble("offset", 0.0)
-                    if (!off.isNaN()) lyricsOffsetMs = (off * 1000.0).toLong().coerceIn(-15_000L, 15_000L)
-                }
+                if (msgId == id) offsetSaid(message, "offset")
                 changed()
             }
         }

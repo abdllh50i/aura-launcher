@@ -486,12 +486,7 @@ object BtMusic {
     }
 
     /** The same song in the module's words and Naghm's (the module may cut a long title). */
-    fun sameSong(a: String, b: String): Boolean {
-        val x = a.trim()
-        val y = b.trim()
-        if (x.isEmpty() || y.isEmpty()) return false
-        return x.equals(y, ignoreCase = true) || (x.length >= 8 && y.startsWith(x)) || (y.length >= 8 && x.startsWith(y))
-    }
+    fun sameSong(a: String, b: String): Boolean = SyncOrigin.sameTitle(a, b)
 
     // ------------------------------------------------------------------------------------------ phone calls
     /**
