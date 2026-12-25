@@ -28,6 +28,7 @@ import com.abdllh.aura.nav.NavSession
 import com.abdllh.aura.nav.TripMemory
 import com.abdllh.aura.phone.Calls
 import com.abdllh.aura.system.CarAudio
+import com.abdllh.aura.system.CarLamps
 import com.abdllh.aura.system.CarLink
 import com.abdllh.aura.system.DriveState
 import com.abdllh.aura.system.NwdBridge
@@ -245,6 +246,7 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
         OverlayWindow.addListener(windowListener)
         clock.makeWay(false)
         CarLink.addListener(carListener)
+        CarLamps.addListener(carListener)
         CarDay.onChange = { if (carOpen) carCard.sync(false) }
         syncCar(false)
         if (carWanted) { carWanted = false; openCar(true, animate = false) }
@@ -256,6 +258,7 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
         NavSession.removeListener(navListener)
         DriveState.removeListener(driveListener)
         CarLink.removeListener(carListener)
+        CarLamps.removeListener(carListener)
         OverlayWindow.removeListener(windowListener)
         CarDay.onChange = null
         room.removeCallbacks(carAway)
@@ -353,6 +356,7 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
     /** What stands open, on the car itself; the word under the date; the card, when it is up. */
     private fun syncCar(animate: Boolean) {
         stage.setOpen(CarLink.open ?: 0, animate)
+        stage.setLamps(CarLamps.lit, animate)
         carChip.sync(animate, quiet = carOpen, covered = chipCovered())
         if (carOpen || carCard.visibility == View.VISIBLE) carCard.sync(animate)
     }

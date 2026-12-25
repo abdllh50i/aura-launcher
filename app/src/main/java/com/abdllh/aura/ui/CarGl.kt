@@ -605,8 +605,10 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         @JvmField val open = FloatArray(6)
         /** The lamps inside, 0 to 1. */
         @JvmField var dome = 1f
+        /** And those outside: how far on, 0 to 1. */
+        @JvmField var lamps = 1f
         fun copyFrom(o: State) {
-            a = o.a; b = o.b; t = o.t; shown = o.shown; rest = o.rest; restMix = o.restMix; dome = o.dome
+            a = o.a; b = o.b; t = o.t; shown = o.shown; rest = o.rest; restMix = o.restMix; dome = o.dome; lamps = o.lamps
             o.open.copyInto(open)
         }
     }
@@ -652,6 +654,11 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         private set
     @Volatile var partsFine = 0f
         private set
+    /** What the lit lamps add to the turning frames is in the GPU (diagnostics); until then only the crisp copy has them. */
+    @Volatile var lampsIn = false
+        private set
+    @Volatile var lampsError: String? = null
+        private set
 
     private val table = CarTable.of(context)
     private val app = context.applicationContext
@@ -689,6 +696,15 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
     private var restTex = 0
     private var restMask = 0
     private var wallTex = 0
+    private var lampMap: CarLampMap? = null
+    private var lampSheet = 0
+    private var lampRest = 0
+    private var lampFull: Prog? = null
+    private var lampThin: Prog? = null
+    private val lampBoxes = FloatArray(2 * CarLampMap.MOST * 4)
+    private val lampPlaces = FloatArray(2 * CarLampMap.MOST * 4)
+    private val lampRects = LampRects()
+    private var lampQuads: FloatBuffer? = null
     private var quad: FloatBuffer? = null
     private var loadFile: RandomAccessFile? = null
     private var loadPath: File? = null
@@ -730,6 +746,10 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         val lampX = u("u_lx")
         val lampY = u("u_ly")
         val lampS = u("u_ls")
+        // (only of the one with "#define LAMPS")
+        val on = u("u_on")
+        val lampBox = u("u_lb")
+        val lampAt = u("u_lt")
     }
 
     init {
@@ -892,6 +912,7 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
             applyLook()
             Log.i(TAG, "GL car up in ${SystemClock.elapsedRealtime() - t0} ms")
             drawRunnable.run()
+            gl?.post { lampsUp() } // (after the first frame, which is there sooner without them: they come on in the entrance)
             if (cur.open.any { it > 0f }) wantParts() // (a door is open already: they do not wait for the frames)
         } catch (e: Throwable) {
             release()
@@ -925,9 +946,9 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         if (!EGL14.eglMakeCurrent(display, eglSurface, eglSurface, eglCtx)) throw IllegalStateException("eglMakeCurrent")
     }
 
-    private fun program(cheapMirror: Boolean): Prog {
+    private fun program(cheapMirror: Boolean, lamps: Boolean = false): Prog {
         val vs = shader(GLES20.GL_VERTEX_SHADER, VERTEX)
-        val fs = shader(GLES20.GL_FRAGMENT_SHADER, (if (cheapMirror) "#define CHEAP_MIRROR\n" else "") + FRAGMENT)
+        val fs = shader(GLES20.GL_FRAGMENT_SHADER, (if (cheapMirror) "#define CHEAP_MIRROR\n" else "") + (if (lamps) "#define LAMPS\n" else "") + FRAGMENT)
         val id = GLES20.glCreateProgram()
         GLES20.glAttachShader(id, vs)
         GLES20.glAttachShader(id, fs)
@@ -945,6 +966,10 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         GLES20.glUniform1i(p.u("u_aa"), 4)
         GLES20.glUniform1i(p.u("u_ab"), 5)
         GLES20.glUniform1i(p.u("u_am"), 6)
+        if (lamps) {
+            GLES20.glUniform1i(p.u("u_da"), 7)
+            GLES20.glUniform1i(p.u("u_db"), 8)
+        }
         GLES20.glUniform4f(p.u("u_rect"), RECT_X, RECT_Y, RECT_W, RECT_H)
         GLES20.glUniform4f(p.u("u_vr"), RECT_X, RECT_Y, RECT_W, RECT_H)
         statics(p)
@@ -1005,14 +1030,14 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         }
         lookOfGl = dark
         look = CarLook(dark)
-        full?.let { statics(it) }
-        thin?.let { statics(it) }
+        for (p in arrayOf(full, thin, lampFull, lampThin)) p?.let { statics(it) }
         CarEtc.wallRgb(app, dark)?.let { (w, rgb) -> upload(wallTex, GLES20.GL_NEAREST, w, rgb.size / 3 / w, rgb) }
         CarEtc.rest(app, t, dark, t.defaultFrame)?.let { r ->
             uploadRest(t, r)
             restFrame = t.defaultFrame
             main.post { onRestReady?.invoke(t.defaultFrame) }
         }
+        if (lampFull != null) lampSheets()
         closeLoad()
         have.fill(false)
         queued.fill(false)
@@ -1030,6 +1055,68 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         val w = CarEtc.Frames { f, frames -> if (run == loadRun && loaded) takeFrames(f, frames, t) }
         watching = w
         CarEtc.watch(app, dark, h, w)
+    }
+
+    /** The program that knows the lamps, and what they add ([CarLampMap]). Any failure leaves them off, and the car as it is. */
+    private fun lampsUp() {
+        if (!loaded || lampFull != null) return
+        try {
+            val n = IntArray(2)
+            GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_IMAGE_UNITS, n, 0)
+            if (n[0] < 9) throw IllegalStateException("${n[0]} textures")
+            lampMap = CarLampMap.of(app) ?: throw IllegalStateException("no map")
+            GLES20.glGenTextures(2, n, 0)
+            lampRest = n[0]
+            lampSheet = n[1]
+            lampQuads = ByteBuffer.allocateDirect(lampRects.at.size / 4 * 12 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
+            lampFull = program(false, true)
+            lampSheets()
+            if (cur.lamps > 0f) drawNow()
+        } catch (e: Throwable) {
+            noLamps(e)
+        }
+    }
+
+    /** The crisp copy's light at once, that of the turning frames read beside this thread. */
+    private fun lampSheets() {
+        val m = lampMap ?: return
+        val dark = isDark
+        lampsIn = false
+        try {
+            upload(lampRest, GLES20.GL_LINEAR, m.restW, m.restH, CarLampMap.read(app, dark, true, m.restW, m.restH))
+        } catch (e: Throwable) {
+            noLamps(e)
+            return
+        }
+        val h = gl ?: return
+        val run = eglCtx
+        Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+            try {
+                val px = CarLampMap.read(app, dark, false, m.sheetW, m.sheetH)
+                h.post {
+                    if (!loaded || eglCtx != run || dark != isDark) return@post
+                    try {
+                        upload(lampSheet, GLES20.GL_LINEAR, m.sheetW, m.sheetH, px)
+                        val e = GLES20.glGetError()
+                        if (e != GLES20.GL_NO_ERROR) throw IllegalStateException("0x" + Integer.toHexString(e))
+                        lampsIn = true
+                        if (cur.lamps > 0f) drawNow()
+                    } catch (e: Throwable) {
+                        noLamps(e)
+                    }
+                }
+            } catch (e: Throwable) {
+                h.post { noLamps(e) }
+            }
+        }, "car-lamps").apply { isDaemon = true; start() }
+    }
+
+    private fun noLamps(e: Throwable) {
+        Log.w(TAG, "lamps: $e")
+        lampsError = e.toString()
+        lampMap = null
+        lampsIn = false
     }
 
     /** Frames that are ready, on their way to the GPU one per message, so a draw waits for one at most. A whole set at once (any start but the first): the spin's frames first (78 to 108, for the entrance), then the nearest to where the car stands. */
@@ -1256,13 +1343,13 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         val live = if (wide > 0f) parts else null
         if (live != null) try {
             val by = Math.floorMod(nb - na + n / 2, n) - n / 2
-            live.paint((na + by * mix) * 360f / n, table.masterScale, table.masterX + at - table.x, table.masterY, s.open, s.dome, isDark, wallTex)
+            live.paint((na + by * mix) * 360f / n, table.masterScale, table.masterX + at - table.x, table.masterY, s.open, s.dome, if (lampMap != null) s.lamps else 0f, isDark, wallTex)
             stageArray()
         } catch (e: Throwable) {
             noParts(e)
         }
-        try {
-            GLES20.glViewport(0, 0, vw, vh)
+        val on = if (s.shown > .004f && lampMap != null) s.lamps else 0f
+        fun dress(p: Prog) {
             GLES20.glUseProgram(p.id)
             val maskA = if (sa >= 0) masks[sa] else restMask
             val maskB = if (crisp || sb < 0) restMask else masks[sb]
@@ -1294,14 +1381,23 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
             val la = table.lamps[na]
             val lb = table.lamps[nb]
             fun lamp(i: Int) = la[i] + (lb[i] - la[i]) * mix
-            val g = look.glow * s.shown
+            val g = look.glow * s.shown * on
             GLES20.glUniform4f(p.lampX, lamp(0), lamp(3), lamp(6), lamp(9))
             GLES20.glUniform4f(p.lampY, lamp(1), lamp(4), lamp(7), lamp(10))
             GLES20.glUniform4f(p.lampS, lamp(2) * g, lamp(5) * g, lamp(8) * g, lamp(11) * g)
             GLES20.glUniform4f(p.tyreX, lamp(12), lamp(15), lamp(18), lamp(21))
             GLES20.glUniform4f(p.tyreY, lamp(13), lamp(16), lamp(19), lamp(22))
             GLES20.glUniform4f(p.tyreS, lamp(14), lamp(17), lamp(20), lamp(23))
+        }
+        try {
+            GLES20.glViewport(0, 0, vw, vh)
+            dress(p)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            if (on > 0f) {
+                val a = lampLight(0, table, if (sa >= 0) sa else restAt, sa < 0, at)
+                val b = lampLight(1, table, if (crisp) ai else if (sb >= 0) sb else restAt, crisp || sb < 0, at)
+                if (a || b) lampDraw(table, p === thin, if (a) on else 0f, if (b) on else 0f, mix, near, at, ::dress)
+            }
             if (live != null && parts != null) live.lay((wide / PARTS_IN).coerceAtMost(1f), s.shown, wallTex, quad!!)
             if (!EGL14.eglSwapBuffers(display, eglSurface)) {
                 // the surface or the context went away: what stands under the view shows until a new start succeeds
@@ -1321,6 +1417,62 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
             release()
             fail("draw: $e")
         }
+    }
+
+    /** What the lamps add to one of the two pictures ([k] 0 or 1) into the boxes: of the turning frame [i], or of the crisp copy, if that is what [rest] says. False: there is nothing for it yet. */
+    private fun lampLight(k: Int, t: CarTable, i: Int, rest: Boolean, at: Float): Boolean {
+        val from = k * CarLampMap.MOST * 4
+        lampBoxes.fill(0f, from, from + CarLampMap.MOST * 4)
+        val m = lampMap ?: return false
+        val own = rest && i == t.defaultFrame // (any other crisp copy is its frame's own picture)
+        if (!own && !lampsIn) return false
+        val b = if (own) m.rest else m.frames[i]
+        val w = if (own) m.restW else m.sheetW
+        val h = if (own) m.restH else m.sheetH
+        // px of its picture to one of the frame's
+        val px = if (own) t.scale else 1f
+        val x0 = if (own) (t.restX(i) - at) / t.scale else t.box[0]
+        val y0 = if (own) (t.restBox[1] - t.y) / t.scale else t.box[1]
+        for (n in 0 until b.size / CarLampMap.STEP) {
+            val o = from + n * 4
+            val s = n * CarLampMap.STEP
+            lampBoxes[o] = x0 + b[s] / px; lampBoxes[o + 1] = y0 + b[s + 1] / px; lampBoxes[o + 2] = b[s + 2] / px; lampBoxes[o + 3] = b[s + 3] / px
+            lampPlaces[o] = b[s + 4].toFloat() / w; lampPlaces[o + 1] = b[s + 5].toFloat() / h; lampPlaces[o + 2] = px / w; lampPlaces[o + 3] = px / h
+        }
+        bind(7 + k, if (own) lampRest else lampSheet)
+        return true
+    }
+
+    /** The stage once more, only where the lamps' light is, by the program that adds it: on the car and in what the floor shows of it. */
+    private fun lampDraw(t: CarTable, cheapOne: Boolean, onA: Float, onB: Float, mix: Float, near: Int, at: Float, dress: (Prog) -> Unit) {
+        val p = if (cheapOne) lampThin ?: program(true, true).also { lampThin = it } else lampFull ?: return
+        val r = lampRects
+        r.clear()
+        val mirror = if (mix < .5f) 0 else 1
+        for (k in 0..1) {
+            if (if (k == 0) onA <= 0f || mix >= .999f else onB <= 0f || mix <= .001f) continue
+            for (n in 0 until CarLampMap.MOST) {
+                val o = (k * CarLampMap.MOST + n) * 4
+                if (lampBoxes[o + 2] <= 0f) continue
+                r.box(lampBoxes[o], lampBoxes[o + 1], lampBoxes[o + 2], lampBoxes[o + 3], t.scale, at, t.y)
+                if (k == mirror) r.mirrored(lampBoxes[o], lampBoxes[o + 1], lampBoxes[o + 2], lampBoxes[o + 3], t.hullX[near], t.hullY[near], look.r0, look.r1, t.scale, at, t.y)
+            }
+        }
+        val q = lampQuads ?: return
+        if (r.count == 0) return
+        dress(p)
+        GLES20.glUniform2f(p.on, onA, onB)
+        GLES20.glUniform4fv(p.lampBox, 2 * CarLampMap.MOST, lampBoxes, 0)
+        GLES20.glUniform4fv(p.lampAt, 2 * CarLampMap.MOST, lampPlaces, 0)
+        q.clear()
+        for (i in 0 until r.count) {
+            val x0 = r.at[i * 4]; val y0 = r.at[i * 4 + 1]; val x1 = r.at[i * 4 + 2]; val y1 = r.at[i * 4 + 3]
+            q.put(x0).put(y0).put(x1).put(y0).put(x0).put(y1).put(x0).put(y1).put(x1).put(y0).put(x1).put(y1)
+        }
+        q.flip()
+        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, q)
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 6 * r.count)
+        stageArray()
     }
 
     private fun bind(unit: Int, texture: Int) {
@@ -1409,6 +1561,12 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         restTex = 0
         restMask = 0
         wallTex = 0
+        lampRest = 0
+        lampSheet = 0
+        lampFull = null
+        lampThin = null
+        lampMap = null
+        lampsIn = false
         restFrame = -1
         full = null
         thin = null
@@ -1455,7 +1613,8 @@ void main() {
     gl_Position = vec4((a_pos.x - u_vr.x) / u_vr.z * 2.0 - 1.0, 1.0 - (a_pos.y - u_vr.y) / u_vr.w * 2.0, 0.0, 1.0);
 }"""
 
-        // tools/car_stage.frag of the design, as proven by its shader_proof.mjs, but for each texture's own rect (u_ba, u_bb, u_bm); with "#define CHEAP_MIRROR" in front, the second program
+        // tools/car_stage.frag of the design, as proven by its shader_proof.mjs, but for each texture's own rect (u_ba, u_bb, u_bm); with "#define CHEAP_MIRROR" in front, the second program; with
+        // "#define LAMPS" the one that adds the lit lamps to the picture and to what the floor shows of it, everything else to the letter the same: it is drawn over the first, in small rects
         private const val FRAGMENT = """
 #ifdef GL_FRAGMENT_PRECISION_HIGH
 precision highp float;
@@ -1478,6 +1637,29 @@ uniform vec2 u_sh;
 uniform vec4 u_refl;
 uniform vec4 u_lx, u_ly, u_ls;
 varying vec2 v_px;
+#ifdef LAMPS
+uniform sampler2D u_da, u_db;
+uniform vec4 u_lb[10], u_lt[10];
+uniform vec2 u_on;
+// what the lamps add at p of the one picture and of the other: five boxes each, in the frame's px, and where they lie in the sheet
+vec3 addA(vec2 p) {
+  vec3 s = vec3(0.);
+  for (int i = 0; i < 5; i++) {
+    vec2 q = p - u_lb[i].xy;
+    if (q.x > 0. && q.y > 0. && q.x < u_lb[i].z && q.y < u_lb[i].w) s += texture2D(u_da, u_lt[i].xy + q * u_lt[i].zw).rgb;
+  }
+  return s * u_on.x;
+}
+vec3 addB(vec2 p) {
+  vec3 s = vec3(0.);
+  for (int i = 5; i < 10; i++) {
+    vec2 q = p - u_lb[i].xy;
+    if (q.x > 0. && q.y > 0. && q.x < u_lb[i].z && q.y < u_lb[i].w) s += texture2D(u_db, u_lt[i].xy + q * u_lt[i].zw).rgb;
+  }
+  return s * u_on.y;
+}
+vec3 addM(vec2 p) { return u_t < .5 ? addA(p) : addB(p); }
+#endif
 
 vec2 uvIn(vec4 b, vec2 p) { return (p - b.xy) / b.zw; }
 float ground(float x) {
@@ -1508,7 +1690,12 @@ vec4 car(sampler2D s, sampler2D m, vec4 b, vec2 e, vec2 p) {
 void main() {
   vec2 p = (v_px - vec2(u_dolly.y + u_dolly.w, u_dolly.z)) / u_dolly.x + u_dolly.yz;
   vec4 f = car(u_a, u_aa, u_ba, u_ea, p);
+#ifdef LAMPS
+  f.rgb += addA(p);
+  if (u_t > .001) { vec4 g = car(u_b, u_ab, u_bb, u_eb, p); g.rgb += addB(p); f = mix(f, g, u_t); }
+#else
   if (u_t > .001) f = mix(f, car(u_b, u_ab, u_bb, u_eb, p), u_t);
+#endif
   if (f.a * u_shown > .999) { gl_FragColor = vec4(lit(f.rgb, p), 1.); return; }
 
   vec3 c = texture2D(u_wall, (v_px - u_rect.xy) / u_rect.zw).rgb;
@@ -1531,13 +1718,25 @@ void main() {
 #ifdef CHEAP_MIRROR
         vec2 q1 = uvIn(u_bm, q);
         float k1 = cover(u_am, u_em, q1);
-        if (k1 > .001) c = gmix(c, texture2D(u_m, q1).rgb * u_tint, F * k1);
+        if (k1 > .001) {
+          vec3 m = texture2D(u_m, q1).rgb;
+#ifdef LAMPS
+          m += addM(q);
+#endif
+          c = gmix(c, m * u_tint, F * k1);
+        }
 #else
         float r = u_refl.z + u_refl.w * d;
         vec2 q1 = uvIn(u_bm, q + vec2(-.75, -.25) * r), q2 = uvIn(u_bm, q + vec2(.25, -.75) * r), q3 = uvIn(u_bm, q + vec2(.75, .25) * r), q4 = uvIn(u_bm, q + vec2(-.25, .75) * r);
         vec4 k = vec4(cover(u_am, u_em, q1), cover(u_am, u_em, q2), cover(u_am, u_em, q3), cover(u_am, u_em, q4));
         float ka = dot(k, vec4(1.));
-        if (ka > .001) c = gmix(c, (texture2D(u_m, q1).rgb * k.x + texture2D(u_m, q2).rgb * k.y + texture2D(u_m, q3).rgb * k.z + texture2D(u_m, q4).rgb * k.w) / ka * u_tint, F * ka * .25);
+        if (ka > .001) {
+          vec3 m = texture2D(u_m, q1).rgb * k.x + texture2D(u_m, q2).rgb * k.y + texture2D(u_m, q3).rgb * k.z + texture2D(u_m, q4).rgb * k.w;
+#ifdef LAMPS
+          m += addM(q + vec2(-.75, -.25) * r) + addM(q + vec2(.25, -.75) * r) + addM(q + vec2(.75, .25) * r) + addM(q + vec2(-.25, .75) * r);
+#endif
+          c = gmix(c, m / ka * u_tint, F * ka * .25);
+        }
 #endif
       }
     }

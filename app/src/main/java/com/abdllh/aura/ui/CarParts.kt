@@ -231,7 +231,6 @@ internal class CarParts private constructor(private var file: File?) {
         GLES20.glUniform3f(p["u_cam"], CarCamera.eye[0], CarCamera.eye[1], CarCamera.eye[2])
         GLES20.glUniform3fv(p["u_sh"], 9, r.sh, 0)
         GLES20.glUniform1f(p["u_exp"], r.exposure)
-        GLES20.glUniform1f(p["u_tail"], r.lamps)
         lit[k] = p
         return p
     }
@@ -295,9 +294,9 @@ internal class CarParts private constructor(private var file: File?) {
 
     /**
      * The open parts of a car turned by [degrees], its frame at ([x], [y]) on the screen at [scale], into the target. Before the window's own drawing: a GPU that works in tiles would have to take the window
-     * in again after it. [open]: how far each of [NAMES] stands open, 0 to 1; [dome]: the lamps inside. Leaves the GL as the stage expects it, but for its own vertex array ([CarGlView] sets it again).
+     * in again after it. [open]: how far each of [NAMES] stands open, 0 to 1; [dome]: the lamps inside; [lamps]: those outside. Leaves the GL as the stage expects it, but for its own vertex array ([CarGlView] sets it again).
      */
-    fun paint(degrees: Float, scale: Float, x: Float, y: Float, open: FloatArray, dome: Float, dark: Boolean, wall: Int) {
+    fun paint(degrees: Float, scale: Float, x: Float, y: Float, open: FloatArray, dome: Float, lamps: Float, dark: Boolean, wall: Int) {
         val room = ROOMS[if (dark) 0 else 1]
         val flat = flat!!
         val floor = floor!!
@@ -362,6 +361,7 @@ internal class CarParts private constructor(private var file: File?) {
         use(lit)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, atlas)
         GLES20.glUniform3f(lit["u_dome"], room.dome[0] * dome, room.dome[1] * dome, room.dome[2] * dome)
+        GLES20.glUniform1f(lit["u_tail"], room.lamps * lamps)
         GLES20.glUniformMatrix4fv(lit["u_part"], 1, false, still, 0)
         GLES20.glUniform1f(lit["u_back"], 1f)
         put(meshes.getValue("body"))

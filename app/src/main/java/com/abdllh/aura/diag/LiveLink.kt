@@ -12,6 +12,7 @@ import android.util.Log
 import com.abdllh.aura.BuildConfig
 import com.abdllh.aura.music.LyricsServer
 import com.abdllh.aura.nav.CarLocation
+import com.abdllh.aura.system.CarLamps
 import com.abdllh.aura.system.CarLink
 import com.abdllh.aura.system.DriveState
 import com.abdllh.aura.system.Front
@@ -167,7 +168,7 @@ object LiveLink {
             .put("kmh", fix?.let { (it.speed * 3.6f).roundToInt() } ?: JSONObject.NULL).put("moving", DriveState.moving)
             .put("panel", Front.panel).put("front", Front.ownResumed)
             .put("screen", (app.getSystemService(Context.POWER_SERVICE) as? PowerManager)?.isInteractive ?: JSONObject.NULL)
-            .put("doors", CarLink.open ?: JSONObject.NULL).put("upS", SystemClock.elapsedRealtime() / 1000).put("pid", Process.myPid())
+            .put("doors", CarLink.open ?: JSONObject.NULL).put("lamps", CarLamps.on ?: JSONObject.NULL).put("upS", SystemClock.elapsedRealtime() / 1000).put("pid", Process.myPid())
     }
 
     private fun post(path: String, o: JSONObject, readMs: Int) = post(path, o.toString().toByteArray(Charsets.UTF_8), readMs)

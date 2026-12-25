@@ -14,6 +14,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.util.Log
 import android.view.View
+import com.abdllh.aura.system.CarLamps
 import com.abdllh.aura.ui.Motion
 import com.abdllh.aura.ui.Palette
 import com.abdllh.aura.ui.Recolours
@@ -26,6 +27,7 @@ import java.util.concurrent.Executors
  */
 internal class CarAbove(ctx: Context) : View(ctx), Recolours {
     private var bits = 0
+    private var lit = CarLamps.lit
     private var dark = Palette.dark
     private var now: Bitmap? = null
     private var was: Bitmap? = null
@@ -38,9 +40,12 @@ internal class CarAbove(ctx: Context) : View(ctx), Recolours {
 
     init { want(false) }
 
+    /** What stands open; and its lamps are as the car's are now. */
     fun setOpen(b: Int, animate: Boolean) {
-        if (b == bits) return
+        val l = CarLamps.lit
+        if (b == bits && l == lit) return
         bits = b
+        lit = l
         want(animate)
     }
 
@@ -55,8 +60,9 @@ internal class CarAbove(ctx: Context) : View(ctx), Recolours {
         val app = context.applicationContext
         val b = bits
         val night = dark
+        val lamps = lit
         worker.execute {
-            val picture = make(app, night, b)
+            val picture = make(app, night, lamps, b)
             post {
                 if (turn != asked || picture == null) return@post
                 fade?.cancel()
@@ -119,13 +125,14 @@ internal class CarAbove(ctx: Context) : View(ctx), Recolours {
         /** The order of [com.abdllh.aura.system.CarLink]'s bits. */
         private val NAMES = arrayOf("fl", "fr", "bl", "br", "lid", "bonnet")
         private var sheet: Bitmap? = null
-        private var sheetDark = false
+        private var sheetName = ""
         private var places: JSONObject? = null
 
         /** Only [worker]. Null: the picture is not there, and the card does without. */
-        private fun make(c: Context, dark: Boolean, bits: Int): Bitmap? = try {
+        private fun make(c: Context, dark: Boolean, lit: Boolean, bits: Int): Bitmap? = try {
             val at = places ?: JSONObject(c.assets.open("car/car-above.json").use { it.readBytes().toString(Charsets.UTF_8) }).getJSONObject("at").also { places = it }
-            val s = sheet?.takeIf { sheetDark == dark } ?: c.assets.open("car/car-above-${if (dark) "night" else "day"}.webp").use { BitmapFactory.decodeStream(it) }.also { sheet = it; sheetDark = dark }
+            val name = "car/car-above-${if (dark) "night" else "day"}${if (lit) "" else "-off"}.webp"
+            val s = sheet?.takeIf { sheetName == name } ?: c.assets.open(name).use { BitmapFactory.decodeStream(it) }.also { sheet = it; sheetName = name }
             val out = Bitmap.createBitmap(WIDTH, HEIGHT, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(out)
             val cut = Paint().apply { xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_OUT) }

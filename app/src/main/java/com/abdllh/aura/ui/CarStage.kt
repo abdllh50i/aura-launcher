@@ -35,7 +35,7 @@ import kotlin.math.sign
  * word alone, and nothing shows at rest. It turns whatever the car is doing: a passenger turns it. No frame goes to the GPU when nobody can take it: under another panel its thread
  * would hang in the swap two frames later.
  *
- * A door of his car that opens opens on it too ([setOpen], [CarParts]), and while one stands open the car rests where that one is seen ([angleFor]).
+ * A door of his car that opens opens on it too ([setOpen], [CarParts]), and while one stands open the car rests where that one is seen ([angleFor]). Its lamps are on while his are ([setLamps]).
  */
 class CarStage(context: Context) : FrameLayout(context) {
     private val table = CarTable.of(context)
@@ -73,6 +73,8 @@ class CarStage(context: Context) : FrameLayout(context) {
     private val openAt = LongArray(CarParts.NAMES.size)
     private val openMs = LongArray(CarParts.NAMES.size)
     private var swinging = false
+    private var lampsOn = true
+    private var lampsAnim: ValueAnimator? = null
     private var restAsked = home.toInt()
     private var restFor = home.toInt()
     private var restMix = 1f
@@ -270,6 +272,26 @@ class CarStage(context: Context) : FrameLayout(context) {
         scheduleHome()
     }
 
+    /** The car's lamps, as his car has them ([com.abdllh.aura.system.CarLamps]): on in a moment, off a little slower, as a lamp goes. */
+    fun setLamps(on: Boolean, animate: Boolean = true) {
+        if (on == lampsOn) return
+        lampsOn = on
+        lampsAnim?.cancel()
+        lampsAnim = null
+        val to = if (on) 1f else 0f
+        if (!animate || !isShown) {
+            state.lamps = to
+            redraw()
+            return
+        }
+        lampsAnim = ValueAnimator.ofFloat(state.lamps, to).apply {
+            duration = if (on) LAMPS_ON_MS else LAMPS_OFF_MS
+            interpolator = Motion.MOVE
+            addUpdateListener { state.lamps = it.animatedValue as Float; redraw() }
+            start()
+        }
+    }
+
     /** One display frame of the swinging parts. True while there is more. */
     private fun swing(): Boolean {
         val now = SystemClock.uptimeMillis()
@@ -286,6 +308,7 @@ class CarStage(context: Context) : FrameLayout(context) {
     override fun onDetachedFromWindow() {
         stopAnim()
         restAnim?.cancel()
+        lampsAnim?.end()
         removeCallbacks(goHome)
         Choreographer.getInstance().removeFrameCallback(frameCallback)
         ticking = false
@@ -555,6 +578,8 @@ class CarStage(context: Context) : FrameLayout(context) {
         private const val SHUT_MS = 560L
         private val OPENING = PathInterpolator(.25f, .1f, .15f, 1f)
         private val SHUTTING = PathInterpolator(.4f, 0f, .6f, 1f)
+        private const val LAMPS_ON_MS = 160L
+        private const val LAMPS_OFF_MS = 280L
         /** Everything is shut again: so long until the car turns back, for the last door to be seen closing. */
         private const val SHUT_IDLE_MS = 1100L
         // the frames that show what stands open: the showroom angle's mirror image, from behind on either side, nearly from the front
@@ -612,6 +637,7 @@ class CarStage(context: Context) : FrameLayout(context) {
                     .put("fps", ((g?.partsFps ?: 0f) * 10).roundToInt() / 10.0)
                     .put("fine", (g?.partsFine ?: 0f).toDouble())
                     .put("open", s?.openBits ?: 0))
+                .put("lamps", com.abdllh.aura.system.CarLamps.report().put("in", g?.lampsIn == true).put("error", g?.lampsError ?: JSONObject.NULL).put("shown", s?.lampsOn ?: JSONObject.NULL))
                 .put("frameNow", s?.let { Math.floorMod(it.pos.roundToInt(), it.n) } ?: JSONObject.NULL)
                 .put("windowDownsOnCar", windowDowns)
                 .put("stageDowns", stageDowns)

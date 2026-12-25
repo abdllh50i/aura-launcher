@@ -1,5 +1,5 @@
-// node above.mjs <parts dir> <out dir>: the car from above with each part open, drawn by live.js over the camera of CarBaker's picture from above (above.py says which): what each
-// part adds (<theme>-<part>.png), and where the shut car goes (<theme>-<part>-cut.png). Chrome, headless; no packages (Node 22).
+// node above.mjs <parts dir> <out dir> [off]: the car from above with each part open, drawn by live.js over the camera of CarBaker's picture from above (above.py says which): what each
+// part adds (<theme>-<part>.png), and where the shut car goes (<theme>-<part>-cut.png). off: with its lamps off. Chrome, headless; no packages (Node 22).
 import { spawn } from 'node:child_process';
 import { writeFileSync, readFileSync, mkdirSync, mkdtempSync, existsSync, rmSync } from 'node:fs';
 import { resolve, join } from 'node:path';
@@ -11,6 +11,7 @@ const light = readFileSync(join(here, 'light.json'), 'utf8');
 const glsl = t => readFileSync(join(here, '../light', t + '.glsl'), 'utf8').replace(/uniform float uEnvScale;/, '').replace(/ \* uEnvScale/, '').replace(/^\/\/.*$/gm, '');
 // (what CarParts.kt says of a theme)
 const themes = { night: { exposure: .86, hole: [.016, .018, .024], lamps: 1, dome: [1.25, 1.14, 1], shade: [.008, .012, .024], shadeA: .42, pool: null }, day: { exposure: .66, hole: [.05, .052, .058], lamps: .25, dome: [.35, .32, .28], shade: [.22, .26, .33], shadeA: .26, pool: null } };
+if (process.argv[4] === 'off') for (const t of Object.values(themes)) t.lamps = 0;
 const page = `<!doctype html><meta charset="utf-8"><script src="${pathToFileURL(join(here, 'live.js')).href}"></script><script>
 const load = u => new Promise((r, j) => { const i = new Image(); i.onload = () => r(i); i.onerror = () => j(new Error('no ' + u)); i.src = u; });
 (async () => {

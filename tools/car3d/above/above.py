@@ -5,11 +5,13 @@ size, one sheet a theme.
                              night: exposure=0.86; day: exposure=0.66  lamps=0.6        (../light/night.glsl or day.glsl as its env.glsl, ../light/lamps.glsl)
   2. node above.mjs <dir of car-parts.bin> <raw>
   3. python above.py <raw> <night picture of 1> <day picture of 1> <assets/car>
+All three once more for the car with its lamps off: lamps=0 in 1, "off" at the end of 2 and of 3 (car-above-<theme>-off.webp; where everything lies in the sheet is the same).
 """
 import json, sys, numpy as np, cv2
 from PIL import Image
 
 raw, shut, out = sys.argv[1], {'night': sys.argv[2], 'day': sys.argv[3]}, sys.argv[4]
+OFF = '-off' if sys.argv[5:] == ['off'] else ''
 LONG = 304                 # the car on the card, px
 S = LONG / 932.0           # (932 px long in the raw pictures)
 CW, CH, CX, CY = 364, 372, 560, 1120
@@ -64,6 +66,9 @@ for th in pics:
         else: sheet[y:y + h, x:x + w] = (pics[th][name] if what is None else pics[th][name][1])[by:by + h, bx:bx + w]
     al = np.clip(sheet[..., 3:4], 0, 1)
     rgb = np.where(al > 0, np.clip(sheet[..., :3] / np.maximum(al, 1e-4), 0, 1), 0)
-    Image.fromarray((np.dstack([rgb, al]) * 255 + .5).astype(np.uint8), 'RGBA').save(f'{out}/car-above-{th}.webp', quality=93, alpha_quality=100, method=6)
-json.dump({'width': CW, 'height': CH, 'at': at}, open(f'{out}/car-above.json', 'w'), separators=(',', ':'))
+    Image.fromarray((np.dstack([rgb, al]) * 255 + .5).astype(np.uint8), 'RGBA').save(f'{out}/car-above-{th}{OFF}.webp', quality=93, alpha_quality=100, method=6)
+where = {'width': CW, 'height': CH, 'at': at}
+if OFF:
+    if json.load(open(f'{out}/car-above.json')) != where: raise SystemExit('not where the lit ones are: make those first')
+else: json.dump(where, open(f'{out}/car-above.json', 'w'), separators=(',', ':'))
 print(W, H, box)
