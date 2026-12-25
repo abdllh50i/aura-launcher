@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="live_title">اتصال مباشر</string>
+    <string name="live_hint">وهو شغّال، كمبيوترك يشوف هذي الشاشة ويقرأ بيانات السيارة ويجرّب عليها على طول. والسيارة تمشي يشوف بس وما يلمس شي. يطفى لحاله بعد %1$s ساعات، وتقدر تطفّيه قبلها.</string>
+    <string name="live_until">شغّال لين %1$s.</string>
+    <string name="live_pc">كمبيوترك</string>
+    <string name="live_linked">متصل</string>
+    <string name="live_waiting">يدوّره</string>
+    <string name="live_on">شغّال</string>
+    <string name="live_off">مطفي</string>
+    <string name="live_done">تم</string>
+    <string name="live_sign">الاتصال المباشر شغّال</string>
+</resources>

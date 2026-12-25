@@ -534,6 +534,23 @@ object ScreenCheck {
         write(app, r)
     }
 
+    /**
+     * Parts of the report as they are at this moment, without its tests and with nothing written down ([LiveLink]): those named, or all that are quick. Takes seconds: not on the main thread.
+     */
+    fun now(c: Context, parts: org.json.JSONArray): String {
+        val app = c.applicationContext
+        val all = linkedMapOf<String, () -> JSONObject>(
+            "a_identity" to { Collect.identity(app) }, "b_capacity" to { Collect.capacity(app) }, "d_memory" to { Collect.memory(app) }, "d_logs" to { Collect.logs(app) },
+            "g_voice" to { Collect.voice(app) }, "i_network" to { Collect.network(app) }, "j_car" to { Collect.car(app) }, "k_settings" to { Collect.settings(app) }, "o_maps" to { mapsNow(app) },
+            "p_autosync" to { com.abdllh.aura.music.OnDeviceAudioSync.report(app) }, "q_phone" to { com.abdllh.aura.phone.PhoneBook.report() }, "car" to { com.abdllh.aura.ui.CarStage.report() }
+        )
+        val named = (0 until parts.length()).map { parts.optString(it) }
+        val r = JSONObject().put("at", System.currentTimeMillis())
+        for ((k, what) in all) if (if (named.isEmpty()) k != "b_capacity" && k != "i_network" else k in named) r.put(k, part(what))
+        for (k in named) if (k !in all) r.put(k, "no such part: ${all.keys.joinToString(" ")}")
+        return clean(r.toString(1))
+    }
+
     /** How the map's parts have fared on this unit: the first real numbers of the pack's install and its tiles. */
     private fun mapsNow(app: Context): JSONObject = JSONObject()
         .put("routeGuard", RouteGuard.status(app))

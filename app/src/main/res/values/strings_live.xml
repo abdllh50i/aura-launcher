@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="live_title">Live link</string>
+    <string name="live_hint">While it is on, your PC sees this screen, reads what the car says and tries things on it right away. While the car moves it only looks. It goes off by itself after %1$s hours, and you can turn it off before that.</string>
+    <string name="live_until">On until %1$s.</string>
+    <string name="live_pc">Your PC</string>
+    <string name="live_linked">Connected</string>
+    <string name="live_waiting">Looking for it</string>
+    <string name="live_on">On</string>
+    <string name="live_off">Off</string>
+    <string name="live_done">Done</string>
+    <string name="live_sign">Live link is on</string>
+</resources>

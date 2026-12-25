@@ -33,9 +33,10 @@ import com.abdllh.aura.ui.look
  * really reports its gear ([Gear.canReports]; his does not) has a badge after the icons, and the speed moves over. All in their places from the start and never laid out again; a label's text changes
  * inside a fixed box. [Chrome] fades [time] and [speed].
  */
-internal class Strip(ctx: Context, onControls: () -> Unit, onNight: () -> Unit) : FrameLayout(ctx) {
+internal class Strip(ctx: Context, onControls: () -> Unit, onNight: () -> Unit, onLive: () -> Unit) : FrameLayout(ctx) {
     private val status = StatusIcons(ctx, onControls, onNight)
     private val badge = GearBadge(ctx)
+    private val live = LiveSign(ctx, onLive)
     val time: AText = ctx.label(Type.stripTime, { Palette.ink }).apply {
         gravity = Gravity.RIGHT or Gravity.TOP
         textAlignment = TEXT_ALIGNMENT_GRAVITY
@@ -47,6 +48,7 @@ internal class Strip(ctx: Context, onControls: () -> Unit, onNight: () -> Unit) 
         addView(status, at(0, 0, AFTER_ICONS, 48))
         addView(badge, at(AFTER_ICONS, 5, 30, 30))
         addView(speed, at(AFTER_ICONS, 2, 320, 36))
+        addView(live, at(AFTER_ICONS - LiveSign.EDGE, 0, LiveSign.SIZE, 48))
         addView(prayer, at(PRAYER_X, 5, PRAYER_W, StripPrayer.H))
         addView(time, Type.stripTime.box(TIME_RIGHT - TIME_W, 0, TIME_W))
     }
@@ -56,7 +58,23 @@ internal class Strip(ctx: Context, onControls: () -> Unit, onNight: () -> Unit) 
     /** [g] null: the car does not report its gear, and nothing shows for it. */
     fun setGear(g: Gear.Pos?, sure: Boolean) {
         badge.set(g, sure)
-        speed.translationX = if (g != null) AFTER_BADGE else 0f
+        geared = g != null
+        inLine()
+    }
+
+    /** The live link's sign, on every screen for as long as it is on; [linked]: the PC is there. */
+    fun setLive(on: Boolean, linked: Boolean) {
+        live.set(on, linked)
+        inLine()
+    }
+
+    private var geared = false
+
+    /** What shows after the icons stands one beside the other: the gear, the live link's sign, the speed. */
+    private fun inLine() {
+        val x = if (geared) AFTER_BADGE else 0f
+        live.translationX = x
+        speed.translationX = x + (if (live.visibility == VISIBLE) AFTER_BADGE else 0f)
     }
 
     fun setTime(s: CharSequence) {
@@ -163,6 +181,54 @@ internal class StatusIcons(ctx: Context, private val onControls: () -> Unit, pri
         removeCallbacks(hold)
         gesture.reset()
         super.onDetachedFromWindow()
+    }
+}
+
+/**
+ * His own PC may see this screen and try things on it ([com.abdllh.aura.diag.LiveLink]): a plate 30 x 30 with a screen on it, in the accent while the PC is there and quiet while it is not. Whoever sits
+ * here always sees that it is on. A tap leads to its switch.
+ */
+internal class LiveSign(ctx: Context, onTap: () -> Unit) : View(ctx), Recolours {
+    private val plate = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val r = RectF(EDGE.toFloat(), 5f, EDGE + 30f, 35f)
+    private val icon: Drawable? = ctx.getDrawable(R.drawable.ic_monitor)?.mutate()?.apply { setBounds(EDGE + 5, 10, EDGE + 25, 30) }
+    private val gesture = PressGesture(this, PressGesture.ICON)
+    private var linked = false
+
+    init {
+        visibility = GONE
+        contentDescription = ctx.getString(R.string.live_sign)
+        setOnClickListener { onTap() }
+    }
+
+    override fun dispatchTouchEvent(e: MotionEvent): Boolean {
+        gesture.onTouch(e)
+        return super.dispatchTouchEvent(e)
+    }
+
+    fun set(on: Boolean, linked: Boolean) {
+        val v = if (on) VISIBLE else GONE
+        if (visibility != v) visibility = v
+        if (linked == this.linked) return
+        this.linked = linked
+        invalidate()
+    }
+
+    override fun onLook() = invalidate()
+
+    override fun hasOverlappingRendering() = false
+
+    override fun onDraw(c: Canvas) {
+        plate.color = if (linked) Palette.accent else Palette.fill2
+        c.drawRoundRect(r, Tokens2.R_gear.toFloat(), Tokens2.R_gear.toFloat(), plate)
+        val i = icon ?: return
+        i.colorFilter = PorterDuffColorFilter(if (linked) Palette.onAccent else Palette.ink2, PorterDuff.Mode.SRC_IN)
+        i.draw(c)
+    }
+
+    companion object {
+        const val EDGE = 7
+        const val SIZE = 44
     }
 }
 

@@ -39,41 +39,59 @@ object LocalAdb {
     class Result(val ok: Boolean, val output: String)
 
     fun run(cmd: String, timeoutMs: Int = 15000): Result {
+        val r = service("shell:$cmd", timeoutMs)
+        return if (r.ok) Result(true, r.data.toString(Charsets.UTF_8).replace("\r\n", "\n").trim()) else Result(false, r.why)
+    }
+
+    /** What a command put out, byte for byte; not [ok]: [why], and what had come until then. */
+    class Bytes(val ok: Boolean, val data: ByteArray, val why: String = "")
+
+    /** As [run], with no terminal between the command and here: for a picture or a file. */
+    fun bytes(cmd: String, timeoutMs: Int = 15000): Bytes {
+        val r = service("exec:$cmd", timeoutMs)
+        if (r.ok || r.why != REFUSED) return r
+        // (an adbd without that service: through its terminal, which bytes as they are would not live through)
+        val t = service("shell:( $cmd\n) | base64", timeoutMs)
+        return if (t.ok) Bytes(true, android.util.Base64.decode(t.data, android.util.Base64.DEFAULT)) else t
+    }
+
+    /** One service of adbd's from its beginning to its end. [timeoutMs]: how long it may stay silent. */
+    private fun service(name: String, timeoutMs: Int): Bytes {
         var s: Socket? = null
+        val data = ByteArrayOutputStream()
         return try {
             s = Socket()
             s.connect(InetSocketAddress(host, port), 2000)
             s.soTimeout = timeoutMs
             val out = s.getOutputStream()
             val inp = DataInputStream(s.getInputStream())
-            if (!greet(out, inp)) return Result(false, WANTS_KEY)
+            if (!greet(out, inp)) return Bytes(false, ByteArray(0), WANTS_KEY)
             val local = 1
-            out.write(packet(A_OPEN, local, 0, "shell:$cmd\u0000".toByteArray()))
+            out.write(packet(A_OPEN, local, 0, "$name\u0000".toByteArray()))
             out.flush()
-            val text = ByteArrayOutputStream()
             var remote = 0
             while (true) {
                 val m = read(inp)
                 when (m.cmd) {
                     A_OKAY -> remote = m.arg0
                     A_WRTE -> {
-                        text.write(m.data)
+                        data.write(m.data)
                         out.write(packet(A_OKAY, local, m.arg0, ByteArray(0)))
                         out.flush()
                     }
                     A_CLSE -> {
                         // closed before it was ever accepted (OKAY): adbd refused to open the shell
-                        if (remote == 0) return Result(false, REFUSED)
+                        if (remote == 0) return Bytes(false, ByteArray(0), REFUSED)
                         out.write(packet(A_CLSE, local, remote, ByteArray(0)))
                         out.flush()
-                        return Result(true, text.toString("UTF-8").replace("\r\n", "\n").trim())
+                        return Bytes(true, data.toByteArray())
                     }
                 }
             }
-            @Suppress("UNREACHABLE_CODE") Result(false, "")
+            @Suppress("UNREACHABLE_CODE") Bytes(false, ByteArray(0))
         } catch (t: Throwable) {
-            Log.w(TAG, "adb '$cmd': $t")
-            Result(false, t.toString())
+            Log.w(TAG, "adb '$name': $t")
+            Bytes(false, data.toByteArray(), t.toString())
         } finally {
             try { s?.close() } catch (_: Throwable) { }
         }

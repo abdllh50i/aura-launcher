@@ -22,6 +22,9 @@ start.
   GET  /api/sync?id=                           {"lrc", "times", "covered", "show", "done", "pending", ...}
   POST /api/report                             body: the unit's screen check, JSON up to 2 MB; kept in
                                                <cache>/reports/<utc-time>.json (the newest 200); {"ok": true}
+  POST /api/live/poll | /api/live/result, GET /api/live/file     the live link (live.py): the unit asks what to do and
+                                               says what came of it. Nothing that comes in here can ask the unit for
+                                               anything: that is this PC's disk alone
 
 Audio is worked on one piece at a time by a background thread; the answers say how much is still waiting.
 
@@ -39,6 +42,7 @@ import json
 import os
 import queue
 import secrets
+import shutil
 import socket
 import sys
 import tempfile
@@ -60,10 +64,11 @@ os.environ.setdefault("TORCH_HOME", os.path.join(CACHE, "torch"))
 import align  # noqa: E402
 import gpu  # noqa: E402
 import listen  # noqa: E402
+import live  # noqa: E402
 import sources  # noqa: E402
 import words  # noqa: E402
 
-VERSION = "1.2"
+VERSION = "1.3"
 KEY_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # no 0/o, 1/l/i: read off a screen and typed on the car's
 MAX_JSON = 512 * 1024
 MAX_CHUNK = 6 * 1024 * 1024    # PCM: about three minutes at 16 kHz
@@ -76,6 +81,7 @@ SEARCH = None
 SONGS = None
 SPEECH = None
 LISTEN = None
+LIVE = None                    # the live link (live.Link)
 JOBS = queue.Queue()
 PENDING = {}                   # song id -> pieces of audio waiting (guarded by PENDING_LOCK)
 PENDING_LOCK = threading.Lock()
@@ -290,6 +296,8 @@ class Handler(BaseHTTPRequestHandler):
             if method == "POST" and path == "/api/report":
                 body, note = report(self)
                 return self.send(200, body)
+            if path.startswith("/api/live/") and LIVE is not None:
+                return self.live(method, path, q)
             raise Bad(404, "not found")
         except Bad as e:
             note = note or str(e)
@@ -304,8 +312,46 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 pass
         finally:
-            if path not in ("/health", "/api/health"):
+            if path not in ("/health", "/api/health") and not (path.startswith("/api/live/") and not note):
                 log("%s %s %d ms %s" % (method, path, int((time.time() - t0) * 1000), note))
+
+    def live(self, method, path, q):
+        """The live link's three routes (live.py). A quiet poll says nothing in the log."""
+        if method == "POST" and path == "/api/live/poll":
+            try:
+                said = json.loads(self.body(live.MAX_SAID).decode("utf-8"))
+            except ValueError:
+                raise Bad(400, "not JSON")
+            if not isinstance(said, dict):
+                raise Bad(400, "not an object")
+            c = LIVE.poll(said)
+            if c is not None or said.get("bye"):
+                log("live: %s" % ("%s %s" % (c["kind"], c["id"]) if c else "off (%s)" % said.get("bye")))
+            return self.send(200, {"ok": True, "do": c})
+        if method == "POST" and path == "/api/live/result":
+            i = arg(q, "id")
+            n = int(self.headers.get("Content-Length") or 0)
+            data = self.body(live.MAX_RESULT) if n > 0 else b""
+            ms = arg(q, "ms", "0")
+            if not LIVE.result(i, arg(q, "ok") == "1", int(ms) if ms.isdigit() else 0, "".join(c for c in arg(q, "type", "bin")[:8] if c.isalnum()) or "bin", data):
+                raise Bad(400, "id")
+            log("live: %s, %d bytes" % (i, len(data)))
+            return self.send(200, {"ok": True})
+        if method == "GET" and path == "/api/live/file":
+            p = LIVE.file(arg(q, "id"))
+            if p is None:
+                raise Bad(404, "no such file")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(os.path.getsize(p)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Connection", "close")
+            self.close_connection = True
+            self.end_headers()
+            with open(p, "rb") as f:
+                shutil.copyfileobj(f, self.wfile, 256 * 1024)
+            return None
+        raise Bad(404, "not found")
 
     def do_GET(self):
         self.handle_any("GET")
@@ -510,7 +556,7 @@ def report(h):
 
 
 def main():
-    global CFG, SEARCH, SONGS, SPEECH, LISTEN
+    global CFG, SEARCH, SONGS, SPEECH, LISTEN, LIVE
     try:
         sys.stdout.reconfigure(encoding="utf-8")
     except Exception:
@@ -550,6 +596,8 @@ def main():
     SEARCH = sources.Search(home)
     SONGS = align.Songs(home)
     LISTEN = listen.Listener(SONGS, SPEECH, log)
+    LIVE = live.Link(os.path.join(CACHE, "live"))
+    LIVE.tidy()
     threading.Thread(target=worker, name="audio", daemon=True).start()
     try:
         srv = ThreadingHTTPServer((CFG["host"], int(CFG["port"])), Handler)

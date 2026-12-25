@@ -14,6 +14,7 @@ import android.util.Log
 import android.view.View
 import android.widget.FrameLayout
 import com.abdllh.aura.R
+import com.abdllh.aura.diag.LiveLink
 import com.abdllh.aura.home.Actions
 import com.abdllh.aura.home.ControlsSheet
 import com.abdllh.aura.home.HomeActivity
@@ -63,7 +64,7 @@ import kotlin.math.roundToInt
  * Which panel is on top comes from [Front]; [show] is the whole of it, so a debug build can go through the same steps with no panel at all.
  */
 class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(shell), Recolours {
-    internal val strip = Strip(shell, { openControls() }, { shell.root.night.show() })
+    internal val strip = Strip(shell, { openControls() }, { shell.root.night.show() }, { Screens.settings(shell, SettingsActivity.PAGE_LIVE) })
     internal val row = Row(shell) { open(it) }.apply { again = { it == Screens.HOME && HomePanel.current?.carUp == true } }
     internal val volume = VolumeCluster(shell)
     internal val voice = VoiceButton(shell) { voiceTap() }
@@ -230,6 +231,8 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
 
     private val onLink: () -> Unit = { post { syncStatus() } }
 
+    private val onLive: () -> Unit = { strip.setLive(LiveLink.state != LiveLink.State.OFF, LiveLink.state == LiveLink.State.LINKED) }
+
     // (the two calls that ask for it go to another process: asked when the network says something changed, and not at every fix)
     private val network = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(n: Network) = wifiChanged()
@@ -337,6 +340,8 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
         CarAudio.addListener(onCarAudio)
         BtMusic.addListener(onLink)
         PhoneLink.addListener(onLink)
+        LiveLink.addListener(onLive)
+        onLive()
         Amri.addStateListener(onVoice)
         Amri.onLevel = { l -> voice.level(l) }
         GuidePill.onLine = onTurnLine
@@ -357,6 +362,7 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
         CarAudio.removeListener(onCarAudio)
         BtMusic.removeListener(onLink)
         PhoneLink.removeListener(onLink)
+        LiveLink.removeListener(onLive)
         Amri.removeStateListener(onVoice)
         Amri.onLevel = null
         if (GuidePill.onLine === onTurnLine) GuidePill.onLine = null

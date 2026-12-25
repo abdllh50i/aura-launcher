@@ -241,7 +241,7 @@ class SettingsPanel(shell: HomeActivity) : Panel(shell, Screens.SETTINGS) {
     /** A page number from outside, a sub-page's included. */
     private fun go(code: Int, animate: Boolean) {
         when (code) {
-            SettingsActivity.PAGE_UPDATE -> { show(SettingsActivity.PAGE_VEHICLE, false); open(pageForCode(code)) }
+            SettingsActivity.PAGE_UPDATE, SettingsActivity.PAGE_LIVE -> { show(SettingsActivity.PAGE_VEHICLE, false); open(pageForCode(code)) }
             SettingsActivity.PAGE_PACK -> { show(SettingsActivity.PAGE_MAPS, false); open(pageForCode(code)) }
             else -> show(code.coerceIn(0, pages.size - 1), animate)
         }
@@ -249,6 +249,7 @@ class SettingsPanel(shell: HomeActivity) : Panel(shell, Screens.SETTINGS) {
 
     private fun pageForCode(code: Int): Page = when (code) {
         SettingsActivity.PAGE_UPDATE -> UpdatePage()
+        SettingsActivity.PAGE_LIVE -> LivePage(this)
         else -> PackPage(this)
     }
 

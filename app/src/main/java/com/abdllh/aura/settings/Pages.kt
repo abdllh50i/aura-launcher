@@ -8,6 +8,7 @@ import com.abdllh.aura.R
 import com.abdllh.aura.home.Screens
 import com.abdllh.aura.link.Pairing
 import com.abdllh.aura.link.PhoneServer
+import com.abdllh.aura.diag.LiveLink
 import com.abdllh.aura.music.LyricsServer
 import com.abdllh.aura.music.PhoneLink
 import com.abdllh.aura.nav.CameraMark
@@ -309,14 +310,25 @@ class LinkPage : Page(R.string.link_title) {
 class CarPage(private val act: SettingsPanel) : Page(R.string.st_car, R.drawable.nav_car) {
     override val scrolls: Boolean get() = false
     private var update: ValueChevron? = null
+    private var live: ValueChevron? = null
     private val updateHeard: (UpdateManager.State) -> Unit = { s -> update?.value = updateWord(act, s) }
+    private val liveHeard: () -> Unit = { live?.value = liveWord(act) }
 
-    override fun onShow() { UpdateManager.observe(updateHeard) }
+    override fun onShow() {
+        UpdateManager.observe(updateHeard)
+        LiveLink.addListener(liveHeard)
+        liveHeard()
+    }
 
-    override fun onHide() { UpdateManager.unobserve(updateHeard) }
+    override fun onHide() {
+        UpdateManager.unobserve(updateHeard)
+        LiveLink.removeListener(liveHeard)
+    }
 
     override fun build(ctx: Context): View {
         update = ctx.valueChevron("")
+        // (only where his own server is set: nobody else has a PC at the other end)
+        live = if (LiveLink.possible || LiveLink.state != LiveLink.State.OFF) ctx.valueChevron(liveWord(ctx)) else null
         return ctx.rows(
             ctx.settingRow(null, ctx.getString(R.string.st_update), null, update) { act.open(UpdatePage()) },
             ctx.switchRow(null, ctx.getString(R.string.set_wifi_on_start), null, WifiOnStart.enabled) { on ->
@@ -333,6 +345,7 @@ class CarPage(private val act: SettingsPanel) : Page(R.string.st_car, R.drawable
             ctx.settingRow(null, ctx.getString(R.string.diag_title), null, ctx.chevron()) {
                 ctx.startActivity(Intent(ctx, ScreenCheckActivity::class.java))
             },
+            live?.let { ctx.settingRow(null, ctx.getString(R.string.live_title), null, it) { act.open(LivePage(act)) } },
             ctx.settingRow(null, ctx.getString(R.string.st_about), null, ctx.valueChevron("${BuildConfig.VERSION_NAME} · ${Device.model}")) { act.open(LicencesPage(act)) },
             fill = act.fillH
         )

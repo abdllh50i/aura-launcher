@@ -21,6 +21,7 @@ class SettingsActivity : Entry(Screens.SETTINGS) {
         /** Sub-pages, by name: the one that opens from the page it lies under. */
         const val PAGE_UPDATE = 100
         const val PAGE_PACK = 101
+        const val PAGE_LIVE = 102
         const val REQ_MIC = 21
     }
 

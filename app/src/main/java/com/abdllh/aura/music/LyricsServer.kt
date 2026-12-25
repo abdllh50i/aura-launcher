@@ -238,13 +238,7 @@ object LyricsServer {
         method: String, url: String, withKey: Boolean, body: ByteArray?, type: String?,
         stream: (() -> InputStream)?, length: Long, readMs: Int
     ): Pair<Int, String> {
-        val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 8000
-        c.readTimeout = readMs
-        c.requestMethod = method
-        c.setRequestProperty("User-Agent", Places.USER_AGENT)
-        c.setRequestProperty("Connection", "close")
-        if (withKey) c.setRequestProperty("X-Lyrics-Key", key)
+        val c = open(method, url, withKey, readMs)
         try {
             if (body != null || stream != null) {
                 c.doOutput = true
@@ -263,6 +257,20 @@ object LyricsServer {
             c.disconnect()
         }
     }
+
+    private fun open(method: String, url: String, withKey: Boolean, readMs: Int): HttpURLConnection {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 8000
+        c.readTimeout = readMs
+        c.requestMethod = method
+        c.setRequestProperty("User-Agent", Places.USER_AGENT)
+        c.setRequestProperty("Connection", "close")
+        if (withKey) c.setRequestProperty("X-Lyrics-Key", key)
+        return c
+    }
+
+    /** A connection to the server's [path] with the key on it, for who reads and writes for himself ([com.abdllh.aura.diag.LiveLink]). Null: no server is set. */
+    fun connect(method: String, path: String, readMs: Int): HttpURLConnection? = base()?.let { open(method, it + path, true, readMs) }
 
     private fun enc(s: String) = URLEncoder.encode(s.trim(), "UTF-8").replace("+", "%20")
 }
