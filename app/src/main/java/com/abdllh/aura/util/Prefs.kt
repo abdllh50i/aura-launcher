@@ -37,6 +37,27 @@ object Prefs {
         get() = sp.getBoolean("clock24", false)
         set(v) { sp.edit().putBoolean("clock24", v).apply() }
 
+    /** The car card's pressures in bar; otherwise in psi, as the pumps here have it. A tap on one of them changes it. */
+    var tyreBar: Boolean
+        get() = sp.getBoolean("tyreBar", false)
+        set(v) { sp.edit().putBoolean("tyreBar", v).apply() }
+
+    /** Today's drive ([com.abdllh.aura.car.DayDrive]): the day, the metres and the seconds. */
+    var carDay: String
+        get() = sp.getString("carDay", "") ?: ""
+        set(v) { sp.edit().putString("carDay", v).apply() }
+
+    /** This car has said a fuel level that was not low: its number means something. */
+    var carFuelSeen: Boolean
+        get() = sp.getBoolean("carFuelSeen", false)
+        set(v) { sp.edit().putBoolean("carFuelSeen", v).apply() }
+
+    /** How many times Home has said that the car can be tapped; [CAR_KNOWN] once he has opened its card. */
+    var carHints: Int
+        get() = sp.getInt("carHints", 0)
+        set(v) { sp.edit().putInt("carHints", v).apply() }
+    const val CAR_KNOWN = 99
+
     /** Home and work as typed up to 1.2: only read now (a unit may still hold one; the first use keeps it as a place, Places). */
     val homeAddress: String get() = sp.getString("homeAddress", "") ?: ""
     val workAddress: String get() = sp.getString("workAddress", "") ?: ""

@@ -89,6 +89,7 @@ class AuraApp : Application() {
         if (disabled) {
             SystemBars.release(this); VolumeHud.release(this); Animations.release(this)
             com.abdllh.aura.phone.Calls.release(this); MusicKeys.release(); com.abdllh.aura.system.Notices.release(this)
+            com.abdllh.aura.car.CarPopup.release(this)
         }
         else { SystemBars.apply(this); Animations.apply(this) }
         Animations.ensureAnimators()
@@ -119,6 +120,9 @@ class AuraApp : Application() {
             com.abdllh.aura.phone.Calls.init(this) // a phone call: AMRI's own card and ring, not the stock window
             com.abdllh.aura.phone.BtMessages.init(this) // phone SMS/iMessage over Bluetooth MAP (ACTION_BT_SHORT_LETTER)
             com.abdllh.aura.nav.GuidePill.init(this) // a trip's next turn off Maps
+            com.abdllh.aura.car.CarDay.init() // how far and how long he drives today
+            com.abdllh.aura.car.CarBanner.init(this) // a door that opens while another screen is in front
+            com.abdllh.aura.car.CarPopup.init(this) // and the firmware's own window for it away
             com.abdllh.aura.system.Notices.apply(this) // Android's notifications off the screen, the phone's messages on it
             BootAnim.ensure(this) // this build's boot animation, also after an update from the screen
             com.abdllh.aura.system.DexCompile.ensure(this) // this build's code compiled, once, with the car parked

@@ -22,7 +22,7 @@ import com.abdllh.aura.nav.Turn
  *      --es lang ar|en                        the window again in that language; nothing else in this call
  *      --ez turn true                         where the turntable is, in the log
  *      --ez car true                          what the Screen check's report says of the car, in the log
- *      --ei doors 5                           what stands open on the car, bits: front left 1, front right 2, back left 4, back right 8, boot 16, bonnet 32
+ *      --ez carcard true                      the car's card opened, or closed with false (what the car says: CarLink's broadcast, docs/DEV.md)
  *      --ei angle 60                          the turntable at that frame, until it goes back by itself
  *      --ef fix 30                            a fix at that speed, km/h, in place of the receivers from now on (DriveState hears it)
  */
@@ -56,7 +56,7 @@ class HomeProbe : BroadcastReceiver() {
         p.root.requestLayout()
         if (i.getBooleanExtra("turn", false)) Log.i("AuraHomeProbe", "frames in ${p.debugStage.framesIn}, gl ${p.debugStage.gl?.drawing}, cheap ${p.debugStage.gl?.cheap}, fps ${p.debugStage.gl?.fps}")
         if (i.getBooleanExtra("car", false)) Log.i("AuraHomeProbe", "car ${com.abdllh.aura.ui.CarStage.report()}")
-        if (i.hasExtra("doors")) p.debugStage.setOpen(i.getIntExtra("doors", 0))
+        if (i.hasExtra("carcard")) p.openCar(i.getBooleanExtra("carcard", true))
         if (i.hasExtra("angle")) p.debugStage.debugAngle(i.getIntExtra("angle", 108))
         if (i.hasExtra("fix")) {
             com.abdllh.aura.nav.CarLocation.simulated = true

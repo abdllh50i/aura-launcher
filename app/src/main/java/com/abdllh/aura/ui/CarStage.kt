@@ -155,6 +155,9 @@ class CarStage(context: Context) : FrameLayout(context) {
     /** [onFirstFrame]: the car's first frame is up, or will not be. Once. */
     var onFirstFrame: (() -> Unit)? = null
 
+    /** A touch on the car that did not turn it. */
+    var onTap: (() -> Unit)? = null
+
     /** With no GL at all the car is its rest frame and no floor: its alpha is K, so the wall shows round it. */
     private fun showFallback() {
         val t = table ?: return
@@ -383,7 +386,10 @@ class CarStage(context: Context) : FrameLayout(context) {
         postDelayed(goHome, IDLE_MS)
     }
 
-    // ------------------------------------------------------------------------------------------ touch: a drag anywhere in the rect; a tap does nothing
+    /** On the car, or close by it: the rect has the wall's empty corners in it as well, and a tap there means nothing. */
+    private fun onCar(x: Float, y: Float): Boolean = x > width * .04f && x < width * .97f && y > height * .06f && y < height * .95f
+
+    // ------------------------------------------------------------------------------------------ touch: a drag anywhere in the rect; a tap opens what the car says ([onTap])
     /** Enough frames are in for a finger to turn it: all of them, or the first of a bake, which go round the whole turn. */
     private fun turnable(): Boolean = gl?.let { it.framesIn || it.framesCount >= CarGlView.COARSE_FRAMES } == true
 
@@ -463,6 +469,7 @@ class CarStage(context: Context) : FrameLayout(context) {
                 }
             }
             MotionEvent.ACTION_UP -> {
+                if (!moved && !answered && abs(e.x - downX) <= slop && abs(e.y - downY) <= slop && onCar(e.x, e.y)) onTap?.invoke()
                 if (!dragging) return true
                 dragging = false
                 if (moved) {

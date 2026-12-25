@@ -2,4 +2,45 @@
 <resources>
     <string name="car_turn_wait">One moment, getting the car ready to turn (%1$s%%)</string>
     <string name="car_turn_failed">Couldn\'t get the car ready to turn</string>
+    <!-- What the car says: its doors and tyres -->
+    <string name="car_title">My car</string>
+    <string name="car_all_fine">All good</string>
+    <string name="car_all_shut">All doors closed</string>
+    <string name="car_door_fl">Driver\'s door</string>
+    <string name="car_door_fr">Passenger door</string>
+    <string name="car_door_bl">Rear left door</string>
+    <string name="car_door_br">Rear right door</string>
+    <string name="car_two_doors">Two doors</string>
+    <string name="car_doors">%1$s doors</string>
+    <string name="car_boot">Boot</string>
+    <string name="car_bonnet">Bonnet</string>
+    <string name="car_comma">", "</string>
+    <string name="car_and">" and "</string>
+    <string name="car_open_one">%1$s open</string>
+    <string name="car_open_two">%1$s open</string>
+    <string name="car_open_many">%1$s open</string>
+    <string name="car_tyre_fl">Front left tyre</string>
+    <string name="car_tyre_fr">Front right tyre</string>
+    <string name="car_tyre_bl">Rear left tyre</string>
+    <string name="car_tyre_br">Rear right tyre</string>
+    <string name="car_tyre_low">%1$s is low</string>
+    <string name="car_tyre_empty">%1$s is very low</string>
+    <string name="car_tyre_high">%1$s is too high</string>
+    <string name="car_tyre_hot">%1$s is hot</string>
+    <string name="car_tyre_check">Check the %1$s</string>
+    <string name="car_unit_bar">bar</string>
+    <string name="car_unit_psi">psi</string>
+    <string name="car_battery">Battery</string>
+    <string name="car_fuel">Fuel</string>
+    <string name="car_service">Service in</string>
+    <string name="car_km">km</string>
+    <string name="car_volts">V</string>
+    <string name="car_today">Today</string>
+    <string name="car_today_time">Driving</string>
+    <string name="car_minutes">min</string>
+    <string name="car_hours">h</string>
+    <string name="car_fuel_low">Fuel %1$s%%, find a station</string>
+    <string name="car_hint">Tap the car to see how it is</string>
+    <string name="car_no_tyres">No tyre pressure from the car yet</string>
+    <string name="car_nothing_yet">Doors and tyre pressure show here once the car sends them</string>
 </resources>

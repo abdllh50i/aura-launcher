@@ -2,4 +2,45 @@
 <resources>
     <string name="car_turn_wait">لحظة، أجهز دوران السيارة (%1$s٪)</string>
     <string name="car_turn_failed">ما قدرت أجهز دوران السيارة</string>
+    <!-- ما يقوله نظام السيارة: الأبواب والكفرات -->
+    <string name="car_title">سيارتي</string>
+    <string name="car_all_fine">كل شي تمام</string>
+    <string name="car_all_shut">الأبواب مقفلة</string>
+    <string name="car_door_fl">باب السائق</string>
+    <string name="car_door_fr">باب الراكب</string>
+    <string name="car_door_bl">الباب الخلفي اليسار</string>
+    <string name="car_door_br">الباب الخلفي اليمين</string>
+    <string name="car_two_doors">بابين</string>
+    <string name="car_doors">%1$s أبواب</string>
+    <string name="car_boot">الشنطة</string>
+    <string name="car_bonnet">الكبوت</string>
+    <string name="car_comma">"، "</string>
+    <string name="car_and">" و"</string>
+    <string name="car_open_one">%1$s مفتوح</string>
+    <string name="car_open_two">%1$s مفتوحين</string>
+    <string name="car_open_many">%1$s مفتوحة</string>
+    <string name="car_tyre_fl">الكفر الأمامي اليسار</string>
+    <string name="car_tyre_fr">الكفر الأمامي اليمين</string>
+    <string name="car_tyre_bl">الكفر الخلفي اليسار</string>
+    <string name="car_tyre_br">الكفر الخلفي اليمين</string>
+    <string name="car_tyre_low">%1$s ناقص هواء</string>
+    <string name="car_tyre_empty">%1$s نازل، افحصه</string>
+    <string name="car_tyre_high">%1$s هواه زايد</string>
+    <string name="car_tyre_hot">%1$s حار</string>
+    <string name="car_tyre_check">افحص %1$s</string>
+    <string name="car_unit_bar">بار</string>
+    <string name="car_unit_psi">psi</string>
+    <string name="car_battery">البطارية</string>
+    <string name="car_fuel">البنزين</string>
+    <string name="car_service">الصيانة بعد</string>
+    <string name="car_km">كم</string>
+    <string name="car_volts">فولت</string>
+    <string name="car_today">مشوار اليوم</string>
+    <string name="car_today_time">وقت السواقة</string>
+    <string name="car_minutes">د</string>
+    <string name="car_hours">س</string>
+    <string name="car_fuel_low">البنزين %1$s٪، شوف أقرب محطة</string>
+    <string name="car_hint">اضغط السيارة تشوف حالتها</string>
+    <string name="car_no_tyres">ما وصل ضغط الكفرات من السيارة</string>
+    <string name="car_nothing_yet">تظهر هنا الأبواب وضغط الكفرات أول ما ترسلها السيارة</string>
 </resources>

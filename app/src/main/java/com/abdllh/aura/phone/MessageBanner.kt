@@ -116,6 +116,9 @@ object MessageBanner {
         } else waiting = null
     }
 
+    /** One is on the screen (the car's banner goes under it). */
+    val showing: Boolean get() = view?.window?.attached == true
+
     fun hide() {
         val v = view ?: return
         if (!v.window.attached) return

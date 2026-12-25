@@ -17,6 +17,9 @@ import android.view.View
 import android.widget.FrameLayout
 import android.widget.ImageView
 import com.abdllh.aura.R
+import com.abdllh.aura.car.CarCard
+import com.abdllh.aura.car.CarChip
+import com.abdllh.aura.car.CarDay
 import com.abdllh.aura.chrome.Chrome
 import com.abdllh.aura.chrome.ChromeWords
 import com.abdllh.aura.chrome.Tweens
@@ -25,6 +28,7 @@ import com.abdllh.aura.nav.NavSession
 import com.abdllh.aura.nav.TripMemory
 import com.abdllh.aura.phone.Calls
 import com.abdllh.aura.system.CarAudio
+import com.abdllh.aura.system.CarLink
 import com.abdllh.aura.system.DriveState
 import com.abdllh.aura.system.NwdBridge
 import com.abdllh.aura.system.Prayer
@@ -45,6 +49,7 @@ import com.abdllh.aura.ui.Surfaces
 import com.abdllh.aura.ui.ThemeSwap
 import com.abdllh.aura.ui.Tint
 import com.abdllh.aura.ui.Tokens2
+import com.abdllh.aura.ui.Tones
 import com.abdllh.aura.ui.Type
 import com.abdllh.aura.ui.afterNextDraw
 import com.abdllh.aura.ui.at
@@ -89,6 +94,14 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
     private val widget = HomeWidget(shell, this)
     private val clock = HomeClock(shell)
 
+    /** What the car says: a word under the date, and all of it on a card over the map and the song while he looks at it. */
+    private val carChip = CarChip(shell)
+    private val carCard = CarCard(shell, { toast(shell.getString(it)) }) { openCar(false) }
+    private var carOpen = false
+    private val carFade = Tweens(onRest = { carRests() })
+    private val carA = carFade.part(0f) { v -> carCard.alpha = v; carCard.translationX = CAR_CARD_DX * (1f - v) }
+    private val carAway = Runnable { if (movingLook) openCar(false) }
+
     private lateinit var controls: ControlsSheet
     private var startLogo: ImageView? = null
     private var startVeil: ImageView? = null
@@ -123,6 +136,7 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
     }
     private val navListener: () -> Unit = { navChanged() }
     private val driveListener: () -> Unit = { syncFace(canMove()) }
+    private val carListener: () -> Unit = { syncCar(canMove()) }
     private var tripNow = false
 
     override val root: View get() = room
@@ -171,6 +185,12 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
         parts.addView(clock, MATCH_WINDOW())
         parts.addView(card, MATCH_WINDOW())
         parts.addView(widget, MATCH_WINDOW())
+        parts.addView(carChip, at(CHIP_RIGHT + CarChip.ROOM - CarChip.W, CHIP_Y - CarChip.ROOM, CarChip.W, CarChip.H + 2 * CarChip.ROOM))
+        carCard.visibility = View.INVISIBLE
+        parts.addView(carCard, MATCH_WINDOW())
+        carChip.setOnClickListener { if (carChip.fuel) Screens.mapsSearch(shell, shell.getString(R.string.place_fuel)) else openCar(!carOpen) }
+        carCard.onTouched = { carStays() }
+        stage.onTap = { openCar(!carOpen) }
         shell.map.homeCard(false)
         shell.map.setHomeRoom(Rect(CARD_X, CARD_Y, CARD_X + CARD_W, CARD_Y + CARD_H), 1024, 600)
         // the map has drawn: the card opens on it, and the picture that stood in for it fades. With no map ever it simply stays
@@ -220,6 +240,10 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
         widget.listen(true)
         clock.refresh()
         syncFace(false)
+        CarLink.addListener(carListener)
+        CarDay.onChange = { if (carOpen) carCard.sync(false) }
+        syncCar(false)
+        if (carWanted) { carWanted = false; openCar(true, animate = false) }
         tripNow = NavSession.state == NavSession.State.NAVIGATING
     }
 
@@ -227,6 +251,9 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
         shownNow = false
         NavSession.removeListener(navListener)
         DriveState.removeListener(driveListener)
+        CarLink.removeListener(carListener)
+        CarDay.onChange = null
+        room.removeCallbacks(carAway)
         card.listen(false)
         widget.listen(false)
     }
@@ -239,6 +266,7 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
         wallA.snap(1f)
         carK.snap(1f)
         atRestUnder = !top
+        if (!top && carOpen) openCar(false, animate = false) // (he comes back to his map and his song)
         // (back on Home the map's words go, now that nothing but the card shows it)
         if (top) shell.map.homeLabels()
     }
@@ -308,6 +336,53 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
         card.syncTrip()
     }
 
+    // ------------------------------------------------------------------------------------------ what the car says
+    /** What stands open, on the car itself; the word under the date; the card, when it is up. */
+    private fun syncCar(animate: Boolean) {
+        stage.setOpen(CarLink.open ?: 0, animate)
+        carChip.sync(animate, quiet = carOpen)
+        if (carOpen || carCard.visibility == View.VISIBLE) carCard.sync(animate)
+    }
+
+    /**
+     * The car's card in the place of the map and the song, or those again: one surface over both, so it is one crossfade and nothing is laid out. On its way it is one layer of the GPU's, and under it, once
+     * it is up, nothing is drawn.
+     */
+    internal fun openCar(open: Boolean, animate: Boolean = canMove()) {
+        if (open == carOpen) return
+        carOpen = open
+        room.removeCallbacks(carAway)
+        card.visibility = View.VISIBLE
+        widget.visibility = View.VISIBLE
+        if (open) {
+            carCard.sync(false)
+            carCard.visibility = View.VISIBLE
+            carStays()
+        }
+        carChip.sync(animate, quiet = open)
+        if (!animate) { carFade.stop(); carA.snap(if (open) 1f else 0f); carRests(); return }
+        Tones.tick(shell)
+        carCard.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        carA.to(if (open) 1f else 0f, 0L, if (open) CAR_CARD_IN_MS else CAR_CARD_OUT_MS, if (open) Motion.ENTER else Motion.EXIT)
+    }
+
+    private fun carRests() {
+        carCard.setLayerType(View.LAYER_TYPE_NONE, null)
+        if (carOpen) {
+            card.visibility = View.INVISIBLE
+            widget.visibility = View.INVISIBLE
+        } else carCard.visibility = View.INVISIBLE
+    }
+
+    /** In a drive the map and the song come back by themselves, a while after the last touch. */
+    private fun carStays() {
+        room.removeCallbacks(carAway)
+        if (carOpen && movingLook) room.postDelayed(carAway, CAR_CARD_STAYS_MS)
+    }
+
+    /** Back, and the Home button on Home: the card goes. */
+    override fun onBack(): Boolean = carOpen.also { if (it) openCar(false) }
+
     /** One source of Parked and Moving; a trip looks the same at a red light, with no strip speed, which the chrome knows. */
     private fun syncFace(animate: Boolean) {
         if (debugFaceHeld) return
@@ -320,6 +395,8 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
             movingLook = look
             val d = dimFor(look)
             if (animate) dimA.to(d, 0L, DIM_MS, Motion.MOVE) else dimA.snap(d)
+            carStays()
+            syncCar(animate) // (an open door is another matter now)
         }
     }
 
@@ -448,6 +525,7 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
      * the flyer. Parked, with a cover and a panel that has a place for it; otherwise the panels simply fade.
      */
     internal fun flyOut(target: View?, radius: Int, ms: Long) {
+        if (carOpen) return // (the cover is not on screen)
         val b = widget.flightBitmap ?: return
         val from = widget.flightView ?: return
         if (target == null || !target.isShown || target.width == 0) return
@@ -523,6 +601,8 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
         /** What the debug probe and the theme's one ready step talk to. */
         internal var current: HomePanel? = null
             private set
+        /** The next time Home comes to the front it is for the car's card (a tap on the car's banner over another screen). */
+        internal var carWanted = false
 
         private const val CARD_X = 16
         private const val CARD_Y = 48
@@ -543,6 +623,12 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
         private const val WALL_MS = 240L
         private const val CAR_OUT_MS = 100L
         private const val FLIGHT_LAND_MS = 60L
+        private const val CHIP_RIGHT = 1008
+        private const val CHIP_Y = 130
+        private const val CAR_CARD_DX = 18f
+        private const val CAR_CARD_IN_MS = 220L
+        private const val CAR_CARD_OUT_MS = 160L
+        private const val CAR_CARD_STAYS_MS = 30_000L
         /** The live map starts once the entrance has settled. */
         private const val LIVE_MAP_AFTER_MS = 700L
         /** Maps' panel is built ahead of time once that has come ([PanelStack.prepareWhenQuiet]), */

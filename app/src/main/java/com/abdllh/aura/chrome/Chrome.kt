@@ -18,6 +18,7 @@ import com.abdllh.aura.home.Actions
 import com.abdllh.aura.home.AppRepo
 import com.abdllh.aura.home.ControlsSheet
 import com.abdllh.aura.home.HomeActivity
+import com.abdllh.aura.home.HomePanel
 import com.abdllh.aura.home.Known
 import com.abdllh.aura.home.Screens
 import com.abdllh.aura.media.MediaMonitor
@@ -279,7 +280,10 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
 
     // ------------------------------------------------------------------------------------------ opening what the row names
     internal fun open(name: String) {
-        if (name == panel) return // (the screen he is on)
+        if (name == panel) { // (the screen he is on)
+            if (name == Screens.HOME) HomePanel.current?.onBack()
+            return
+        }
         when (name) {
             Screens.HOME -> shell.panels.show(Screens.HOME)
             Screens.MAPS -> if (!Actions.nav(context)) Snack.show(context, R.string.err_no_nav)

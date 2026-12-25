@@ -131,11 +131,13 @@ object CrashGuard {
         try {
             if (enabled) {
                 VolumeHud.init(ctx); MusicKeys.init(ctx); HomeGuard.init(ctx); Gear.init(ctx); CarLink.start(ctx); VolumeHud.apply(ctx)
+                com.abdllh.aura.car.CarDay.init(); com.abdllh.aura.car.CarBanner.init(ctx); com.abdllh.aura.car.CarPopup.init(ctx)
                 com.abdllh.aura.phone.Calls.init(ctx); com.abdllh.aura.phone.Calls.apply(ctx); MusicKeys.applyRules()
                 Notices.apply(ctx)
             } else {
                 // (the stock call window, the stock ring, the firmware's own music keys and Android's notifications with it)
                 VolumeHud.release(ctx); com.abdllh.aura.phone.Calls.release(ctx); MusicKeys.release(); Notices.release(ctx)
+                com.abdllh.aura.car.CarPopup.release(ctx)
             }
             // (the stock music app and the phone link: each looks at the kill switch itself. Their switches are gone: this is their way back)
             StockMusic.apply(ctx); ZLinkGuard.apply(ctx)

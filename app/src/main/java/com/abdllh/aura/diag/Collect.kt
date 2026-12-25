@@ -708,6 +708,7 @@ internal object Collect {
         o.put("canBox", CanGear.boxInfo(c) ?: JSONObject.NULL).put("canAppKnowsGear", CanGear.supported(c)).put("canGearPossible", CanGear.gearPossible(manager) ?: JSONObject.NULL)
         o.put("canMessages", CanGear.messages).put("canGearRaw", CanGear.raw)
         o.put("carLink", try { CarLink.report() } catch (t: Throwable) { JSONObject().put("error", t.toString()) }) // (what the car really sends: doors, tyres, steering wheel)
+        o.put("doorWindow", com.abdllh.aura.car.CarPopup.last) // (the firmware's own window for a door, put away or not)
         o.put("volume", try { volume(c) } catch (t: Throwable) { JSONObject().put("error", t.toString()) })
         return o
     }
