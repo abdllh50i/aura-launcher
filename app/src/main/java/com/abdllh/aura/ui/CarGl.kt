@@ -51,6 +51,10 @@ class CarTable private constructor(j: JSONObject, place: JSONObject, lights: org
     /** The one height on screen and in the frame that is the same: the shader's dolly turns round it. */
     val pivotY = y / (1f - scale)
     val dx: FloatArray
+    /** The same place for the frame as it was rendered, 2560 x 1440 ([CarCamera]): its corner on the screen, before [dx], and its scale. What is drawn live over a frame stands there. */
+    val masterScale = place.getDouble("scale").toFloat()
+    val masterX = place.getJSONArray("origin").getDouble(0).toFloat()
+    val masterY = place.getJSONArray("origin").getDouble(1).toFloat()
     /** x0, y0, x1, y1 on the screen. */
     val restBox = place.getJSONArray("restBox").let { a -> IntArray(4) { a.getInt(it) } }
     val restW = restBox[2] - restBox[0]
@@ -575,8 +579,13 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         @JvmField var shown = 1f
         @JvmField var rest = false
         @JvmField var restMix = 0f
+        /** How far each part stands open, 0 to 1, in the order of [CarParts.NAMES]. */
+        @JvmField val open = FloatArray(6)
+        /** The lamps inside, 0 to 1. */
+        @JvmField var dome = 1f
         fun copyFrom(o: State) {
-            a = o.a; b = o.b; t = o.t; shown = o.shown; rest = o.rest; restMix = o.restMix
+            a = o.a; b = o.b; t = o.t; shown = o.shown; rest = o.rest; restMix = o.restMix; dome = o.dome
+            o.open.copyInto(open)
         }
     }
 
@@ -610,6 +619,16 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         private set
     /** Under the frame time's pressure it draws the cheap mirror (diagnostics). */
     @Volatile var cheap = false
+        private set
+    /** What opens is in the GPU: until then an open door does not show on the car. */
+    @Volatile var partsIn = false
+        private set
+    /** Why it will not be (diagnostics), how fast the car was drawn with something moving on it, and at how many px to one of the screen. */
+    @Volatile var partsError: String? = null
+        private set
+    @Volatile var partsFps = 0f
+        private set
+    @Volatile var partsFine = 0f
         private set
 
     private val table = CarTable.of(context)
@@ -662,6 +681,11 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
     private var motionStart = 0L
     private var overCount = 0
     private var underCount = 0
+    private var parts: CarParts? = null
+    private var partsWanted = false
+    private var liveFrames = 0
+    private var liveStart = 0L
+    private var liveSlow = 0
 
     private class Prog(val id: Int) {
         fun u(n: String) = GLES20.glGetUniformLocation(id, n)
@@ -838,6 +862,7 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
             applyLook()
             Log.i(TAG, "GL car up in ${SystemClock.elapsedRealtime() - t0} ms")
             drawRunnable.run()
+            if (cur.open.any { it > 0f }) wantParts() // (a door is open already: they do not wait for the frames)
         } catch (e: Throwable) {
             release()
             fail(e.toString())
@@ -1050,7 +1075,67 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         framesIn = true
         Log.i(TAG, "GL car: all ${t.count} frames in" + if (framesCount != t.count) " but ${t.count - framesCount}" else "")
         main.post { onFramesIn?.invoke() }
+        gl?.postDelayed({ wantParts() }, PARTS_AFTER_MS)
         if (thin == null) gl?.post { try { thin = program(true); full?.let { GLES20.glUseProgram(it.id) } } catch (e: Throwable) { Log.w(TAG, "cheap program: $e") } }
+    }
+
+    /** What opens ([CarParts]), read beside this thread and taken in piece by piece, once for each life of the GL. Any failure leaves the car shut, as it was before there were doors on it. */
+    private fun wantParts() {
+        if (!loaded || partsWanted) return
+        partsWanted = true
+        val h = gl ?: return
+        val run = eglCtx
+        Thread({
+            Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
+            try {
+                val f = CarParts.read(app)
+                h.post(object : Runnable {
+                    var p: CarParts? = null
+                    override fun run() {
+                        if (!loaded || eglCtx != run) return
+                        try {
+                            val it = p ?: CarParts.of(f).also { p = it }
+                            val more = it.loadNext(isDark)
+                            stageArray() // (its buffers and the stage's array share a place)
+                            if (more) { gl?.post(this); return }
+                            parts = it
+                            partsFine = it.fine
+                            partsIn = true
+                            Log.i(TAG, "GL car: its doors are in")
+                            if (cur.open.any { o -> o > 0f }) drawNow()
+                        } catch (e: Throwable) {
+                            noParts(e)
+                        }
+                    }
+                })
+            } catch (e: Throwable) {
+                h.post { noParts(e) }
+            }
+        }, "car-parts").apply { isDaemon = true; start() }
+    }
+
+    private fun noParts(e: Throwable) {
+        Log.w(TAG, "doors: $e")
+        partsError = e.toString()
+        parts = null
+        partsIn = false
+        if (!loaded) return
+        var stale = 0
+        while (stale++ < 8 && GLES20.glGetError() != GLES20.GL_NO_ERROR) { /* (nothing of it stays for the stage) */ }
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
+        for (c in intArrayOf(GLES20.GL_DEPTH_TEST, GLES20.GL_STENCIL_TEST, GLES20.GL_BLEND, GLES20.GL_CULL_FACE, GLES20.GL_POLYGON_OFFSET_FILL)) GLES20.glDisable(c)
+        GLES20.glColorMask(true, true, true, true)
+        GLES20.glDepthMask(true)
+        stageArray()
+    }
+
+    /** The stage's own quad back on attribute 0. */
+    private fun stageArray() {
+        GLES20.glBindBuffer(GLES20.GL_ARRAY_BUFFER, 0)
+        GLES20.glBindBuffer(GLES20.GL_ELEMENT_ARRAY_BUFFER, 0)
+        for (i in 1..3) GLES20.glDisableVertexAttribArray(i)
+        GLES20.glEnableVertexAttribArray(0)
+        GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, quad)
     }
 
     private fun closeLoad() {
@@ -1124,6 +1209,19 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         val texA = if (sa >= 0) tex[sa] else restTex
         val texB = if (crisp || sb < 0) restTex else tex[sb]
         val texM = if (mix < .5f) texA else texB
+        val at = table.x + table.dx[na] + (table.dx[nb] - table.dx[na]) * mix
+        // what stands open, over it: at first more and more of it, so that nothing of the change from the picture to the drawing shows
+        var wide = 0f
+        for (o in s.open) if (o > wide) wide = o
+        if (wide > 0f && parts == null) wantParts()
+        val live = if (wide > 0f) parts else null
+        if (live != null) try {
+            val by = Math.floorMod(nb - na + n / 2, n) - n / 2
+            live.paint((na + by * mix) * 360f / n, table.masterScale, table.masterX + at - table.x, table.masterY, s.open, s.dome, isDark, wallTex)
+            stageArray()
+        } catch (e: Throwable) {
+            noParts(e)
+        }
         try {
             GLES20.glViewport(0, 0, vw, vh)
             GLES20.glUseProgram(p.id)
@@ -1137,7 +1235,6 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, wallTex)
             GLES20.glUniform1f(p.t, mix)
             GLES20.glUniform1f(p.shown, s.shown)
-            val at = table.x + table.dx[na] + (table.dx[nb] - table.dx[na]) * mix
             GLES20.glUniform4f(p.dolly, table.scale, 0f, table.pivotY, at)
             // (each texture's rect in the frame's own px: the crisp copy stands still on the screen, whatever the numbers of the moment)
             fun box(u: Int, texture: Int) {
@@ -1163,6 +1260,7 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
             GLES20.glUniform4f(p.tyreY, lamp(13), lamp(16), lamp(19), lamp(22))
             GLES20.glUniform4f(p.tyreS, lamp(14), lamp(17), lamp(20), lamp(23))
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            if (live != null && parts != null) live.lay((wide / PARTS_IN).coerceAtMost(1f), s.shown, wallTex, quad!!)
             if (!EGL14.eglSwapBuffers(display, eglSurface)) {
                 // the surface or the context went away: what stands under the view shows until a new start succeeds
                 Log.w(TAG, "swap failed: 0x" + Integer.toHexString(EGL14.eglGetError()))
@@ -1175,10 +1273,33 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
                 showing = true
                 main.post { if (!failed) { visibility = VISIBLE; isOpaque = true; onReady?.invoke() } }
             }
+            if (live != null) watchParts(live) else liveFrames = 0
             watchTime()
         } catch (e: Throwable) {
             release()
             fail("draw: $e")
+        }
+    }
+
+    /** The same of a car with something open on it: too slow for a while, and it is drawn with fewer px. */
+    private fun watchParts(p: CarParts) {
+        val now = SystemClock.uptimeMillis()
+        val d = now - lastSwap
+        if (d >= 100 || liveFrames == 0) {
+            liveFrames = 1
+            liveStart = now
+            liveSlow = 0
+            return
+        }
+        liveFrames++
+        if (liveFrames > 10) partsFps = (liveFrames - 1) * 1000f / (now - liveStart).coerceAtLeast(1)
+        liveSlow = if (d > PARTS_OVER_MS) liveSlow + 1 else (liveSlow - 1).coerceAtLeast(0)
+        if (liveSlow >= PARTS_OVER_FRAMES) {
+            liveSlow = 0
+            if (p.slower()) {
+                partsFine = p.fine
+                Log.i(TAG, "the doors at ${p.fine} px: over $PARTS_OVER_MS ms a frame")
+            }
         }
     }
 
@@ -1242,6 +1363,10 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         restFrame = -1
         full = null
         thin = null
+        parts = null
+        partsIn = false
+        partsWanted = false
+        liveFrames = 0
     }
 
     companion object {
@@ -1263,6 +1388,12 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         private const val OVER_FRAMES = 30
         private const val UNDER_MS = 18L
         private const val UNDER_FRAMES = 120
+        /** What opens is taken in this long after the last frame, if nothing has asked for it before. */
+        private const val PARTS_AFTER_MS = 2500L
+        /** So far open, the drawing over the frame is all there. */
+        private const val PARTS_IN = .035f
+        private const val PARTS_OVER_MS = 42L
+        private const val PARTS_OVER_FRAMES = 12
 
         private const val VERTEX = """
 attribute vec2 a_pos;

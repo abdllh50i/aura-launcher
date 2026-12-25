@@ -34,11 +34,15 @@ import kotlin.math.sign
  * crisp copy of the frame fades in, in one step. The first run bakes the frames ([CarEtc]): from its first few it turns on what is in, coarsely, and says how far it has come; before them a drag has that
  * word alone, and nothing shows at rest. It turns whatever the car is doing: a passenger turns it. No frame goes to the GPU when nobody can take it: under another panel its thread
  * would hang in the swap two frames later.
+ *
+ * A door of his car that opens opens on it too ([setOpen], [CarParts]), and while one stands open the car rests where that one is seen ([angleFor]).
  */
 class CarStage(context: Context) : FrameLayout(context) {
     private val table = CarTable.of(context)
     private val n = table?.count ?: 1
     private val home = (table?.defaultFrame ?: 0).toFloat()
+    /** The frame it comes back to: [home], or one that shows what stands open. */
+    private var base = home
     private val step = 360f / n
     private val framesPerPx = DEG_PER_PX / step
     private val maxVel = MAX_DEG_S / step
@@ -62,6 +66,13 @@ class CarStage(context: Context) : FrameLayout(context) {
     private val frameCallback = Choreographer.FrameCallback { t -> tick(t) }
 
     private val state = CarGlView.State().apply { rest = true; restMix = 1f }
+    private var openBits = 0
+    private val openNow = FloatArray(CarParts.NAMES.size)
+    private val openFrom = FloatArray(CarParts.NAMES.size)
+    private val openTo = FloatArray(CarParts.NAMES.size)
+    private val openAt = LongArray(CarParts.NAMES.size)
+    private val openMs = LongArray(CarParts.NAMES.size)
+    private var swinging = false
     private var restAsked = home.toInt()
     private var restFor = home.toInt()
     private var restMix = 1f
@@ -183,10 +194,11 @@ class CarStage(context: Context) : FrameLayout(context) {
     /** The entrance's spin, when its frames are in the GPU already: from 60 degrees before the showroom angle, over [SPIN_MS]. */
     fun spinIn(): Boolean {
         val g = gl ?: return false
-        val from = home - CarGlView.SPIN_FRAMES
-        if (!g.hasFrames(from.toInt(), home.toInt())) return false
+        val to = base
+        val from = to - CarGlView.SPIN_FRAMES
+        if (!g.hasFrames(from.toInt(), to.toInt())) return false
         pos = from
-        animatePos(home, SPIN_MS, Motion.ENTER)
+        animatePos(to, SPIN_MS, Motion.ENTER)
         return true
     }
 
@@ -194,8 +206,78 @@ class CarStage(context: Context) : FrameLayout(context) {
     fun skipSpin() {
         if (anim == null) return
         stopAnim()
-        pos = home
+        pos = base
         redraw()
+    }
+
+    // ------------------------------------------------------------------------------------------ what stands open
+    /**
+     * What of the car stands open: [bits] in the order of [CarParts.NAMES] ([com.abdllh.aura.system.CarLink]'s are the same). Each part swings by itself, from wherever it is; the car turns to where the open
+     * ones are seen, and back a while after the last is shut. Under another panel, or with [animate] off, it simply is so.
+     */
+    fun setOpen(bits: Int, animate: Boolean = true) {
+        if (bits == openBits) return
+        val opened = bits and openBits.inv()
+        openBits = bits
+        val go = animate && isShown
+        val now = SystemClock.uptimeMillis()
+        for (i in openNow.indices) {
+            val to = if (bits shr i and 1 == 1) 1f else 0f
+            if (to == openTo[i]) { if (!go) openNow[i] = to; continue }
+            openTo[i] = to
+            openFrom[i] = openNow[i]
+            openAt[i] = now
+            openMs[i] = ((if (to > 0f) OPEN_MS else SHUT_MS) * (.4f + .6f * abs(to - openNow[i]))).toLong()
+            if (!go) openNow[i] = to
+        }
+        base = angleFor(bits)
+        if (!go) {
+            swinging = false
+            if (!dragging && anim == null && vel == 0f) pos = base
+            redraw()
+            return
+        }
+        swinging = true
+        kick()
+        if (dragging) return // (his finger has it: it comes back by itself)
+        removeCallbacks(goHome)
+        if (opened != 0) { vel = 0f; settleHome() } else postDelayed(goHome, SHUT_IDLE_MS)
+    }
+
+    /**
+     * Where the car rests with [bits] open: the showroom angle shows its left side and its nose, its mirror image the right side; the boot is seen from behind, on the side whose door is open too; with doors open
+     * on both sides, nearly from the front.
+     */
+    private fun angleFor(bits: Int): Float {
+        if (table == null) return home
+        val left = bits and (1 shl CarParts.FRONT_LEFT or (1 shl CarParts.BACK_LEFT)) != 0
+        val right = bits and (1 shl CarParts.FRONT_RIGHT or (1 shl CarParts.BACK_RIGHT)) != 0
+        return when {
+            bits shr CarParts.LID and 1 == 1 -> if (right && !left) SEEN_BEHIND_RIGHT else SEEN_BEHIND
+            left && right -> SEEN_FRONT
+            right -> SEEN_RIGHT
+            else -> home
+        }
+    }
+
+    internal fun debugAngle(frame: Int) {
+        stopAnim()
+        pos = frame.toFloat()
+        redraw()
+        scheduleHome()
+    }
+
+    /** One display frame of the swinging parts. True while there is more. */
+    private fun swing(): Boolean {
+        val now = SystemClock.uptimeMillis()
+        var more = false
+        for (i in openNow.indices) {
+            if (openNow[i] == openTo[i]) continue
+            val k = ((now - openAt[i]).toFloat() / openMs[i]).coerceIn(0f, 1f)
+            openNow[i] = if (k >= 1f) openTo[i] else openFrom[i] + (openTo[i] - openFrom[i]) * (if (openTo[i] > 0f) OPENING else SHUTTING).getInterpolation(k)
+            if (k < 1f) more = true
+        }
+        return more
     }
 
     override fun onDetachedFromWindow() {
@@ -236,14 +318,16 @@ class CarStage(context: Context) : FrameLayout(context) {
         }
     }
 
-    /** Swings back to the showroom angle the short way round. */
+    /** Swings back to the showroom angle, or to where what stands open is seen, the short way round. */
     private fun settleHome() {
         if (dragging) return
-        val target = home + n * Math.round((pos - home) / n)
+        val there = base
+        val target = there + n * Math.round((pos - there) / n)
         val dist = abs(target - pos)
-        if (dist < 0.01f) { pos = home; redraw(); return }
+        if (dist < 0.01f) { stopAnim(); pos = there; redraw(); return }
+        if (!turnable()) { pos = there; redraw(); return } // (no frames to turn on yet: it stands there)
         animatePos(target, (520 + dist * step * 5.5f).toLong().coerceAtMost(1500), PathInterpolator(0.45f, 0f, 0.2f, 1f)) {
-            pos = home
+            pos = there
             redraw()
         }
     }
@@ -280,6 +364,10 @@ class CarStage(context: Context) : FrameLayout(context) {
             } else {
                 more = true
             }
+        }
+        if (swinging) {
+            swinging = swing()
+            if (swinging) more = true
         }
         redraw()
         if (more) {
@@ -439,6 +527,8 @@ class CarStage(context: Context) : FrameLayout(context) {
         state.shown = presence * dim
         state.rest = restFor == a
         state.restMix = restMix
+        openNow.copyInto(state.open)
+        state.dome = openNow.maxOrNull() ?: 0f
         g.render(state)
         lastFps = g.fps
     }
@@ -452,6 +542,19 @@ class CarStage(context: Context) : FrameLayout(context) {
         private const val FOLLOW = 24f            // per second: how fast the car catches up with the finger
         private const val REST_MS = 120L
         private const val SPIN_MS = 1100L
+
+        // a door: pulled open, it slows into its stop; pushed shut, it goes to by itself
+        private const val OPEN_MS = 820L
+        private const val SHUT_MS = 560L
+        private val OPENING = PathInterpolator(.25f, .1f, .15f, 1f)
+        private val SHUTTING = PathInterpolator(.4f, 0f, .6f, 1f)
+        /** Everything is shut again: so long until the car turns back, for the last door to be seen closing. */
+        private const val SHUT_IDLE_MS = 1100L
+        // the frames that show what stands open: the showroom angle's mirror image, from behind on either side, nearly from the front
+        private const val SEEN_RIGHT = 162f
+        private const val SEEN_BEHIND = 60f
+        private const val SEEN_BEHIND_RIGHT = 30f
+        private const val SEEN_FRONT = 126f
         /** The bake starts by this time after the stage is built, if the GL view has not asked by then (its first frame comes before that with Home on screen). */
         private const val BAKE_AFTER_MS = 2000L
 
@@ -496,6 +599,12 @@ class CarStage(context: Context) : FrameLayout(context) {
                 .put("canTurn", s?.turnable() == true)
                 .put("glDrawing", g?.drawing == true)
                 .put("glBroken", g?.broken == true)
+                .put("doors", JSONObject()
+                    .put("in", g?.partsIn == true)
+                    .put("error", g?.partsError ?: JSONObject.NULL)
+                    .put("fps", ((g?.partsFps ?: 0f) * 10).roundToInt() / 10.0)
+                    .put("fine", (g?.partsFine ?: 0f).toDouble())
+                    .put("open", s?.openBits ?: 0))
                 .put("frameNow", s?.let { Math.floorMod(it.pos.roundToInt(), it.n) } ?: JSONObject.NULL)
                 .put("windowDownsOnCar", windowDowns)
                 .put("stageDowns", stageDowns)
