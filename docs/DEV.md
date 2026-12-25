@@ -2232,7 +2232,7 @@ known, the next word more than 0.25 s later) is an empty tag where the singing s
 * Smoothness of the pill and the fill on the unit's GPU (the emulator draws 6–8 frames a second).
 
 ### The 3D car (`tools/car3d`, debug-only `CarBakerActivity`)
-The car is not rendered live (the source model has ~726k triangles and 8K textures; the unit has a Mali-G31). Instead a
+A car that is shut is not rendered live (the source model has ~726k triangles and 8K textures; the unit has a Mali-G31); what opens on it is, since 2.0.0-beta.17 ("His car on the screen"). A
 turntable is pre-rendered once on the emulator's GPU and shipped as 180 WebP frames (2° apart, 640×360 with alpha, ~3.4 MB;
 the 2560×1440 bake masters stay in `D:\k2501-work\car3d\final180`, outside the repo):
 1. `fbx2mesh.py model.fbx OUT --front -x` → `mesh.bin` (positions, normals, GL UVs, indices; binary FBX parsed by `fbx_binary.py`),
@@ -2244,7 +2244,7 @@ the 2560×1440 bake masters stay in `D:\k2501-work\car3d\final180`, outside the 
    (frame size, step, resting frame, boxes). Since 2.0 `stage.py` does this, and the light is made per theme: the section
    "A better look".
 At runtime the GPU draws it (`ui/CarGl.kt`). `CarEtc` lays every frame over the stage's background and its floor light
-(the home backdrop is one flat colour, so the frames need no alpha then) and compresses it to ETC1 (decoded in hardware by
+(the home backdrop was one flat colour, so the frames needed no alpha; since 2.0.0-beta.17 they have it: "His car on the screen") and compresses it to ETC1 (decoded in hardware by
 every GLES 2 device): one file per theme, `no_backup/car-etc-<hash>.bin`, 180 × 115 KB ≈ 21 MB, built once in the
 background on two threads (4 s on the emulator; the other theme's file follows). `CarGlView` (a TextureView with its own
 EGL context and thread) keeps all 180 textures in the GPU, so turning the car costs no copies and no uploads: per frame
@@ -3959,7 +3959,7 @@ The bottom row's Phone opened the firmware's dial pad. Now it is a panel of AMRI
 * The row of circles is the five people called and calling most, counted over the three lists. There is nothing to set up. Under three of them it does not show.
 * The circle has the letter of what is the name in it, or half of an Arabic book would be alefs: ف for أبو فهد, س for د. سامي.
 
-**In a call.** The keys send tones, the field says who it is (the banner goes small after 3 s and says it no more) and then what was pressed, and the green button is the red one. The first 600 ms after they change places a tap on it is not taken. The banner lies where the card's tabs are, so the card stands under it for the length of the call. Only its upper edge moves, and nothing is laid out on the way (`placeCard`).
+**In a call.** While it rings, the banner every screen has lies over the card, and the card stands under it. A call that goes on is this screen's own: `CallHead` stands where the banner was, laid out as it is so that nothing moves as he answers, with the person's circle, the name, how the call stands, and Mute; the green button under the pad is the red one, and the only one that hangs up. Then the banner stays away (`CallBanner.onPhoneScreen`), and comes back small when he leaves the screen. The keys send tones, and the field shows them. The first 600 ms after the button changes a tap on it is not taken. Only the card's upper edge moves, and nothing is laid out on the way (`placeCard`). The name is the book's, by the number's last nine digits, else what the service told, else the number (`PhoneBook.nameOf`, `Calls.title`), in the banner too.
 
 **A call that does not come about.** `PhoneBook.dial` waits 4 s for `Calls`, or for the service's own `key_bt_state`, to say that there is one. If neither does, the screen says so and offers the firmware's app. With no phone linked it is tried all the same, because that too is only what the service says.
 
@@ -3973,3 +3973,49 @@ The bottom row's Phone opened the firmware's dial pad. Now it is a panel of AMRI
 
 * Whether the unit answers as its code reads: the provider, the callback's two codes, 13 and 22. `q_phone` of the next Screen check says how far it came (`from`, `namesMs`, `callsMs`, `silent`, `refused`, `storeError`), and `dials` against `dialsHeard` whether calls came about.
 * How long his phone takes to give its names, and whether it does. The service gives a phone 50 s; the times above were set by that, not by a phone.
+
+## His car on the screen (2.0.0-beta.17: `car/`, `ui/CarParts.kt`, `ui/CarStage.kt`, `ui/CarGl.kt`, `tools/car3d/parts.py`, `edges.py`, `above/`)
+His words: "زي لما افتح الباب يفتح باب المجسم ال 3d او ضغط الكفرات ابي ميزات زي كذا". The chapter "What the car says" has where the words come from; this one is what is made of them. Everything here waits for `CarLink`: of what the car never says there is no number on the screen, and none is invented.
+
+**A door that opens, opens on the car.** The turntable is 180 pictures of a shut car, so an open door in them would be a set of pictures for every door and every width. The pictures stay, and what is open is drawn live over them (`CarParts`, GLES 2, by the camera the pictures were taken with: `CarCamera`):
+* `parts.py` cuts the four doors, the boot's lid and the bonnet out of the model along its own seams (the model is one closed skin with no doors in it), gives each an inner side, a rim and a hinge, and builds the frame round each hole, the cabin, the boot and the engine's room behind it, and a thin body for depth only. `python -I tools/car3d/parts.py <mesh.bin> <basecolor.jpg> <rm.png> app/src/main/assets/car` writes `car-parts.bin` (1.5 MB) and `car-parts.webp`.
+* The live pass goes into a target of its own at twice the stage's size, less in two steps if the GPU is late (`fine` 2, 1.5, 1). Hole into the stencil, frame and inside, the part on its hinge, its shade on the floor. It runs only while something is not shut: a shut car costs nothing.
+* The light is the pictures' own two rooms as nine numbers a colour (`above/light.py` writes them; again when `light/night.glsl` or `day.glsl` changes).
+* `CarStage.setOpen(bits)`: each part swings by itself from wherever it is, 820 ms, and the car turns to where it is seen (`angleFor`: right doors 162, both sides 126, the boot 60, or 30 with a right door; the left doors and the bonnet show at the showroom angle). A finger on the car has the last word, and it goes back a while after the last part is shut.
+
+**The turntable's real edges.** Up to beta.16 a frame was the car laid over its theme's floor with one bit that said where the car ends; on the unit a key colour stood for the rest, and ETC1 cannot hold a tyre and a light key in one 4 x 4 block: by day a turning car had a seam of light round it. Now a frame's WebP has the car's real cover as its alpha and only the car's own colours under it, going on past the edge (`python -I tools/car3d/edges.py <large renders> app/src/main/assets/car`), and on the unit ETC1 of the colours is followed by the alpha at half the size, a byte for 2 x 2 px. 152,304 B a frame, 27.4 MB a theme. The bake's name changes with it, so the unit bakes both themes once more in the background after the update.
+
+**The car's card** (`CarCard`, in the place of the map and the song on Home; a tap on the car opens and closes it, so do Back, its x and Home's own button in the row). His car from above with what is open open (`CarPicture`, `CarAbove`; the sheets come from `above/`: bake from above, `above.mjs`, `above.py`), at each wheel its pressure and warmth (a tap changes psi and bar for good, `Prefs.tyreBar`), and up to three numbers under it: battery, fuel, km to the service, each only if the car sends it, and what is left of the row has today's drive. Its title is the first thing worth saying: what is open, a tyre, low fuel, a near service, all good. In a drive it goes by itself 30 s after the last touch.
+
+**The word under the date** (`CarChip`): what is open, which tyre, or low fuel; nothing when there is nothing. Red while the car drives with something open. A tap opens the card, and with low fuel the stations near him, without the keyboard. While he does not know that the car can be tapped (three starts at most, `Prefs.carHints`) it says so.
+
+**The banner** (`CarBanner`, 244 x 268, in the corner over any other screen and any app): a door that opens, driving off with one open, a tyre that went wrong, the same one again only after an hour. Never over the reversing camera, never on Home, where the car itself shows it.
+
+**The rules** (`CarNews`, no Android in the sums; `CarNewsTest`, `CarDayTest`)
+* The pressures are the box's through the firmware's sum, never held to a gauge. So AMRI's own opinion of one counts only while at least two of the four look like a car's (1.9 to 3.1 bar): a wrong scale must not raise four alarms. Low is under 1.9 bar or .35 under the middle one, very low under 1.6, high over 3.1, hot from 85 °C. The car's own warning counts always.
+* Low fuel is 12 % and less, until it is over 15 again, and only of a car that has said 20 % or more before (`Prefs.carFuelSeen`): a box that sends some small number for good must not send him to a station every day.
+
+**Today's drive** (`CarDay`) needs nothing of the car: the way is the unit's own GPS speed between two fixes, the time from the first move to the last with the lights in it and without stops over 3 min. A day begins at four in the morning. Shown from 300 m on. Two numbers are kept (`Prefs.carDay`), no place.
+
+**The firmware's own door window** would come up over all this. The CAN app has a switch for outer apps, `can_hide_door_view_4out` in `Settings.System`, and `CarPopup` sets it through the unit's own adbd, but only after AMRI itself has heard the doors once, while it is the home screen. The CAN app puts it back at each of its starts (AMRI hears that and sets it again, 12 times at most), and AMRI puts it back when it is the home screen no more. `j_car.doorWindow` in the Screen check has the last word on it.
+
+**Without a car**: the `CAR` broadcast of "What the car says"; `HomeProbe --ez carcard true|false`, `--ei angle <frame>`. For today's drive real fixes are needed (`adb emu geo fix <lon> <lat> 20 9 <speed>`, whose speed this emulator takes for m/s); the ones of `debug.NAV` do not count.
+
+**Looked at** on the emulator, both languages, day and night: every part open and shut from each resting view, the card in every state, the chip, the banner over Maps, Music and another app, 2 km of a drive.
+
+**Not known**: all that the chapter "What the car says" does not know, and how fast the live pass is on the unit's Mali-G31 (`car.doors` in the Screen check: `in`, `error`, `fps`, `fine`).
+
+**The model.** Where `sedan.fbx` comes from is not recorded; it is the owner's file and stays outside the repository, but `car-parts.bin` holds parts of its geometry.
+
+## The rest of 2.0.0-beta.17
+His words: "حسن تصميم الواجهات وكل شي خله بريميوم اكثر ضبط المشاكل ضبط الوضع كله".
+
+* **The icons are coloured glass** (`tools/icons`): the row's tiles, the Apps grid's and Settings' list out of one drawing, light from the top left, a bright rim, the glyph with a shadow in the tile's colour. `node tools/icons/tiles.mjs <dir>`, then `python -I tools/icons/pack.py <dir>`; the glyphs are read out of `res/drawable/ic_*.xml`. What is chosen (the row's lens, a tab, a line in Settings) is clear glass, and blue is left to what can be pressed or is on.
+* **A card over Home's clock** (a call, a message, a trip from the phone): what it lies on makes way, each part by itself (`HomeClock.makeWay`, the chip's `covered`), and the strip has the time and the prayer as on the other screens. `OverlayWindow.over(l, t, r, b)` says whether a card lies on a part of the screen, and its listeners hear when one came, went or shrank.
+* **The quick controls** are four tiles of 201 x 100, and the sheet reaches down to the foot of Home's cards, of which a strip used to show under it.
+* **Lyrics start on the song's own side**, right for Arabic and left for English, whatever the UI's language; a song with no cover has a plate of glass with a note, not a grey square.
+* **The Bluetooth delay** in Settings is one row: its value under its name, the slider, and Reset at its end while one is set.
+* **Settings' "your server times lyrics"** was "sync lyrics by listening", the same words as the switch in Music's sheet, which is for the unit's own listening.
+* **A search that comes with its words** (low fuel, "the nearest petrol station") opens without the keyboard: `BrowseCards.take` had opened the empty search first.
+* **On Home the speed and the arrival open Maps** as the map round them does. `SurfaceCard` keeps the touches on it, so a card with no listener is a dead spot.
+* **A tap on the row's tile of the screen he is on** still does nothing, but for what `Row.again` says: on Home it closes the car's card.
