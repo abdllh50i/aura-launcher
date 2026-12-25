@@ -89,10 +89,12 @@ class PhoneKeeperTest {
         assertEquals("the store once more: they are put by as they come", Ask.STORE, asks().last())
         k.store(emptyList())
         assertEquals(State.NOTHING, k.state)
-        // (the log is asked for all the same)
-        assertEquals(listOf(Ask.CALLS), asks())
-        k.finished(0)
+        assertTrue("its log is behind the same switch: not asked for, which would leave the service waiting for the end of it", asks().isEmpty())
         assertTrue(k.callsKnown)
+        assertTrue("and nobody says that there are no calls", k.callsLost)
+        assertFalse(k.busy)
+        k.callEnded(); pass(10_000)
+        assertTrue("nor after a call", asks().isEmpty())
 
         k.look(); linked()
         assertEquals("he has only just read it", listOf(Ask.LINK), asks())
@@ -102,6 +104,16 @@ class PhoneKeeperTest {
         assertEquals(State.LOADING, k.state)
         k.contact(two); k.finished(1)
         assertEquals(State.READY, k.state)
+        assertEquals("now the log may be there as well", listOf(Ask.CALLS), asks())
+        assertFalse("and is waited for again", k.callsKnown)
+    }
+
+    @Test fun tryingAgainAsksForTheNamesFirst() {
+        k.look(); linked(); k.store(emptyList()); k.finished(1); k.store(emptyList())
+        asks()
+        k.callsAgain()
+        assertEquals(listOf(Ask.FRESH), asks())
+        assertEquals(State.LOADING, k.state)
     }
 
     @Test fun theyWentPastUsButWereKept() {
@@ -140,22 +152,89 @@ class PhoneKeeperTest {
 
     @Test fun theLogNeverComes() {
         k.look(); linked(); k.store(two)
-        pass(150_000)
+        asks()
+        pass(26_000)
         assertTrue("it is not waited for any longer", k.callsKnown)
         assertTrue("and that is not the same as no calls", k.callsLost)
         assertTrue(k.calls.isEmpty())
         assertFalse(k.busy)
-        asks()
+        assertTrue("the service waits for the end of it, and would refuse another", asks().isEmpty())
+
+        assertTrue(k.stuck)
+        assertFalse("a refresh would bring nothing and cost the names it has put by", k.refresh())
+        assertTrue(asks().isEmpty())
+        assertEquals(two, k.names)
+
         k.callsAgain()
+        assertEquals("asked for by hand it goes all the same", listOf(Ask.CALLS), asks())
+        k.callsRefused()
+        assertTrue("one refusal is enough now", k.callsLost)
+        assertFalse(k.busy)
+        k.callEnded(); pass(4_000); k.callsRefused()
+        assertTrue("and what never came is not \"no calls\" after the second time either", k.callsLost)
+
+        k.gone(); k.look(); linked(); k.store(two)
+        assertFalse("linked anew it is another service", k.stuck)
+        assertEquals(Ask.CALLS, asks().last())
+    }
+
+    @Test fun theEndOfTheLogComesLate() {
+        k.look(); linked(); k.store(two)
+        pass(26_000)
+        assertTrue(k.stuck)
+        asks()
+        k.finished(3)
+        assertFalse(k.stuck)
+        assertEquals("the service has it all now", listOf(Ask.CALLS), asks())
+        k.call(log(3)); k.finished(3)
+        assertEquals(3, k.calls.size)
         assertFalse(k.callsLost)
-        assertEquals("asked for by hand it goes at once", listOf(Ask.CALLS), asks())
-        k.call(log(1)); k.finished(3)
-        assertEquals(1, k.calls.size)
+    }
+
+    @Test fun oneOfTheListsComesAndNotTheOthers() {
+        k.look(); linked(); k.store(two)
+        k.call(listOf(LogCall(LogCall.RECEIVED, "", "0550000001"), LogCall(LogCall.RECEIVED, "", "0550000002")))
+        pass(9_000)
+        assertEquals("what came is worth having", 2, k.calls.size)
+        assertTrue(k.callsKnown)
+        assertTrue("the lists that did not come are not empty ones", k.callsLost)
+    }
+
+    @Test fun aLogThatIsRefusedAfterACall() {
+        ready()
         k.callEnded()
-        pass(150_000)
+        for (i in 1..PhoneKeeper.CALL_TRIES) { pass(7_000); k.callsRefused() }
+        pass(60_000)
         assertFalse("the ones there are stay when the log does not come after a call", k.callsLost)
-        assertEquals(1, k.calls.size)
+        assertEquals(3, k.calls.size)
         assertEquals(PhoneKeeper.CALL_TRIES, asks().count { it == Ask.CALLS })
+    }
+
+    @Test fun aCallHadHere() {
+        k.happened(LogCall(LogCall.DIALLED, "", "0550000009"))
+        assertTrue("with no phone there is no call", k.calls.isEmpty())
+        // (a phone that tells nothing)
+        k.look(); linked(); k.store(emptyList()); k.finished(1); k.store(emptyList())
+        k.happened(LogCall(LogCall.DIALLED, "", "0550000001"))
+        k.happened(LogCall(LogCall.MISSED, "", "0550000002"))
+        assertEquals("the last one first", listOf("0550000002", "0550000001"), k.calls.map { it.number })
+        k.gone()
+        assertTrue("and it is nobody's business when the phone has gone", k.calls.isEmpty())
+    }
+
+    @Test fun aCallHadHereIsTheLogsOnceItIsInIt() {
+        ready()
+        k.happened(LogCall(LogCall.DIALLED, "", "+966550000007"))
+        assertEquals("at once, ahead of the log", 4, k.calls.size)
+        assertEquals("+966550000007", k.calls[0].number)
+        k.callEnded(); pass(4_000)
+        k.call(listOf(LogCall(LogCall.DIALLED, "", "0550000007"))); k.call(log(3)); k.finished(3)
+        assertEquals("not twice, however it is written", 4, k.calls.size)
+        assertEquals("0550000007", k.calls[0].number)
+
+        k.happened(LogCall(LogCall.RECEIVED, "", "0550000008"))
+        k.callEnded(); pass(4_000); k.call(log(3)); k.finished(3)
+        assertEquals("a log that has not heard of it yet does not take it away", listOf("0550000008"), k.calls.map { it.number }.minus(log(3).map { it.number }.toSet()))
     }
 
     @Test fun aCallEnds() {
@@ -201,6 +280,18 @@ class PhoneKeeperTest {
         assertTrue("one at a time", asks().isEmpty())
         k.finished(3)
         assertEquals(listOf(Ask.FRESH), asks())
+    }
+
+    @Test fun aRefreshThatWaitedForALogWithNoEnd() {
+        k.look(); linked(); k.store(two)
+        asks()
+        k.refresh()
+        pass(26_000)
+        assertTrue(k.stuck)
+        assertTrue(asks().isEmpty())
+        assertFalse(k.refreshing)
+        assertFalse(k.busy)
+        assertEquals(two, k.names)
     }
 
     @Test fun anotherPhone() {

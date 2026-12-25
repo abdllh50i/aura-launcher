@@ -13,6 +13,7 @@
     <string name="phone_refresh">Get the names from the phone again</string>
     <string name="phone_refreshed">Contacts are up to date</string>
     <string name="phone_refresh_none">Nothing came from the phone</string>
+    <string name="phone_refresh_later">New names come when the phone connects again</string>
     <string name="phone_loading">Getting the names from the phone</string>
     <string name="phone_loading_calls">Getting the calls from the phone</string>
     <string name="phone_came">%1$s so far</string>
@@ -20,7 +21,7 @@
     <string name="phone_none_how">Connect the iPhone from its Bluetooth settings, or pair it here</string>
     <string name="phone_pair">Pair a phone</string>
     <string name="phone_nothing">The names did not come from the phone</string>
-    <string name="phone_nothing_how">On the iPhone: Settings, Bluetooth, the info button beside the car, then turn on “Sync Contacts”</string>
+    <string name="phone_nothing_how">On the iPhone: Settings, Bluetooth, the info button beside the car, turn on “Sync Contacts”, then connect the phone again</string>
     <string name="phone_nothing_calls">The calls did not come from the phone</string>
     <string name="phone_no_match">No name has this number</string>
     <string name="phone_no_missed">No missed calls</string>

@@ -278,7 +278,7 @@ class PhonePanel(shell: HomeActivity) : Panel(shell, Screens.PHONE) {
     /** The names from the phone again. What came of it is said at the end: the list may look the same. */
     private fun refresh() {
         refreshed = people
-        PhoneBook.refresh()
+        if (!PhoneBook.refresh()) { refreshed = null; Snack.show(this, R.string.phone_refresh_later) }
     }
 
     private var refreshed: People? = null
@@ -514,7 +514,7 @@ class PhonePanel(shell: HomeActivity) : Panel(shell, Screens.PHONE) {
             when (w) {
                 Word.NO_PHONE -> stock()
                 Word.NO_CALLS -> PhoneBook.callsAgain()
-                else -> PhoneBook.refresh()
+                else -> refresh()
             }
         }
         if (w == Word.NAMES_COME) came(PhoneBook.shown.came)

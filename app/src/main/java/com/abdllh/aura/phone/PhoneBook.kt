@@ -43,7 +43,7 @@ object PhoneBook {
         @JvmField val dialled: List<CallLine>,
         /** The call lists have been told, be they empty. */
         @JvmField val callsKnown: Boolean,
-        /** They were asked for, and nothing came. */
+        /** They were asked for, and did not come, or not all of them. */
         @JvmField val callsLost: Boolean,
         /** Names that have come so far, while they come. */
         @JvmField val came: Int,
@@ -117,10 +117,11 @@ object PhoneBook {
     /** Who is on the phone: the name in the book, else what the car's service calls them, "" where that is only the number or a word for it. */
     internal fun nameOf(number: String, told: String): String = shown.people.nameOf(told, number)
 
-    /** The names again, from the phone. */
-    fun refresh() {
-        keeper.refresh()
+    /** The names again, from the phone. False: the car's service gives none before the phone is linked anew. */
+    fun refresh(): Boolean {
+        val ok = keeper.refresh()
         pump()
+        return ok
     }
 
     /** The call lists again. */
@@ -189,11 +190,24 @@ object PhoneBook {
 
     private var wasBusy = false
 
+    /** What the call going on will be in the lists: missed until it is answered. -1: it was going on before this process was, and nobody knows. */
+    private var kind = -1
+
     private fun callChanged() {
+        when (Calls.state) {
+            Calls.State.RINGING -> if (kind < 0) kind = LogCall.MISSED
+            Calls.State.DIALING -> if (kind < 0) kind = LogCall.DIALLED
+            Calls.State.TALKING -> if (kind == LogCall.MISSED) kind = LogCall.RECEIVED
+            else -> {}
+        }
         val b = Calls.busy
         if (b == wasBusy) return
         wasBusy = b
-        if (b) heard() else { keeper.callEnded(); pump() }
+        if (b) { heard(); return }
+        if (kind >= 0 && Calls.number.isNotEmpty()) keeper.happened(LogCall(kind, Calls.name, Calls.number))
+        kind = -1
+        keeper.callEnded()
+        pump()
     }
 
     // ---------------------------------------------------------------------------------------------- what comes
@@ -461,6 +475,7 @@ object PhoneBook {
             .put("sortMs", sortMs)
             .put("silent", k.silent)
             .put("refused", k.refused)
+            .put("stuck", k.stuck)
             .put("dials", dialsAsked)
             .put("dialsHeard", dialsHeard)
             .put("dialMs", dialMs)

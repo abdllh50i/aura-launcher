@@ -323,6 +323,23 @@ internal object Collect {
         return Num.cut(all.lineSequence().filter { pid(it) in pids }.toList().takeLast(160).joinToString("\n"), 14000)
     }
 
+    // ------------------------------------------------------------------------------------------ Q: the phone's names and calls
+    /**
+     * How the Phone screen came by them, in counts and times (never a name or a number), and what the unit's Bluetooth program wrote of it ([BtSteps]). [again]: where no name came, they are asked for
+     * once more first: its words of the last time are long out of the log.
+     */
+    fun phone(again: Boolean): JSONObject {
+        val book = com.abdllh.aura.phone.PhoneBook
+        if (again && book.shown.state == com.abdllh.aura.phone.PhoneKeeper.State.NOTHING) {
+            android.os.Handler(android.os.Looper.getMainLooper()).post { book.refresh() }
+            Thread.sleep(600L)
+            val end = SystemClock.elapsedRealtime() + 12_000L
+            while (book.shown.state == com.abdllh.aura.phone.PhoneKeeper.State.LOADING && SystemClock.elapsedRealtime() < end) Thread.sleep(200L)
+        }
+        val said = Sh.text("logcat -d -v time -s nwdbt | grep -E 'pbap_|Pac|vCardList|SetFolder|_done|hfp_connected' | tail -n 400 | cut -c1-200", 6000)
+        return book.report().put("steps", org.json.JSONArray(BtSteps.of(said)))
+    }
+
     // ------------------------------------------------------------------------------------------ G: voice and sound
     private fun version(pm: PackageManager, pkg: String): Any = try { pm.getPackageInfo(pkg, 0).versionName ?: "?" } catch (_: Throwable) { JSONObject.NULL }
 
@@ -708,10 +725,21 @@ internal object Collect {
         o.put("canBox", CanGear.boxInfo(c) ?: JSONObject.NULL).put("canAppKnowsGear", CanGear.supported(c)).put("canGearPossible", CanGear.gearPossible(manager) ?: JSONObject.NULL)
         o.put("canMessages", CanGear.messages).put("canGearRaw", CanGear.raw)
         o.put("carLink", try { CarLink.report() } catch (t: Throwable) { JSONObject().put("error", t.toString()) }) // (what the car really sends: doors, tyres, steering wheel)
+        o.put("carBox", Num.lines(Sh.text(BOX, 9000))) // (does anything come in at the box's port at all?)
+        o.put("lamps", com.abdllh.aura.system.CarLamps.report())
         o.put("doorWindow", com.abdllh.aura.car.CarPopup.last) // (the firmware's own window for a door, put away or not)
         o.put("volume", try { volume(c) } catch (t: Throwable) { JSONObject().put("error", t.toString()) })
         return o
     }
+
+    /**
+     * The CAN box from below: how many bytes have come in at each serial port since the unit came on (none at the box's: it is not there, or not wired), who holds which port, and how the firmware's CAN app
+     * is set up. Nothing is opened: a port has one reader.
+     */
+    private const val BOX = "echo '# bytes'; cat /proc/tty/driver/* 2>/dev/null | grep -E 'tx:|rx:' | cut -c1-160 | head -n 24; " +
+        "echo '# holds'; for d in /proc/[0-9]*; do t=$(ls -l \$d/fd 2>/dev/null | grep -oE '/dev/tty[A-Za-z]+[0-9]+' | sort -u | tr '\\n' ' '); [ -n \"\$t\" ] && echo \"$(tr '\\0' ' ' < \$d/cmdline | cut -c1-60): \$t\"; done; " +
+        "echo '# set'; settings list system | grep -i can | cut -c1-160 | head -n 60; " +
+        "echo '# kept'; cat /data/data/com.nwd.can.setting/shared_prefs/*.xml 2>/dev/null | grep -E '<(string|int|boolean|long|float)' | cut -c1-200 | head -n 60"
 
     /**
      * The volume (2.0 beta 4): the level, the boost's effect as it reads back, the last 200 events ([com.abdllh.aura.system.VolumeLog]),

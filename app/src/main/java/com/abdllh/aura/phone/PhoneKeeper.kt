@@ -5,7 +5,8 @@ package com.abdllh.aura.phone
  * (PhoneKeeperTest): [ask] sends one question on its way, the answers come back through the functions below, all on one thread, and [tick] lets go of what stays silent.
  *
  * The way, for a phone that is linked: the names the service has put by ([Ask.STORE]); where there are none, the phone's own through the service ([Ask.NAMES]); then its call log ([Ask.CALLS]). One at
- * a time, because the service refuses the log while it loads names. No names at the end of it means that the phone does not allow it ([State.NOTHING]): the service says "done" then as well.
+ * a time, because the service refuses the log while it loads names. No names at the end of it means that the phone does not allow it ([State.NOTHING]): the service says "done" then as well. Its log is
+ * behind the same switch, and is not asked for then: the end of a log that brings nothing never reaches the service of the owner's unit, which waits for it and loads nothing else ([stuck]).
  */
 internal class PhoneKeeper(private val now: () -> Long, private val ask: (Ask) -> Unit, private val changed: () -> Unit) {
     enum class State { NO_PHONE, LOADING, READY, NOTHING }
@@ -22,12 +23,20 @@ internal class PhoneKeeper(private val now: () -> Long, private val ask: (Ask) -
     var calls: List<LogCall> = emptyList()
         private set
 
+    // [calls] is these two, the first ahead: the calls had since the log came (or since the phone was linked, where none comes), newest first; and what the log said
+    private var had: List<LogCall> = emptyList()
+    private var told: List<LogCall> = emptyList()
+
     /** The call log has been told, be it empty, or is not waited for any longer. */
     var callsKnown = false
         private set
 
-    /** It was asked for time and again, and nothing of it ever came: that is not the same as no calls. */
+    /** It could not be got, or not all of it: a list with nothing in it is then not the same as no calls. */
     var callsLost = false
+        private set
+
+    /** A log was asked for and its end never came. The service still waits for it: until the phone is linked anew it gives and loads nothing, and only drops the names it has put by when it is asked to. */
+    var stuck = false
         private set
 
     /** Names that have come so far, while they come. */
@@ -92,20 +101,30 @@ internal class PhoneKeeper(private val now: () -> Long, private val ask: (Ask) -
         set(State.NO_PHONE)
     }
 
-    /** The owner wants the names from the phone again: a number saved on it later does not come by itself. */
-    fun refresh() {
-        if (!linked) { look(); return }
-        if (waiting == Ask.NAMES || waiting == Ask.FRESH) return
+    /** The owner wants the names from the phone again: a number saved on it later does not come by itself. False: not before the phone is linked anew. */
+    fun refresh(): Boolean {
+        if (!linked) { look(); return true }
+        if (waiting == Ask.NAMES || waiting == Ask.FRESH) return true
+        if (stuck) return false
         refreshing = names.isNotEmpty()
         if (!refreshing) state = State.LOADING
         freshDue = true
         next()
         changed()
+        return true
+    }
+
+    /** A call that was had here, whoever began it: it is in its list at once, and stays where the phone tells no log. */
+    fun happened(call: LogCall) {
+        if (!linked) return
+        had = (listOf(call) + had).take(HAD_MOST)
+        calls = had + told
+        changed()
     }
 
     /** A call is over, or the service has written one down: the log is asked for again. */
     fun callEnded(inMs: Long = AFTER_CALL_MS) {
-        if (!linked) return
+        if (!linked || state == State.NOTHING) return
         callTries = 0
         callsDue = now() + inMs
     }
@@ -113,6 +132,7 @@ internal class PhoneKeeper(private val now: () -> Long, private val ask: (Ask) -
     /** The owner wants the calls asked for again. */
     fun callsAgain() {
         if (!linked) return
+        if (state == State.NOTHING) { refresh(); return }
         callsKnown = false
         callsLost = false
         callTries = 0
@@ -166,7 +186,7 @@ internal class PhoneKeeper(private val now: () -> Long, private val ask: (Ask) -
         when {
             !rows.isNullOrEmpty() -> { names = rows; source = "store"; done(State.READY) }
             names.isNotEmpty() -> done(State.READY) // (a refresh that brought nothing: the ones there are stay)
-            last -> { nothingAt = now(); done(State.NOTHING) }
+            last -> nothing()
             else -> { awaitNames(); return }
         }
         next()
@@ -191,15 +211,20 @@ internal class PhoneKeeper(private val now: () -> Long, private val ask: (Ask) -
         if (waiting != Ask.CALLS) return
         waiting = null
         refused++
-        if (++callTries < CALL_TRIES) callsDue = now() + CALLS_AGAIN_MS else noCalls()
+        if (!stuck && ++callTries < CALL_TRIES) callsDue = now() + CALLS_AGAIN_MS else noCalls()
     }
 
     /** The service's "done": 1 names, 3 calls, 0 when there was no phone to ask. */
     fun finished(what: Int) {
         when {
-            what == DONE_CALLS -> if (waiting == Ask.CALLS) takeCalls()
+            what == DONE_CALLS -> {
+                val late = stuck
+                stuck = false
+                // (the end came after all: the service has the whole of it now, and gives it at once)
+                if (waiting == Ask.CALLS) takeCalls(true) else if (late) { callTries = 0; callsDue = now(); next() }
+            }
             waiting == Ask.NAMES || waiting == Ask.FRESH -> if (what == DONE_NAMES || what == DONE_NOTHING) takeNames()
-            waiting == Ask.CALLS -> if (what == DONE_NOTHING) takeCalls()
+            waiting == Ask.CALLS -> if (what == DONE_NOTHING) takeCalls(false)
             // (somebody else had them loaded, the firmware's own phone app: what it keeps has changed)
             what == DONE_NAMES && linked && waiting == null && address != null -> { lastChance = state != State.READY; send(Ask.STORE, ANSWER_MS) }
         }
@@ -221,24 +246,38 @@ internal class PhoneKeeper(private val now: () -> Long, private val ask: (Ask) -
             send(Ask.STORE, ANSWER_MS)
         } else {
             lastChance = false
-            if (names.isEmpty()) { nothingAt = now(); done(State.NOTHING) } else done(State.READY)
+            if (names.isEmpty()) nothing() else done(State.READY)
             next()
         }
     }
 
-    private fun takeCalls() {
+    /** The phone gave no name, so it is not asked for its log either. */
+    private fun nothing() {
+        nothingAt = now()
+        callsDue = 0L
+        callsKnown = true
+        callsLost = true
+        done(State.NOTHING)
+    }
+
+    /** [whole]: with its "done". One that went quiet has told some of its three lists and not the others: those that came take the place of the old. */
+    private fun takeCalls(whole: Boolean) {
         callsMs = now() - askedAt
         waiting = null
-        calls = gotCalls
+        val came = gotCalls
         gotCalls = ArrayList()
+        told = if (whole) came else came + told.filter { old -> came.none { it.type == old.type } }
+        // (what was had here and is in the log by now)
+        had = had.filter { h -> came.none { it.type == h.type && PhoneDigits.tail(it.number) == PhoneDigits.tail(h.number) } }
+        calls = had + told
         callsKnown = true
-        callsLost = false
+        callsLost = !whole
         changed()
         next()
     }
 
     private fun noCalls() {
-        callsLost = !callsKnown // (after a call the lists that are there stay)
+        callsLost = callsLost || !callsKnown // (after a call the lists that are there stay)
         callsKnown = true
         changed()
         next()
@@ -255,9 +294,9 @@ internal class PhoneKeeper(private val now: () -> Long, private val ask: (Ask) -
                 Ask.LINK -> link(known = false, on = false, mac = null)
                 Ask.STORE -> store(null)
                 Ask.NAMES, Ask.FRESH -> takeNames() // (what came before it went quiet is worth having)
-                Ask.CALLS -> if (gotCalls.isNotEmpty()) takeCalls() else {
-                    waiting = null
-                    if (++callTries < CALL_TRIES) callsDue = t + CALLS_AGAIN_MS else noCalls()
+                Ask.CALLS -> {
+                    stuck = true
+                    if (gotCalls.isNotEmpty()) takeCalls(false) else { waiting = null; noCalls() }
                 }
             }
             return
@@ -268,6 +307,8 @@ internal class PhoneKeeper(private val now: () -> Long, private val ask: (Ask) -
     /** What is due and may go now that nothing is awaited. */
     private fun next() {
         if (waiting != null) return
+        // (asked for while the log was awaited, which has left the service [stuck])
+        if (freshDue && stuck) { freshDue = false; refreshing = false; changed() }
         val t = now()
         when {
             linkDue in 1..t -> { linkDue = 0L; send(Ask.LINK, ANSWER_MS) }
@@ -285,6 +326,8 @@ internal class PhoneKeeper(private val now: () -> Long, private val ask: (Ask) -
     private fun done(s: State) {
         refreshing = false
         came = 0
+        // (names are here: so may the log be that was not to be had before)
+        if (s == State.READY && callsLost && !stuck) { callsKnown = false; callsLost = false; callTries = 0 }
         if (!callsKnown && callsDue == 0L) callsDue = now()
         set(s)
     }
@@ -304,8 +347,11 @@ internal class PhoneKeeper(private val now: () -> Long, private val ask: (Ask) -
     private fun forget() {
         names = emptyList()
         calls = emptyList()
+        had = emptyList()
+        told = emptyList()
         callsKnown = false
         callsLost = false
+        stuck = false
         gotNames = ArrayList()
         gotCalls = ArrayList()
         came = 0
@@ -335,5 +381,6 @@ internal class PhoneKeeper(private val now: () -> Long, private val ask: (Ask) -
         const val CALL_TRIES = 4
         const val AFTER_CALL_MS = 3_000L
         const val ASK_AGAIN_MS = 60_000L
+        private const val HAD_MOST = 30
     }
 }

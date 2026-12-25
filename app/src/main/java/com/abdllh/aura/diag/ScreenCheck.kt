@@ -528,7 +528,7 @@ object ScreenCheck {
         // the lyrics' timing by listening (beta 11): the last sessions' numbers (no song name, no sound)
         r.put("p_autosync", part { com.abdllh.aura.music.OnDeviceAudioSync.report(app) })
         // the Phone screen's way to the names and the calls (beta 17): how many came and how long it took (no name, no number)
-        r.put("q_phone", part { com.abdllh.aura.phone.PhoneBook.report() })
+        r.put("q_phone", part { Collect.phone(again = true) })
         val trip = TripRecorder.recorded(app)
         if (trip.length() > 0) r.put("trip", trip)
         write(app, r)
@@ -542,7 +542,7 @@ object ScreenCheck {
         val all = linkedMapOf<String, () -> JSONObject>(
             "a_identity" to { Collect.identity(app) }, "b_capacity" to { Collect.capacity(app) }, "d_memory" to { Collect.memory(app) }, "d_logs" to { Collect.logs(app) },
             "g_voice" to { Collect.voice(app) }, "i_network" to { Collect.network(app) }, "j_car" to { Collect.car(app) }, "k_settings" to { Collect.settings(app) }, "o_maps" to { mapsNow(app) },
-            "p_autosync" to { com.abdllh.aura.music.OnDeviceAudioSync.report(app) }, "q_phone" to { com.abdllh.aura.phone.PhoneBook.report() }, "car" to { com.abdllh.aura.ui.CarStage.report() }
+            "p_autosync" to { com.abdllh.aura.music.OnDeviceAudioSync.report(app) }, "q_phone" to { Collect.phone(again = false) }, "car" to { com.abdllh.aura.ui.CarStage.report() }
         )
         val named = (0 until parts.length()).map { parts.optString(it) }
         val r = JSONObject().put("at", System.currentTimeMillis())

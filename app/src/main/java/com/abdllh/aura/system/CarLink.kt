@@ -106,6 +106,8 @@ object CarLink {
     private var ends = 0
     // the log's thread
     @Volatile private var lines = 0
+    /** The first of the log's lines that were no message of the box, one of each kind: what else that app has to say of its port. */
+    private val said = LinkedHashMap<String, Int>()
     @Volatile private var switchHeard = false
     @Volatile private var noProcess = false
     /** Messages count from the moment the switch is sent: what the log hands out before that may be a last line from hours ago, with a door in it that is long closed. */
@@ -245,7 +247,14 @@ object CarLink {
             s == NO_PROCESS -> noProcess = true
             s.endsWith(SWITCH_HEARD) -> switchHeard = true
         }
+        if (m == null) synchronized(said) {
+            val kind = s.replace(DIGITS, "#").take(140)
+            if (said.size < SAID_MOST || kind in said) said[kind] = (said[kind] ?: 0) + 1
+        }
     }
+
+    private val DIGITS = Regex("[0-9]+")
+    private const val SAID_MOST = 40
 
     /** The debug switch of the CAN app, which has it write the box's messages into its log. It holds until that app's process ends, and leaves nothing in the firmware's settings. */
     private val turnOn = Runnable {
@@ -287,7 +296,8 @@ object CarLink {
         val s = stream
         o.put("binder", JSONObject().put("connected", connected).put("times", connects).put("asked", JSONObject(kinds)))
         o.put("log", JSONObject().put("running", s != null).put("forS", if (s == null) JSONObject.NULL else (at - streamAt) / 1000).put("times", streams).put("lines", lines)
-            .put("switch", switchSent ?: "not sent").put("switchHeard", switchHeard).put("lastEnd", lastEnd ?: JSONObject.NULL))
+            .put("switch", switchSent ?: "not sent").put("switchHeard", switchHeard).put("lastEnd", lastEnd ?: JSONObject.NULL)
+            .put("said", synchronized(said) { JSONObject(said as Map<*, *>) }))
         synchronized(state) {
             o.put("frames", tally(frames, at) { FRAME_NAMES[it] ?: hex(it) })
             o.put("raw", tally(raws, at, ::hex))

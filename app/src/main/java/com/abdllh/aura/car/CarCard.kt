@@ -51,6 +51,8 @@ internal class CarCard(ctx: Context, private val say: (Int) -> Unit, onClose: ()
     private val note: AText = ctx.label(Type.rowHint, { Palette.ink2 }, lines = 2, gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP)
     private var weight = 0
     private var bare = false
+    /** The car has not sent anything since AMRI came up: no dashes stand for it, as if it had. */
+    private var silent = false
     private var little = false // (the fuel, as the chip under the date says it)
     private var shown = List(4) { CarNews.Wheel.NONE }
 
@@ -72,7 +74,7 @@ internal class CarCard(ctx: Context, private val say: (Int) -> Unit, onClose: ()
                 setOnTouchListener { _, e -> g.onTouch(e); false }
                 setOnClickListener {
                     Tones.tick(context)
-                    if (CarLink.tyres == null) say(R.string.car_no_tyres) // (the dashes, asked why)
+                    if (CarLink.tyres == null) say(if (silent) R.string.car_nothing_yet else R.string.car_no_tyres) // (the dashes, asked why, or where they are)
                     else {
                         Prefs.tyreBar = !Prefs.tyreBar
                         tyres()
@@ -139,6 +141,7 @@ internal class CarCard(ctx: Context, private val say: (Int) -> Unit, onClose: ()
         today.show(day?.takeIf { room > 0 }?.let { DayDrive.km(it.km) }, R.string.car_km, false)
         val m = maxOf(1, day?.minutes ?: 0) // (three hundred metres are not no time at all)
         hours.show(if (day == null || room < 2) null else if (m < 60) "$m" else DayDrive.hours(m), if (m < 60) R.string.car_minutes else R.string.car_hours, false)
+        silent = bits == null && CarLink.tyres == null && volts == null && left == null && km == null
         val any = volts != null || left != null || km != null || day != null
         row.visibility = if (any) VISIBLE else INVISIBLE
         line.visibility = row.visibility
@@ -156,8 +159,9 @@ internal class CarCard(ctx: Context, private val say: (Int) -> Unit, onClose: ()
         val inBar = Prefs.tyreBar
         val unit = context.getString(if (inBar) R.string.car_unit_bar else R.string.car_unit_psi)
         for (i in 0..3) {
-            // (a car that has said nothing at all: only the car, and the line under it says why; one that only never spoke of its tyres has a dash at each)
-            for (v in arrayOf<View>(bars[i], warmth[i], taps[i])) v.visibility = if (bare) INVISIBLE else VISIBLE
+            // (a car that has said nothing at all: only the car; the line under it says why, or a tap where the wheels are. One that only never spoke of its tyres has a dash at each)
+            for (v in arrayOf<View>(bars[i], warmth[i])) v.visibility = if (bare || silent) INVISIBLE else VISIBLE
+            taps[i].visibility = if (bare) INVISIBLE else VISIBLE
             val b = t?.getOrNull(i)?.bar
             val c = t?.getOrNull(i)?.celsius
             bars[i].setTextColor(if (b == null) Palette.ink3 else CarPicture.inkOf(shown[i]))
