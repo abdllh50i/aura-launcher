@@ -40,7 +40,7 @@ import java.util.concurrent.CopyOnWriteArrayList
  */
 object BtMusic {
     private const val TAG = "AuraBt"
-    private const val PKG = "com.bt.bc03"
+    const val PKG = "com.bt.bc03"
     private const val ACTION_SERVICE = "com.bt.ACTION_START_SERVICE"
     private const val DESCRIPTOR = "com.bt.BTFeature"
     private const val CALLBACK = "com.bt.BTPIMCallback"
@@ -70,7 +70,7 @@ object BtMusic {
     private val main = Handler(Looper.getMainLooper())
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
     private var app: Context? = null
-    private var service: IBinder? = null
+    @Volatile private var service: IBinder? = null
     private var binding = false
 
     var available = false
@@ -499,6 +499,39 @@ object BtMusic {
     /** The microphone in a call: BTFeature.setMute is 58 (DEV.md, "Facts about the firmware"). Not tried on the unit. */
     fun setCallMicMuted(on: Boolean): Boolean = transact(58) { it.writeInt(if (on) 1 else 0) }
 
+    // the Phone screen's (phone/PhoneBook; DEV.md, "The Phone screen"). None of it tried on the unit.
+    /** BTFeature.dial_BC. */
+    fun dial(number: String): Boolean = transact(13) { it.writeString(number) }
+
+    /** BTFeature.sendDTMF(char): a key of the call that goes on. */
+    fun sendTone(key: Char): Boolean = transact(22) { it.writeInt(key.code) }
+
+    /** getContact_CB, or loadContactFromPhone, which lets go of the names the service keeps and has them from the phone again. They come through the callback. */
+    fun askContacts(fresh: Boolean): Boolean = transact(if (fresh) 62 else 25) { }
+
+    /** getCallLog_CB, through the callback too. False: nothing comes, the service is loading something else. Null: it could not be asked. It answers when it has told all: not on the main thread. */
+    fun askCallLog(): Boolean? = query(26)
+
+    /** isConnectHFP: a phone is linked for calls. */
+    fun phoneLinked(): Boolean? = query(35)
+
+    /** The address of the linked phone, the first thing in the BTDevice of getConnectDevice; null when it cannot be told. */
+    fun phoneAddress(): String? {
+        val b = service ?: return null
+        val data = Parcel.obtain()
+        val reply = Parcel.obtain()
+        return try {
+            data.writeInterfaceToken(DESCRIPTOR)
+            b.transact(38, data, reply, 0)
+            reply.readException()
+            if (reply.readInt() == 0) null else reply.readString()?.takeIf { it.isNotBlank() }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            data.recycle(); reply.recycle()
+        }
+    }
+
     // ------------------------------------------------------------------------------------------ binder
     private val pimCallback = object : Binder() {
         init { attachInterface(null, CALLBACK) }
@@ -507,6 +540,8 @@ object BtMusic {
             return try {
                 data.enforceInterface(CALLBACK)
                 when (code) {
+                    1 -> com.abdllh.aura.phone.PhoneBook.onContact(data.readString(), data.readString()) // onGetContact(name, number)
+                    2 -> com.abdllh.aura.phone.PhoneBook.onCall(data.readInt(), data.readString(), data.readString()) // onGetCallLog(type, name, number, "")
                     3 -> { // onGetSMS(String sender, String content, int type)
                         val sender = data.readString()
                         val content = data.readString()

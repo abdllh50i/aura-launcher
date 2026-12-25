@@ -15,10 +15,8 @@ import android.view.View
 import android.widget.FrameLayout
 import com.abdllh.aura.R
 import com.abdllh.aura.home.Actions
-import com.abdllh.aura.home.AppRepo
 import com.abdllh.aura.home.ControlsSheet
 import com.abdllh.aura.home.HomeActivity
-import com.abdllh.aura.home.Known
 import com.abdllh.aura.home.Screens
 import com.abdllh.aura.media.MediaMonitor
 import com.abdllh.aura.media.NowPlaying
@@ -286,8 +284,7 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
             Screens.MUSIC -> Screens.music(context)
             Screens.SETTINGS -> Screens.settings(context)
             Screens.APPS -> Screens.apps(context)
-            // (no panel in this version: the firmware's own dial pad, the design's fallback, section 6.0's table)
-            Screens.PHONE -> if (!AppRepo.launch(context, Known.PHONE)) Snack.show(context, R.string.err_app_missing)
+            Screens.PHONE -> Screens.phone(context)
         }
     }
 

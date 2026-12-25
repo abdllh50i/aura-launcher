@@ -17,6 +17,8 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- the voice assistant "عمري": its wake word, and the speech recogniser it asks (runtime permission) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- the names of the phone linked by Bluetooth, kept by the firmware's service com.bt.bc03 (its own permission, a normal one): the Phone screen -->
+    <uses-permission android:name="com.nwd.bt.PHONEBOOK_READ" />
     <!-- Aura's volume display over other apps (allowed through appops by the ROM / Aura's root shell) -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- privileged: granted only when installed as a system app (see privapp-permissions-aura.xml) -->
