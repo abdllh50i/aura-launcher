@@ -4,7 +4,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
-import android.graphics.drawable.Drawable
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -83,14 +82,6 @@ internal class Tile(ctx: Context, val panel: String) : View(ctx), Recolours {
         Screens.APPS -> R.drawable.tile_apps
         else -> R.drawable.tile_settings
     })
-    private val glyph: Drawable? = when (panel) {
-        Screens.HOME -> glyphOf(ctx, R.drawable.ic_home, 36)
-        Screens.MUSIC -> glyphOf(ctx, R.drawable.ic_music, 36)
-        Screens.PHONE -> glyphOf(ctx, R.drawable.ic_phone, 34)
-        Screens.APPS -> glyphOf(ctx, R.drawable.ic_apps, 31)
-        Screens.SETTINGS -> glyphOf(ctx, R.drawable.ic_gear, 37)
-        else -> null // (the map has its art)
-    }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val gesture = PressGesture(this, PressGesture.ICON)
 
@@ -119,14 +110,6 @@ internal class Tile(ctx: Context, val panel: String) : View(ctx), Recolours {
         pivotY = CY
     }
 
-    private fun glyphOf(ctx: Context, res: Int, px: Int): Drawable = ctx.getDrawable(res)!!.mutate().also {
-        it.setTint(Palette.onAccent)
-        // (an odd size stands half a pixel off: it goes to the right and down, as the mockups' does)
-        val x = W / 2 - px / 2
-        val y = CY.toInt() - px / 2
-        it.setBounds(x, y, x + px, y + px)
-    }
-
     override fun onLook() = invalidate()
 
     override fun hasOverlappingRendering() = false
@@ -134,7 +117,6 @@ internal class Tile(ctx: Context, val panel: String) : View(ctx), Recolours {
     override fun onDraw(c: Canvas) {
         if (swell != 1f) c.scale(swell, swell, W / 2f, CY)
         art?.let { c.drawBitmap(it, (W - ART) / 2f, 10f, paint) }
-        glyph?.draw(c)
     }
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
@@ -232,7 +214,7 @@ internal class Lens(ctx: Context, private val tiles: List<Tile>) : ImageView(ctx
 }
 
 /**
- * The song, on Maps only: a small floating card at the top right, under the time, x 772..1008, y 48..108. The cover at the far end, the title, and pause at the driver's side of it; anywhere else on the card opens
+ * The song, on Maps only: a small floating card at the top right, under the time, x 708..1008, y 48..108. The cover at the far end, the title, and pause at the driver's side of it; anywhere else on the card opens
  * Music. Everywhere else he has the Music tile or Home's widget, so nothing there. In the same pixels in both languages, only the words change.
  */
 internal class SongCard(ctx: Context) : SurfaceCard(ctx, Surface.PILL) {
@@ -296,12 +278,12 @@ internal class SongCard(ctx: Context) : SurfaceCard(ctx, Surface.PILL) {
     }
 
     companion object {
-        const val X = 772
+        const val X = 1008 - 300
         const val Y = 48
-        const val W = 236
+        const val W = 300
         const val H = 60
         private const val COVER = 48
-        private const val TITLE_W = 110
+        private const val TITLE_W = W - 126
         private const val NIGHT_COVER = .8f
     }
 }

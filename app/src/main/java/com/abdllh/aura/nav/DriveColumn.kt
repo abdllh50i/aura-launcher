@@ -315,7 +315,7 @@ internal class DriveColumn(panel: MapsPanel) : MapsPart(panel) {
     override fun build() {
         val layer = panel.columnLayer
         // (a shade under the strip's words, under everything of the panel; none under the cards since they are glass, which is blurred map and not hidden map)
-        layer.addView(surfaceImage(R.drawable.scrim_top_night, R.drawable.scrim_top_day), at(0, 0, 1024, 76))
+        layer.addView(surfaceImage(R.drawable.scrim_top_night, R.drawable.scrim_top_day), at(0, 0, 1024, 88))
 
         turn = TurnCard(this)
         layer.addView(turn, Surface.CARD.at(16, 48, 364, 208))

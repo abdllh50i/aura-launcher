@@ -11,6 +11,7 @@ import com.abdllh.aura.home.HomeActivity
 import com.abdllh.aura.home.Panel
 import com.abdllh.aura.home.Screens
 import com.abdllh.aura.ui.AText
+import com.abdllh.aura.ui.Fonts
 import com.abdllh.aura.ui.IconButton
 import com.abdllh.aura.ui.Look
 import com.abdllh.aura.ui.MATCH
@@ -20,6 +21,7 @@ import com.abdllh.aura.ui.SnapScroll
 import com.abdllh.aura.ui.Spring
 import com.abdllh.aura.ui.Surface
 import com.abdllh.aura.ui.SurfaceCard
+import com.abdllh.aura.ui.Surfaces
 import com.abdllh.aura.ui.Tint
 import com.abdllh.aura.ui.Tokens2
 import com.abdllh.aura.ui.Tones
@@ -174,7 +176,7 @@ class SettingsPanel(shell: HomeActivity) : Panel(shell, Screens.SETTINGS) {
         root.addView(nav, at(if (rtl) 704 else 16, CARD_Y, NAV_W, pages.size * NAV_PITCH))
         val plate = object : View(this) {
             override fun hasOverlappingRendering() = false
-        }.apply { background = context.getDrawable(R.drawable.nav_on_58) }
+        }.look { background = context.getDrawable(if (Palette.dark) R.drawable.nav_on_58_night else R.drawable.nav_on_58_day) }
         nav.addView(plate, at(0, 0, NAV_W, NAV_H))
         indicator = plate
         indicatorSpring = Spring(0f, Tokens2.SPRING_dockPlate[0], Tokens2.SPRING_dockPlate[1], 0.5f) { y -> plate.translationY = y; tintNav(y) }
@@ -196,39 +198,25 @@ class SettingsPanel(shell: HomeActivity) : Panel(shell, Screens.SETTINGS) {
         }
     }
 
-    /** One item of the side list: its plate, its glyph and its word take the sliding plate's colours by how much of it the plate covers. */
+    /** One item of the side list: its small icon (tools/icons) and its word, which is medium by how much of it the sliding plate covers. */
     private inner class NavItem(icon: Int, title: String) : FrameLayout(this@SettingsPanel) {
-        private val tile = object : View(context) {
-            override fun hasOverlappingRendering() = false
-        }
-        private val tileFill = GradientDrawable().apply { cornerRadius = Tokens2.R_navPlate.toFloat() }
-        private val glyph = ImageView(context).apply { setImageResource(icon); scaleType = ImageView.ScaleType.FIT_CENTER }
-        private val word = context.label(Type.navItem, Palette.ink).apply { text = title }
-        private var share = 0f
+        private val art = ImageView(context).apply { setImageBitmap(Surfaces.res(context, icon)); scaleType = ImageView.ScaleType.FIT_XY }
+        private val word = context.label(Type.navItem, { Palette.ink }).apply { text = title }
+        private val wordOn = context.label(Type.navItem, { Palette.ink }).apply { text = title; typeface = Fonts.get(500); alpha = 0f }
 
         init {
             isClickable = true
             val press = Tint(context, R.drawable.plate_18) { Palette.fillPress }
             background = PressGesture.plate(press.drawable)
-            look { press.recolour(); paint() }
-            tile.background = tileFill
+            look { press.recolour() }
             val edge = if (rtl) Gravity.RIGHT else Gravity.LEFT
-            addView(tile, FrameLayout.LayoutParams(38, 38, Gravity.CENTER_VERTICAL or edge).apply { leftMargin = 10; rightMargin = 10 })
-            addView(glyph, FrameLayout.LayoutParams(24, 24, Gravity.CENTER_VERTICAL or edge).apply { leftMargin = 17; rightMargin = 17 })
-            addView(word, FrameLayout.LayoutParams(MATCH, Type.navItem.viewH, Gravity.CENTER_VERTICAL).apply { leftMargin = 60; rightMargin = 60 })
+            addView(art, FrameLayout.LayoutParams(38, 38, Gravity.CENTER_VERTICAL or edge).apply { leftMargin = 10; rightMargin = 10 })
+            for (w in arrayOf(word, wordOn)) addView(w, FrameLayout.LayoutParams(MATCH, Type.navItem.viewH, Gravity.CENTER_VERTICAL).apply { leftMargin = 60; rightMargin = 60 })
         }
 
         fun cover(k: Float) {
-            if (k == share) return
-            share = k
-            paint()
-        }
-
-        private fun paint() {
-            val ink = Palette.mix(Palette.ink, Palette.onAccent, share)
-            glyph.setColorFilter(ink)
-            word.setTextColor(ink)
-            tileFill.setColor(Palette.mix(Palette.fill2, Palette.topLight, share))
+            wordOn.alpha = k
+            word.alpha = 1f - k
         }
 
         override fun hasOverlappingRendering() = false

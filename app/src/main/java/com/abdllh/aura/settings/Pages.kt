@@ -41,7 +41,7 @@ import com.abdllh.aura.voice.VoiceSetup
  */
 
 // ---------------------------------------------------------------------------------------------- الشاشة
-class DisplayPage(private val act: SettingsPanel) : Page(R.string.st_display, R.drawable.ic_screen) {
+class DisplayPage(private val act: SettingsPanel) : Page(R.string.st_display, R.drawable.nav_screen) {
     override val scrolls: Boolean get() = false
     private var shownAgain: (() -> Unit)? = null
 
@@ -91,7 +91,7 @@ class DisplayPage(private val act: SettingsPanel) : Page(R.string.st_display, R.
 }
 
 // ---------------------------------------------------------------------------------------------- الخرائط
-class MapsPage(private val act: SettingsPanel) : Page(R.string.st_maps, R.drawable.ic_map) {
+class MapsPage(private val act: SettingsPanel) : Page(R.string.st_maps, R.drawable.nav_map) {
     override val scrolls: Boolean get() = true
     override val keep: Boolean get() = false // (the places and the marked cameras change on the map)
     private var offline: ValueChevron? = null
@@ -155,7 +155,7 @@ private fun placeWord(c: Context, which: String): String {
 }
 
 // ---------------------------------------------------------------------------------------------- الموسيقى
-class MusicPage(private val act: SettingsPanel) : Page(R.string.st_music, R.drawable.ic_music) {
+class MusicPage(private val act: SettingsPanel) : Page(R.string.st_music, R.drawable.nav_music) {
     override val scrolls: Boolean get() = true
     override val keep: Boolean get() = false // (whether the switch can be on follows the microphone's permission, and the server's row what was typed on its page)
 
@@ -201,7 +201,7 @@ class MusicPage(private val act: SettingsPanel) : Page(R.string.st_music, R.draw
 }
 
 // ---------------------------------------------------------------------------------------------- عمري
-class AmriPage(private val act: SettingsPanel) : Page(R.string.amri_name, R.drawable.ic_mic) {
+class AmriPage(private val act: SettingsPanel) : Page(R.string.amri_name, R.drawable.nav_mic) {
     override val scrolls: Boolean get() = false
     override val keep: Boolean get() = false
 
@@ -230,7 +230,7 @@ class AmriPage(private val act: SettingsPanel) : Page(R.string.amri_name, R.draw
 }
 
 // ---------------------------------------------------------------------------------------------- الجوال
-class PhonePage(private val act: SettingsPanel) : Page(R.string.st_phone, R.drawable.ic_iphone) {
+class PhonePage(private val act: SettingsPanel) : Page(R.string.st_phone, R.drawable.nav_iphone) {
     override val scrolls: Boolean get() = true
     private var link: StateDot? = null
     private var naghm: StateDot? = null
@@ -292,7 +292,7 @@ class LinkPage : Page(R.string.link_title) {
 }
 
 // ---------------------------------------------------------------------------------------------- السيارة والنظام
-class CarPage(private val act: SettingsPanel) : Page(R.string.st_car, R.drawable.ic_car) {
+class CarPage(private val act: SettingsPanel) : Page(R.string.st_car, R.drawable.nav_car) {
     override val scrolls: Boolean get() = false
     private var update: ValueChevron? = null
     private val updateHeard: (UpdateManager.State) -> Unit = { s -> update?.value = updateWord(act, s) }

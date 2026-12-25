@@ -152,7 +152,7 @@ internal class MapRig(private val a: Activity, private val root: FrameLayout, va
         /** Maps on a trip: the turn, the speed, the arrival, the song and the row's two capsules, as x, y, w, h and radius. */
         private val PANES = arrayOf(
             floatArrayOf(16f, 48f, 364f, 208f, 26f), floatArrayOf(16f, 268f, 364f, 112f, 26f), floatArrayOf(16f, 392f, 364f, 112f, 26f),
-            floatArrayOf(772f, 48f, 236f, 60f, 18f), floatArrayOf(16f, 520f, 264f, 72f, 26f), floatArrayOf(292f, 520f, 716f, 72f, 26f)
+            floatArrayOf(708f, 48f, 300f, 60f, 18f), floatArrayOf(16f, 520f, 264f, 72f, 26f), floatArrayOf(292f, 520f, 716f, 72f, 26f)
         )
 
         /**

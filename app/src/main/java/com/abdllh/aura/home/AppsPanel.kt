@@ -6,7 +6,6 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
-import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
@@ -140,7 +139,7 @@ class AppsPanel(shell: HomeActivity) : Panel(shell, Screens.APPS) {
 
     /** One cell: the tile, which sinks under the finger, and its word. A click and a long press belong to the whole cell. */
     private inner class AppCell(ctx: Context, private val e: AppEntry) : FrameLayout(ctx) {
-        private val tile = TileView(ctx, e, TILE, GLYPH, ICON)
+        private val tile = TileView(ctx, e, TILE, ICON)
         private val gesture = PressGesture(tile, PressGesture.ICON)
 
         init {
@@ -185,7 +184,6 @@ class AppsPanel(shell: HomeActivity) : Panel(shell, Screens.APPS) {
         const val WINDOW_MORE = 2
         const val TILE = 104
         const val GAP = 12
-        const val GLYPH = 56
         const val ICON = 72
         const val RISE = 8f
         const val GC_AFTER_MS = 3000L
@@ -193,29 +191,30 @@ class AppsPanel(shell: HomeActivity) : Panel(shell, Screens.APPS) {
 }
 
 /** One thing on the grid: an app, or a screen inside the firmware's launcher that has its own place here (the wheel's learning, the tool box). */
-private class AppEntry(val label: String, val tile: Int, val glyph: Int, val app: AppInfo?, val open: (Context) -> Boolean)
+/** [art]: the whole icon, of ours; 0 where the app's own stands on a plate. */
+private class AppEntry(val label: String, val art: Int, val app: AppInfo?, val open: (Context) -> Boolean)
 
 /** A known one: the firmware's own apps, and what a car has beside them. Their order is the mockup's; everything else follows, by name. */
-private class KnownTile(val pkgs: List<String>, val tile: Int, val glyph: Int, val word: Int, val cls: String? = null)
+private class KnownTile(val pkgs: List<String>, val art: Int, val word: Int, val cls: String? = null)
 
 private val KNOWN = listOf(
-    KnownTile(listOf("com.google.android.apps.youtube.music"), R.drawable.apptile_red, R.drawable.ic_yt, R.string.apps_yt),
-    KnownTile(listOf(Known.RADIO), R.drawable.apptile_orange, R.drawable.ic_radio, R.string.apps_radio),
-    KnownTile(listOf(Known.VIDEO), R.drawable.apptile_violet, R.drawable.ic_video, R.string.apps_video),
-    KnownTile(listOf(Known.CAR_SETTING), R.drawable.apptile_blue, R.drawable.ic_car, R.string.apps_car),
-    KnownTile(listOf(Known.STOCK_LAUNCHER), R.drawable.apptile_grey, R.drawable.ic_steering, R.string.apps_wheel, Known.ACT_WHEEL),
-    KnownTile(listOf(Known.STOCK_LAUNCHER), R.drawable.apptile_teal, R.drawable.ic_tools, R.string.apps_tools, Known.ACT_TOOLBOX),
-    KnownTile(listOf(Known.FILES), R.drawable.apptile_orange, R.drawable.ic_files, R.string.apps_files),
-    KnownTile(listOf("com.android.chrome", "org.chromium.chrome", "com.android.browser"), R.drawable.apptile_blue, R.drawable.ic_globe, R.string.apps_browser),
-    KnownTile(listOf("com.android.deskclock", "com.google.android.deskclock"), R.drawable.apptile_ink, R.drawable.ic_clock, R.string.apps_clock),
-    KnownTile(listOf(Known.ZLINK), R.drawable.apptile_green, R.drawable.ic_link, R.string.apps_zlink),
-    KnownTile(listOf("com.android.camera2", "com.android.camera"), R.drawable.apptile_ink, R.drawable.ic_camera_app, R.string.apps_camera),
-    KnownTile(listOf("com.android.gallery3d", "com.google.android.apps.photos"), R.drawable.apptile_violet, R.drawable.ic_gallery, R.string.apps_gallery),
-    KnownTile(listOf(Known.CAM360), R.drawable.apptile_ink, R.drawable.ic_cam360, R.string.apps_cam360),
-    KnownTile(listOf(Known.MYCAR), R.drawable.apptile_blue, R.drawable.ic_car, R.string.apps_mycar),
-    KnownTile(listOf(Known.PHONE), R.drawable.apptile_green, R.drawable.ic_phone, R.string.apps_phone),
+    KnownTile(listOf("com.google.android.apps.youtube.music"), R.drawable.app_yt, R.string.apps_yt),
+    KnownTile(listOf(Known.RADIO), R.drawable.app_radio, R.string.apps_radio),
+    KnownTile(listOf(Known.VIDEO), R.drawable.app_video, R.string.apps_video),
+    KnownTile(listOf(Known.CAR_SETTING), R.drawable.app_car, R.string.apps_car),
+    KnownTile(listOf(Known.STOCK_LAUNCHER), R.drawable.app_steering, R.string.apps_wheel, Known.ACT_WHEEL),
+    KnownTile(listOf(Known.STOCK_LAUNCHER), R.drawable.app_tools, R.string.apps_tools, Known.ACT_TOOLBOX),
+    KnownTile(listOf(Known.FILES), R.drawable.app_files, R.string.apps_files),
+    KnownTile(listOf("com.android.chrome", "org.chromium.chrome", "com.android.browser"), R.drawable.app_globe, R.string.apps_browser),
+    KnownTile(listOf("com.android.deskclock", "com.google.android.deskclock"), R.drawable.app_clock, R.string.apps_clock),
+    KnownTile(listOf(Known.ZLINK), R.drawable.app_link, R.string.apps_zlink),
+    KnownTile(listOf("com.android.camera2", "com.android.camera"), R.drawable.app_camera, R.string.apps_camera),
+    KnownTile(listOf("com.android.gallery3d", "com.google.android.apps.photos"), R.drawable.app_gallery, R.string.apps_gallery),
+    KnownTile(listOf(Known.CAM360), R.drawable.app_cam360, R.string.apps_cam360),
+    KnownTile(listOf(Known.MYCAR), R.drawable.app_car, R.string.apps_mycar),
+    KnownTile(listOf(Known.PHONE), R.drawable.app_phone, R.string.apps_phone),
     // (Settings has no row for it any more: Wi-Fi's and Bluetooth's other pages, and whatever else of Android's, from here)
-    KnownTile(listOf(Known.ANDROID_SETTINGS), R.drawable.apptile_grey, R.drawable.ic_gear, R.string.v_android_settings)
+    KnownTile(listOf(Known.ANDROID_SETTINGS), R.drawable.app_gear, R.string.v_android_settings)
 )
 
 /** AMRI's own screens are in the dock; the stock launcher's are by name. */
@@ -227,25 +226,24 @@ private fun order(c: Context, apps: List<AppInfo>): List<AppEntry> {
     val taken = HashSet<String>()
     for (k in KNOWN) {
         if (k.cls != null) {
-            if (AppRepo.isInstalled(c, k.pkgs[0])) out.add(AppEntry(c.getString(k.word), k.tile, k.glyph, null) { x -> AppRepo.launchComponent(x, k.pkgs[0], k.cls) })
+            if (AppRepo.isInstalled(c, k.pkgs[0])) out.add(AppEntry(c.getString(k.word), k.art, null) { x -> AppRepo.launchComponent(x, k.pkgs[0], k.cls) })
             continue
         }
         val a = k.pkgs.mapNotNull { byPkg[it] }.firstOrNull() ?: continue
         taken.add(a.pkg)
-        out.add(AppEntry(c.getString(k.word), k.tile, k.glyph, a) { x -> AppRepo.launch(x, a.pkg) })
+        out.add(AppEntry(c.getString(k.word), k.art, a) { x -> AppRepo.launch(x, a.pkg) })
     }
     for (a in apps) {
         if (a.pkg in taken || a.pkg in NOT_HERE || a.pkg.startsWith("aura:")) continue
-        out.add(AppEntry(a.label, R.drawable.apptile_ink, 0, a) { x -> AppRepo.launch(x, a.pkg) })
+        out.add(AppEntry(a.label, 0, a) { x -> AppRepo.launch(x, a.pkg) })
     }
     return out
 }
 
-/** The tile: one view with no children. Its own glyph in white, or the app's icon, which comes when it comes; that one stands on the dark tile by night and on a white one by day. */
-private class TileView(ctx: Context, e: AppEntry, private val size: Int, private val glyphPx: Int, private val iconPx: Int) : View(ctx), com.abdllh.aura.ui.Recolours {
-    private val res = e.tile
+/** The tile: one view with no children. An icon of ours (tools/icons), or the app's own, which comes when it comes; that one stands on the dark tile by night and on a white one by day. */
+private class TileView(ctx: Context, e: AppEntry, private val size: Int, private val iconPx: Int) : View(ctx), com.abdllh.aura.ui.Recolours {
+    private val art = e.art
     private var tile: Bitmap? = null
-    private val glyph: Drawable? = if (e.glyph != 0) ctx.getDrawable(e.glyph)!!.mutate().also { it.setTint(WHITE) } else null
     private var icon: Bitmap? = null
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val whole = Rect(0, 0, size, size)
@@ -254,10 +252,7 @@ private class TileView(ctx: Context, e: AppEntry, private val size: Int, private
 
     init {
         onLook()
-        if (glyph != null) {
-            val o = (size - glyphPx) / 2
-            glyph.setBounds(o, o, o + glyphPx, o + glyphPx)
-        } else e.app?.pkg?.let { p ->
+        if (art == 0) e.app?.pkg?.let { p ->
             pkg = p
             IconLoader.get(ctx, p, iconPx) { b ->
                 if (b != null) {
@@ -269,7 +264,7 @@ private class TileView(ctx: Context, e: AppEntry, private val size: Int, private
     }
 
     override fun onLook() {
-        tile = Surfaces.res(context, if (glyph == null && !Palette.dark) R.drawable.apptile_white else res)
+        tile = Surfaces.res(context, if (art != 0) art else if (Palette.dark) R.drawable.apptile_ink else R.drawable.apptile_white)
         invalidate()
     }
 
@@ -277,12 +272,7 @@ private class TileView(ctx: Context, e: AppEntry, private val size: Int, private
 
     override fun onDraw(c: Canvas) {
         tile?.let { c.drawBitmap(it, null, whole, paint) }
-        glyph?.draw(c)
         icon?.let { c.drawBitmap(it, null, inner, paint) }
-    }
-
-    private companion object {
-        const val WHITE = 0xFFFFFFFF.toInt()
     }
 }
 

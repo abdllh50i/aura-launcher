@@ -12,11 +12,11 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * Choices side by side on a track (`plate-18` in `fill`); the chosen one sits on the thumb (`seg-on-52`), which slides to a new
+ * Choices side by side on a track (`plate-18` in `fill`); the chosen one sits on the thumb (`seg_on_52`, a piece of clear glass), which slides to a new
  * choice with its two edges on springs of their own, so it stretches a little on the way, like a drop of liquid. [equal]: all
  * choices as wide (tabs); otherwise each as wide as its label. Height 60, at most [maxW] wide (SPEC.md section 5).
  *
- * The chosen label is medium, the others regular, and a label is drawn in the thumb's text colour by how much of it the thumb
+ * The chosen label is medium, the others regular, and a label changes from the one to the other by how much of it the thumb
  * covers. Both faces of a label are there at rest and only their alpha moves: no layout and no text drawn again while the thumb
  * slides, and no jump of weight.
  */
@@ -31,7 +31,7 @@ class Segmented(
 ) : LinearLayout(ctx), Recolours {
     private inner class Item(ctx: Context, i: Int, s: String) : FrameLayout(ctx) {
         val off = ctx.label(Type.segment, Palette.ink, gravity = Gravity.CENTER)
-        val on = ctx.label(Type.segment, Palette.onAccent, gravity = Gravity.CENTER)
+        val on = ctx.label(Type.segment, Palette.ink, gravity = Gravity.CENTER)
         private val gesture = PressGesture(this, PressGesture.CONTROL)
 
         init {
@@ -56,7 +56,8 @@ class Segmented(
 
     private val items: List<Item>
     private val track = Tint(ctx, R.drawable.plate_18) { Palette.fill }
-    private val thumb: Drawable = ctx.getDrawable(R.drawable.seg_on_52)!!
+    private val thumbs = arrayOf(ctx.getDrawable(R.drawable.seg_on_52_night)!!, ctx.getDrawable(R.drawable.seg_on_52_day)!!)
+    private val thumb: Drawable get() = thumbs[if (Palette.dark) 0 else 1]
     // the thumb's edges (View's own left/right are its position in the parent)
     private var edgeL = 0f
     private var edgeR = 0f
@@ -66,7 +67,7 @@ class Segmented(
     var selected = 0
         private set
 
-    /** Old screens set the thumb's colour here. The thumb is one bitmap in 2.0, the logo's blue. */
+    /** Old screens set the thumb's colour here. The thumb is one bitmap a theme in 2.0. */
     var indicator = 0
     var onIndicator = 0
     var trackColor = 0
@@ -140,14 +141,15 @@ class Segmented(
 
     override fun onLook() {
         track.recolour()
-        for (v in items) { v.off.setTextColor(Palette.ink); v.on.setTextColor(Palette.onAccent) }
+        for (v in items) { v.off.setTextColor(Palette.ink); v.on.setTextColor(Palette.ink) }
         invalidate()
     }
 
     override fun dispatchDraw(c: Canvas) {
         if (placed && edgeR > edgeL) {
-            thumb.setBounds(edgeL.toInt(), PAD, edgeR.toInt(), height - PAD)
-            thumb.draw(c)
+            val t = thumb
+            t.setBounds(edgeL.toInt(), PAD, edgeR.toInt(), height - PAD)
+            t.draw(c)
         }
         super.dispatchDraw(c)
     }

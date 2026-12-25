@@ -313,10 +313,10 @@ class GalleryPanel(shell: HomeActivity) : Panel(shell, "gallery") {
         for ((i, n) in listOf(R.drawable.tile_home, R.drawable.tile_map, R.drawable.tile_music, R.drawable.tile_phone, R.drawable.tile_apps, R.drawable.tile_settings).withIndex()) {
             s.addView(ctx.surfaceImageRes(n), at(550 + 66 * i, 340, 60, 60))
         }
-        for ((i, n) in listOf(R.drawable.apptile_blue, R.drawable.apptile_red, R.drawable.apptile_green, R.drawable.apptile_grey).withIndex()) {
+        for ((i, n) in listOf(R.drawable.app_car, R.drawable.app_yt, R.drawable.app_phone, R.drawable.app_gear).withIndex()) {
             s.addView(ctx.surfaceImageRes(n), at(550 + 112 * i - if (i == 3) 0 else 0, 410, 104, 104))
         }
-        for ((i, n) in listOf(R.drawable.apptile_orange, R.drawable.apptile_violet, R.drawable.apptile_teal, R.drawable.apptile_ink).withIndex()) {
+        for ((i, n) in listOf(R.drawable.app_radio, R.drawable.app_video, R.drawable.app_tools, R.drawable.apptile_ink).withIndex()) {
             s.addView(ctx.surfaceImageRes(n), at(550 + 112 * i, 518, 76, 76))
         }
     }
@@ -337,8 +337,8 @@ class GalleryPanel(shell: HomeActivity) : Panel(shell, "gallery") {
             s.addView(View(ctx).apply { background = ctx.getDrawable(res) }, at(x, 140, 130, h))
             x += 140
         }
-        s.addView(View(ctx).apply { background = ctx.getDrawable(R.drawable.nav_on_58) }, at(12, 240, 306, 58))
-        s.addView(View(ctx).apply { background = ctx.getDrawable(R.drawable.seg_on_52) }, at(330, 240, 140, 52))
+        s.addView(View(ctx).look { background = ctx.getDrawable(if (Palette.dark) R.drawable.nav_on_58_night else R.drawable.nav_on_58_day) }, at(12, 240, 306, 58))
+        s.addView(View(ctx).look { background = ctx.getDrawable(if (Palette.dark) R.drawable.seg_on_52_night else R.drawable.seg_on_52_day) }, at(330, 240, 140, 52))
         s.addView(ctx.surfaceImageRes(R.drawable.knob_33), at(480, 240, 53, 53))
         s.addView(ctx.surfaceImageRes(R.drawable.thumb_32), at(540, 240, 52, 52))
         s.addView(ctx.surfaceImage("cover-shadow"), at(12, 350, 240, 240))
@@ -688,11 +688,11 @@ class GalleryPanel(shell: HomeActivity) : Panel(shell, "gallery") {
 
     private inner class NavItemDemo(icon: Int, title: String, on: Boolean) : FrameLayout(ctx) {
         init {
-            if (on) background = ctx.getDrawable(R.drawable.nav_on_58)
+            if (on) background = ctx.getDrawable(if (Palette.dark) R.drawable.nav_on_58_night else R.drawable.nav_on_58_day)
             val tl = View(ctx).look { background = GradientDrawable().apply { cornerRadius = Tokens2.R_navPlate.toFloat(); setColor(if (on) Palette.topLight else Palette.fill2) } }
             addView(tl, FrameLayout.LayoutParams(38, 38, Gravity.CENTER_VERTICAL or Gravity.RIGHT).apply { rightMargin = 10 })
-            addView(image(icon) { if (on) Palette.onAccent else Palette.ink }, FrameLayout.LayoutParams(24, 24, Gravity.CENTER_VERTICAL or Gravity.RIGHT).apply { rightMargin = 17 })
-            addView(ctx.label(Type.navItem, { if (on) Palette.onAccent else Palette.ink }).apply { text = title }, FrameLayout.LayoutParams(MATCH, Type.navItem.viewH, Gravity.CENTER_VERTICAL or Gravity.RIGHT).apply { rightMargin = 60 })
+            addView(image(icon) { Palette.ink }, FrameLayout.LayoutParams(24, 24, Gravity.CENTER_VERTICAL or Gravity.RIGHT).apply { rightMargin = 17 })
+            addView(ctx.label(Type.navItem, { Palette.ink }).apply { text = title }, FrameLayout.LayoutParams(MATCH, Type.navItem.viewH, Gravity.CENTER_VERTICAL or Gravity.RIGHT).apply { rightMargin = 60 })
         }
     }
 
