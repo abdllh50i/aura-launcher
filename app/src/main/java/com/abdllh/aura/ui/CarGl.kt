@@ -36,7 +36,7 @@ import java.util.zip.CRC32
  * The frames (SPEC.md section 10): `assets/car/car-stage.json` is what each of the 180 stands on in the frame's own px, its lower hull (4 points, x ascending), which the shader's floor, shadow and mirror
  * stand on. It goes into the bake's name ([CarEtc]), so it stays as it was baked. Where they stand on the screen is `car-place.json`, read at draw time (CHANGES.md section 3): the car has more room at one
  * smaller scale, and each frame's small [dx] keeps a broadside car inside the free area. Screen px = ([x] + [dx], [y]) + [scale] * frame px; frame 108, the showroom angle, has dx 0. The crisp copy of a car
- * at rest is made at that scale, in [restBox], 1:1 on the screen: a frame sampled between its pixels takes in the key's colour at its edges, which shows round a car standing by day.
+ * at rest is made at that scale, in [restBox], 1:1 on the screen.
  */
 class CarTable private constructor(j: JSONObject, place: JSONObject, lights: org.json.JSONArray?) {
     val width = j.getJSONArray("textureSize").getInt(0)
@@ -44,7 +44,11 @@ class CarTable private constructor(j: JSONObject, place: JSONObject, lights: org
     val box = j.getJSONArray("textureBox").let { a -> FloatArray(4) { a.getDouble(it).toFloat() } }
     val defaultFrame = j.getInt("defaultFrame")
     val count: Int
-    val frameBytes: Int get() = ETC1.getEncodedDataSize(width, height)
+    /** A frame in the file: its colours in ETC1, and behind them how much of each 2 x 2 px the car covers, a byte each. */
+    val rgbBytes: Int get() = ETC1.getEncodedDataSize(width, height)
+    val maskW get() = width / 2
+    val maskH get() = height / 2
+    val frameBytes: Int get() = rgbBytes + maskW * maskH
     val scale = (place.getDouble("scale") / j.getDouble("scale")).toFloat()
     val x = place.getJSONArray("origin").getDouble(0).toFloat() - j.getJSONArray("origin").getDouble(0).toFloat() * scale
     val y = place.getJSONArray("origin").getDouble(1).toFloat() - j.getJSONArray("origin").getDouble(1).toFloat() * scale
@@ -57,6 +61,8 @@ class CarTable private constructor(j: JSONObject, place: JSONObject, lights: org
     val masterY = place.getJSONArray("origin").getDouble(1).toFloat()
     /** x0, y0, x1, y1 on the screen. */
     val restBox = place.getJSONArray("restBox").let { a -> IntArray(4) { a.getInt(it) } }
+    /** Where the crisp copy of frame [i] starts: it goes with the frame's [dx], in whole px. (Up to 2.0.0-beta.16 it stood still, and the nose of a car left broadside ran out of it in stripes.) */
+    fun restX(i: Int): Int = restBox[0] + Math.floor(dx[i].toDouble()).toInt()
     val restW = restBox[2] - restBox[0]
     val restH = restBox[3] - restBox[1]
     val hullX: Array<FloatArray>
@@ -119,10 +125,6 @@ class CarTable private constructor(j: JSONObject, place: JSONObject, lights: org
 
 /** The numbers of section 10's table that go to the shader. */
 internal class CarLook(dark: Boolean) {
-    val k: Int = if (dark) 0xFF101A2C.toInt() else 0xFFD6E6FA.toInt()
-    val keyLo = 3f / 255f
-    val keyHi = (if (dark) 9f else 12f) / 255f
-    val keyC = if (dark) 0f else .094f
     val shadow: Int = if (dark) 0xFF020306.toInt() else 0xFF394353.toInt()
     val sharp = if (dark) .85f else .74f
     val wide = if (dark) .55f else .40f
@@ -159,8 +161,9 @@ internal object CarBakeOrder {
 }
 
 /**
- * The turntable's frames for the GPU: what ships is each frame's WebP, a 1 bit alpha marking the key K (assets/car/frames-<theme>). The first run only decodes, fills K where the alpha
- * is 0 and runs ETC1, into no_backup/car-etc-<hash>.bin: 101,536 B a frame, 18.3 MB a theme, all of it resident in the GPU, so turning the car costs no copies and no uploads.
+ * The turntable's frames for the GPU: what ships is each frame's WebP (assets/car/frames-<theme>, tools/car3d/edges.py): its alpha is how much of a pixel the car covers, and under it are only the car's
+ * own colours, which go on past its edge. The first run decodes and runs ETC1 on the colours, into no_backup/car-etc-<hash>.bin, with the alpha beside them at half the size: 152,304 B a frame, 27.4 MB
+ * a theme, all of it resident in the GPU, so turning the car costs no copies and no uploads. (Up to 2.0.0-beta.16 a key colour stood for the alpha: by day a turning car had a light seam round it.)
  *
  * On the unit a frame is about 380 ms of a core (its Screen check: ETC1 of 512 x 512 in 444 ms), so this can be met: it starts with the first start, whoever asks ([want]), on every core up to
  * [MAX_THREADS] at background priority; it belongs to no view, so no panel, Screen check or new window costs it anything; and the file is good from its first frame on: each frame has its CRC in a table
@@ -170,9 +173,9 @@ internal object CarBakeOrder {
  */
 object CarEtc {
     private const val TAG = "AuraCar"
-    private const val MAGIC = 0x32435445 // "ETC2": not the format, this file's second life (the key, no floor in the frames)
+    private const val MAGIC = 0x33435445 // "ETC3": not the format, this file's third life (the edges beside the colours, no key)
     const val HEADER = 32
-    private const val VERSION = 3
+    private const val VERSION = 4
     /** The unit's firmware says it has 8 cores and it has 4 (ro.sys.cputype QuadCore-T507, with /proc/cpuinfo doubled): more threads than this only wait for each other. */
     private const val MAX_THREADS = 4
     /** The first theme is drawing by now: no hurry for the other. */
@@ -303,7 +306,7 @@ object CarEtc {
     private fun fileFor(ctx: Context, t: CarTable, dark: Boolean): File {
         var h = ctx.assets.open("car/car-stage.json").use { it.readBytes() }.contentHashCode()
         for (i in 0 until t.count) h = 31 * h + ctx.assets.open(asset(dark, i)).use { it.available() }
-        h = 31 * h + CarLook(dark).k
+        h = 31 * h + (if (dark) 1 else 0)
         h = 31 * h + VERSION
         return File(ctx.noBackupFilesDir, "car-etc-%08x.bin".format(java.util.Locale.ROOT, h))
     }
@@ -322,43 +325,60 @@ object CarEtc {
         }
     }
 
-    /** A frame's pixels as RGB888: K where its alpha is 0 (under the alpha the picture goes on as the floor, only so that the encoder saw no hard edge). */
-    private fun keyed(px: IntArray, k: Int, out: ByteArray) {
-        val kr = (k shr 16).toByte()
-        val kg = (k shr 8).toByte()
-        val kb = k.toByte()
+    /** A frame's pixels as the GPU takes them: the colours as RGB888, whatever the alpha. */
+    private fun colours(px: IntArray, out: ByteArray) {
         var o = 0
-        for (p in px) {
-            if (p ushr 24 < 128) {
-                out[o] = kr; out[o + 1] = kg; out[o + 2] = kb
-            } else {
-                out[o] = (p shr 16).toByte(); out[o + 1] = (p shr 8).toByte(); out[o + 2] = p.toByte()
+        for (p in px) { out[o] = (p shr 16).toByte(); out[o + 1] = (p shr 8).toByte(); out[o + 2] = p.toByte(); o += 3 }
+    }
+
+    /** And their alpha at half the size, each byte the mean of 2 x 2. */
+    private fun cover(px: IntArray, w: Int, h: Int, out: ByteBuffer) {
+        for (y in 0 until h / 2) {
+            var i = 2 * y * w
+            for (x in 0 until w / 2) {
+                out.put((((px[i] ushr 24) + (px[i + 1] ushr 24) + (px[i + w] ushr 24) + (px[i + w + 1] ushr 24) + 2) shr 2).toByte())
+                i += 2
             }
-            o += 3
         }
     }
 
+    /** The crisp copy of a car at rest: RGB888 and a byte of alpha a pixel, top row first. */
+    class Rest(val rgb: ByteArray, val alpha: ByteArray)
+
     /**
-     * The crisp copy for a resting car, in the size of [CarTable.restBox]: frame 108 from the retouched `rest-<theme>.webp`, another angle from its frame, drawn where it stands on the screen (premultiplied, so the
-     * key does not bleed into its edges). RGB888, top row first.
+     * The crisp copy for a resting car, in the size of [CarTable.restBox]: frame 108 from the retouched `rest-<theme>.webp`, another angle from its frame, drawn where it stands on the screen. Colours
+     * and alpha are each brought there by themselves: the colours go on past the edge, so nothing dark comes into it when the car moves by half a pixel.
      */
-    fun restRgb(ctx: Context, t: CarTable, dark: Boolean, i: Int): ByteArray? = try {
+    fun rest(ctx: Context, t: CarTable, dark: Boolean, i: Int): Rest? = try {
         val name = if (i == t.defaultFrame) "car/rest-${if (dark) "night" else "day"}.webp" else asset(dark, i)
-        var bmp = ctx.assets.open(name).use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }) }!!
-        if (i != t.defaultFrame) {
-            val placed = Bitmap.createBitmap(t.restW, t.restH, Bitmap.Config.ARGB_8888)
-            android.graphics.Canvas(placed).apply {
-                translate(t.x + t.dx[i] - t.restBox[0], t.y - t.restBox[1])
-                scale(t.scale, t.scale)
-                drawBitmap(bmp, t.box[0], t.box[1], android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
-            }
-            bmp.recycle()
-            bmp = placed
-        }
+        val bmp = ctx.assets.open(name).use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888; inPremultiplied = false })
+        }!!
         val px = IntArray(t.restW * t.restH)
-        bmp.getPixels(px, 0, t.restW, 0, 0, t.restW, t.restH)
+        val rgb = ByteArray(px.size * 3)
+        if (i == t.defaultFrame) {
+            bmp.getPixels(px, 0, t.restW, 0, 0, t.restW, t.restH)
+            colours(px, rgb)
+        } else {
+            fun placed(b: Bitmap) {
+                val out = Bitmap.createBitmap(t.restW, t.restH, Bitmap.Config.ARGB_8888)
+                android.graphics.Canvas(out).apply {
+                    translate(t.x + t.dx[i] - t.restX(i), t.y - t.restBox[1])
+                    scale(t.scale, t.scale)
+                    drawBitmap(b, t.box[0], t.box[1], android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                }
+                out.getPixels(px, 0, t.restW, 0, 0, t.restW, t.restH)
+                out.recycle()
+                b.recycle()
+            }
+            val mask = bmp.extractAlpha()
+            bmp.setHasAlpha(false)
+            placed(bmp)
+            colours(px, rgb)
+            placed(mask)
+        }
         bmp.recycle()
-        ByteArray(px.size * 3).also { keyed(px, CarLook(dark).k, it) }
+        Rest(rgb, ByteArray(px.size) { (px[it] ushr 24).toByte() })
     } catch (e: Throwable) {
         Log.w(TAG, "rest frame $i: $e")
         null
@@ -494,7 +514,7 @@ object CarEtc {
         -1
     }
 
-    /** A worker: decode, K, ETC1, the frame and its mark, and whoever waits told. */
+    /** A worker: decode, ETC1 and the edges, the frame and its mark, and whoever waits told. */
     private fun encode(ctx: Context, t: CarTable, b: Bake, f: File, ch: FileChannel) {
         Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
         // (emulator tests: a frame as long as on the unit)
@@ -505,8 +525,8 @@ object CarEtc {
         val outBuf = ByteBuffer.allocateDirect(t.frameBytes).order(ByteOrder.nativeOrder())
         val mark = ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN)
         val crc = CRC32()
-        val k = CarLook(b.dark).k
-        val o = BitmapFactory.Options().apply { inMutable = true; inPreferredConfig = Bitmap.Config.ARGB_8888 }
+        // (not premultiplied: under an alpha of 0 the colours are wanted too)
+        val o = BitmapFactory.Options().apply { inMutable = true; inPreferredConfig = Bitmap.Config.ARGB_8888; inPremultiplied = false }
         var reuse: Bitmap? = null
         try {
             while (true) {
@@ -519,10 +539,12 @@ object CarEtc {
                 if (bmp.width != t.width || bmp.height != t.height) throw IllegalStateException("frame $i size")
                 reuse = bmp
                 bmp.getPixels(px, 0, t.width, 0, 0, t.width, t.height)
-                keyed(px, k, rgb)
+                colours(px, rgb)
                 inBuf.clear(); inBuf.put(rgb); inBuf.flip()
                 outBuf.clear()
                 ETC1.encodeImage(inBuf, t.width, t.height, 3, t.width * 3, outBuf)
+                outBuf.limit(t.frameBytes); outBuf.position(t.rgbBytes)
+                cover(px, t.width, t.height, outBuf)
                 outBuf.position(0); outBuf.limit(t.frameBytes)
                 crc.reset()
                 crc.update(outBuf)
@@ -662,8 +684,10 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
     private var full: Prog? = null
     private var thin: Prog? = null
     private var tex = IntArray(0)
+    private var masks = IntArray(0)
     private var have = BooleanArray(0)
     private var restTex = 0
+    private var restMask = 0
     private var wallTex = 0
     private var quad: FloatBuffer? = null
     private var loadFile: RandomAccessFile? = null
@@ -700,6 +724,9 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         val boxA = u("u_ba")
         val boxB = u("u_bb")
         val boxM = u("u_bm")
+        val edgeA = u("u_ea")
+        val edgeB = u("u_eb")
+        val edgeM = u("u_em")
         val lampX = u("u_lx")
         val lampY = u("u_ly")
         val lampS = u("u_ls")
@@ -755,8 +782,8 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         val dark = isDark
         Thread({
             Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND)
-            val rgb = CarEtc.restRgb(app, t, dark, i)
-            if (rgb == null || !h.post { uploadRest(i, rgb, dark) }) main.post { if (restWanted == i) restWanted = -1 }
+            val rest = CarEtc.rest(app, t, dark, i)
+            if (rest == null || !h.post { uploadRest(i, rest, dark) }) main.post { if (restWanted == i) restWanted = -1 }
         }, "car-rest").apply { isDaemon = true; start() }
     }
 
@@ -850,14 +877,17 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
             }
             GLES20.glEnableVertexAttribArray(0)
             GLES20.glVertexAttribPointer(0, 2, GLES20.GL_FLOAT, false, 0, quad)
-            val n = IntArray(2)
-            GLES20.glGenTextures(2, n, 0)
+            val n = IntArray(3)
+            GLES20.glGenTextures(3, n, 0)
             restTex = n[0]
             wallTex = n[1]
+            restMask = n[2]
             tex = IntArray(t.count)
+            masks = IntArray(t.count)
             have = BooleanArray(t.count)
             queued = BooleanArray(t.count)
             GLES20.glGenTextures(t.count, tex, 0)
+            GLES20.glGenTextures(t.count, masks, 0)
             loaded = true
             applyLook()
             Log.i(TAG, "GL car up in ${SystemClock.elapsedRealtime() - t0} ms")
@@ -912,8 +942,9 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         GLES20.glUniform1i(p.u("u_b"), 1)
         GLES20.glUniform1i(p.u("u_m"), 2)
         GLES20.glUniform1i(p.u("u_wall"), 3)
-        val t = table!!
-        GLES20.glUniform4f(p.u("u_box"), t.box[0], t.box[1], t.box[2], t.box[3])
+        GLES20.glUniform1i(p.u("u_aa"), 4)
+        GLES20.glUniform1i(p.u("u_ab"), 5)
+        GLES20.glUniform1i(p.u("u_am"), 6)
         GLES20.glUniform4f(p.u("u_rect"), RECT_X, RECT_Y, RECT_W, RECT_H)
         GLES20.glUniform4f(p.u("u_vr"), RECT_X, RECT_Y, RECT_W, RECT_H)
         statics(p)
@@ -925,12 +956,9 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         val l = look
         GLES20.glUseProgram(p.id)
         fun rgb(n: String, c: Int) = GLES20.glUniform3f(p.u(n), ((c shr 16) and 0xFF) / 255f, ((c shr 8) and 0xFF) / 255f, (c and 0xFF) / 255f)
-        rgb("u_k", l.k)
         rgb("u_shadow", l.shadow)
         GLES20.glUniform3f(p.u("u_tint"), l.tint[0], l.tint[1], l.tint[2])
-        GLES20.glUniform2f(p.u("u_key"), l.keyLo, l.keyHi)
         GLES20.glUniform2f(p.u("u_sh"), l.sharp, l.wide)
-        GLES20.glUniform1f(p.u("u_keyC"), l.keyC)
         GLES20.glUniform4f(p.u("u_refl"), l.r, l.tau, l.r0, l.r1)
     }
 
@@ -952,15 +980,20 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
     }
 
-    private fun upload(texture: Int, filter: Int, w: Int, h: Int, rgb: ByteArray) {
+    private fun upload(texture: Int, filter: Int, w: Int, h: Int, px: ByteArray, format: Int = GLES20.GL_RGB) {
         params(texture, filter)
         GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
-        val buf = ByteBuffer.allocateDirect(rgb.size).order(ByteOrder.nativeOrder()).put(rgb)
+        val buf = ByteBuffer.allocateDirect(px.size).order(ByteOrder.nativeOrder()).put(px)
         buf.flip()
-        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGB, w, h, 0, GLES20.GL_RGB, GLES20.GL_UNSIGNED_BYTE, buf)
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, format, w, h, 0, format, GLES20.GL_UNSIGNED_BYTE, buf)
     }
 
-    /** The theme of now into the GPU: wall, rest frame, numbers; never both themes' frames in it (37 MB), so the old ones go and the new follow. */
+    private fun uploadRest(t: CarTable, r: CarEtc.Rest) {
+        upload(restTex, GLES20.GL_LINEAR, t.restW, t.restH, r.rgb)
+        upload(restMask, GLES20.GL_LINEAR, t.restW, t.restH, r.alpha, GLES20.GL_LUMINANCE)
+    }
+
+    /** The theme of now into the GPU: wall, rest frame, numbers; never both themes' frames in it (55 MB), so the old ones go and the new follow. */
     private fun applyLook() {
         val t = table ?: return
         if (!loaded) return
@@ -975,8 +1008,8 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         full?.let { statics(it) }
         thin?.let { statics(it) }
         CarEtc.wallRgb(app, dark)?.let { (w, rgb) -> upload(wallTex, GLES20.GL_NEAREST, w, rgb.size / 3 / w, rgb) }
-        CarEtc.restRgb(app, t, dark, t.defaultFrame)?.let { rgb ->
-            upload(restTex, GLES20.GL_LINEAR, t.restW, t.restH, rgb)
+        CarEtc.rest(app, t, dark, t.defaultFrame)?.let { r ->
+            uploadRest(t, r)
             restFrame = t.defaultFrame
             main.post { onRestReady?.invoke(t.defaultFrame) }
         }
@@ -1041,7 +1074,13 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
                 while (buf.hasRemaining()) { val n = r.channel.read(buf, at); if (n <= 0) throw IllegalStateException("short read"); at += n }
                 buf.flip()
                 params(tex[i], GLES20.GL_LINEAR)
-                GLES20.glCompressedTexImage2D(GLES20.GL_TEXTURE_2D, 0, ETC1.ETC1_RGB8_OES, t.width, t.height, 0, t.frameBytes, buf)
+                buf.limit(t.rgbBytes)
+                GLES20.glCompressedTexImage2D(GLES20.GL_TEXTURE_2D, 0, ETC1.ETC1_RGB8_OES, t.width, t.height, 0, t.rgbBytes, buf)
+                params(masks[i], GLES20.GL_LINEAR)
+                buf.limit(t.frameBytes)
+                buf.position(t.rgbBytes)
+                GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
+                GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_LUMINANCE, t.maskW, t.maskH, 0, GLES20.GL_LUMINANCE, GLES20.GL_UNSIGNED_BYTE, buf)
                 val err = GLES20.glGetError()
                 if (err != GLES20.GL_NO_ERROR) throw IllegalStateException("upload: 0x" + Integer.toHexString(err))
                 have[i] = true
@@ -1168,11 +1207,11 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         return -1
     }
 
-    private fun uploadRest(i: Int, rgb: ByteArray, dark: Boolean) {
+    private fun uploadRest(i: Int, r: CarEtc.Rest, dark: Boolean) {
         val t = table ?: return
         if (!loaded || dark != isDark) { main.post { if (restWanted == i) restWanted = -1 }; return }
         try {
-            upload(restTex, GLES20.GL_LINEAR, t.restW, t.restH, rgb)
+            uploadRest(t, r)
             restFrame = i
             main.post { if (restWanted == i) restWanted = -1; onRestReady?.invoke(i) }
         } catch (e: Throwable) {
@@ -1225,25 +1264,28 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         try {
             GLES20.glViewport(0, 0, vw, vh)
             GLES20.glUseProgram(p.id)
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texA)
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE1)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texB)
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE2)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texM)
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE3)
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, wallTex)
+            val maskA = if (sa >= 0) masks[sa] else restMask
+            val maskB = if (crisp || sb < 0) restMask else masks[sb]
+            bind(0, texA)
+            bind(1, texB)
+            bind(2, texM)
+            bind(3, wallTex)
+            bind(4, maskA)
+            bind(5, maskB)
+            bind(6, if (mix < .5f) maskA else maskB)
             GLES20.glUniform1f(p.t, mix)
             GLES20.glUniform1f(p.shown, s.shown)
             GLES20.glUniform4f(p.dolly, table.scale, 0f, table.pivotY, at)
-            // (each texture's rect in the frame's own px: the crisp copy stands still on the screen, whatever the numbers of the moment)
-            fun box(u: Int, texture: Int) {
-                if (texture == restTex) GLES20.glUniform4f(u, (table.restBox[0] - at) / table.scale, (table.restBox[1] - table.y) / table.scale, table.restW / table.scale, table.restH / table.scale)
+            // (each texture's rect in the frame's own px: the crisp copy stands still on the screen, whatever the numbers of the moment. And how its alpha is read: a frame's is at half its size, so the edge
+            // is where it is half covered, as wide as a pixel; the crisp copy's is as it is)
+            fun box(u: Int, edge: Int, texture: Int) {
+                if (texture == restTex) GLES20.glUniform2f(edge, 0f, 1f) else GLES20.glUniform2f(edge, EDGE, 1f / (1f - 2f * EDGE))
+                if (texture == restTex) GLES20.glUniform4f(u, (table.restX(restAt) - at) / table.scale, (table.restBox[1] - table.y) / table.scale, table.restW / table.scale, table.restH / table.scale)
                 else GLES20.glUniform4f(u, table.box[0], table.box[1], table.box[2] - table.box[0], table.box[3] - table.box[1])
             }
-            box(p.boxA, texA)
-            box(p.boxB, texB)
-            box(p.boxM, texM)
+            box(p.boxA, p.edgeA, texA)
+            box(p.boxB, p.edgeB, texB)
+            box(p.boxM, p.edgeM, texM)
             val hx = table.hullX[near]
             val hy = table.hullY[near]
             GLES20.glUniform4f(p.hx, hx[0], hx[1], hx[2], hx[3])
@@ -1279,6 +1321,11 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
             release()
             fail("draw: $e")
         }
+    }
+
+    private fun bind(unit: Int, texture: Int) {
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0 + unit)
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture)
     }
 
     /** The same of a car with something open on it: too slow for a while, and it is drawn with fewer px. */
@@ -1357,8 +1404,10 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         eglSurface = EGL14.EGL_NO_SURFACE
         display = EGL14.EGL_NO_DISPLAY
         tex = IntArray(0)
+        masks = IntArray(0)
         have = BooleanArray(0)
         restTex = 0
+        restMask = 0
         wallTex = 0
         restFrame = -1
         full = null
@@ -1390,6 +1439,8 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         private const val UNDER_FRAMES = 120
         /** What opens is taken in this long after the last frame, if nothing has asked for it before. */
         private const val PARTS_AFTER_MS = 2500L
+        /** A frame's edge: from this much of its alpha to as much less than all of it. */
+        private const val EDGE = .24f
         /** So far open, the drawing over the frame is all there. */
         private const val PARTS_IN = .035f
         private const val PARTS_OVER_MS = 42L
@@ -1414,21 +1465,20 @@ precision mediump float;
 uniform sampler2D u_a, u_b;
 uniform sampler2D u_m;
 uniform sampler2D u_wall;
+uniform sampler2D u_aa, u_ab, u_am;
 uniform float u_t, u_shown;
-uniform vec4 u_box;
 uniform vec4 u_ba, u_bb, u_bm;
+uniform vec2 u_ea, u_eb, u_em;
 uniform vec4 u_rect;
 uniform vec4 u_dolly;
 uniform vec4 u_hx, u_hy;
 uniform vec4 u_wx, u_wy, u_ws;
-uniform vec3 u_k, u_shadow, u_tint;
-uniform vec2 u_key, u_sh;
-uniform float u_keyC;
+uniform vec3 u_shadow, u_tint;
+uniform vec2 u_sh;
 uniform vec4 u_refl;
 uniform vec4 u_lx, u_ly, u_ls;
 varying vec2 v_px;
 
-float maxabs(vec3 a) { a = abs(a); return max(a.r, max(a.g, a.b)); }
 vec2 uvIn(vec4 b, vec2 p) { return (p - b.xy) / b.zw; }
 float ground(float x) {
   if (x < u_hx.y) return mix(u_hy.x, u_hy.y, clamp((x - u_hx.x) / (u_hx.y - u_hx.x), 0., 1.));
@@ -1436,7 +1486,11 @@ float ground(float x) {
   return mix(u_hy.z, u_hy.w, clamp((x - u_hx.z) / (u_hx.w - u_hx.z), 0., 1.));
 }
 vec3 gmix(vec3 a, vec3 b, float s) { return sqrt(a * a * (1. - s) + b * b * s); }
-float keyM(vec3 m) { return smoothstep(.00784, .0549, maxabs(m - u_k)); }
+// how much of the car is at q of a texture; past its rect, none
+float cover(sampler2D m, vec2 e, vec2 q) {
+  vec2 i = step(vec2(0.), q) * step(q, vec2(1.));
+  return clamp((texture2D(m, q).r - e.x) * e.y, 0., 1.) * i.x * i.y;
+}
 // the light of the four lamps on what is round them: a bright heart and a wide breath, white in front, red behind
 vec3 lit(vec3 c, vec2 p) {
   if (dot(u_ls, vec4(1.)) < .004) return c;
@@ -1444,13 +1498,18 @@ vec3 lit(vec3 c, vec2 p) {
   vec4 g = u_ls * (exp(-r * vec4(.0022, .0022, .0036, .0036)) * vec4(.26, .26, .20, .20) + exp(-r * vec4(.0003, .0003, .0005, .0005)) * vec4(.11, .11, .10, .10));
   return c + (1. - c) * (vec3(.82, .91, 1.) * (g.x + g.y) + vec3(1., .10, .07) * (g.z + g.w));
 }
+// a frame's car at p, premultiplied
+vec4 car(sampler2D s, sampler2D m, vec4 b, vec2 e, vec2 p) {
+  vec2 q = uvIn(b, p);
+  float a = cover(m, e, q);
+  return vec4(texture2D(s, q).rgb * a, a);
+}
 
 void main() {
   vec2 p = (v_px - vec2(u_dolly.y + u_dolly.w, u_dolly.z)) / u_dolly.x + u_dolly.yz;
-  vec3 f = mix(texture2D(u_a, uvIn(u_ba, p)).rgb, texture2D(u_b, uvIn(u_bb, p)).rgb, u_t);
-  float a = smoothstep(u_key.x, u_key.y, maxabs(f - u_k) - u_keyC * smoothstep(.04, .063, f.b - f.r));
-  a *= step(u_box.x, p.x) * step(p.x, u_box.z) * step(u_box.y, p.y) * step(p.y, u_box.w);
-  if (a * u_shown > .999) { gl_FragColor = vec4(lit(f, p), 1.); return; }
+  vec4 f = car(u_a, u_aa, u_ba, u_ea, p);
+  if (u_t > .001) f = mix(f, car(u_b, u_ab, u_bb, u_eb, p), u_t);
+  if (f.a * u_shown > .999) { gl_FragColor = vec4(lit(f.rgb, p), 1.); return; }
 
   vec3 c = texture2D(u_wall, (v_px - u_rect.xy) / u_rect.zw).rgb;
   float gy = ground(p.x), d = p.y - gy;
@@ -1462,27 +1521,28 @@ void main() {
     // (and darkest under the tyres)
     vec4 ex = (p.x - u_wx) / 32., ey = (p.y - 2. - u_wy) / 6.;
     s += .8 * dot(u_ws, exp(-.5 * (ex * ex + ey * ey)));
-    c = gmix(c, u_shadow, clamp(s, 0., 1.) * u_shown);
+    // (and darker the farther in under the car: one flat colour there looked cut out of paper by day)
+    c = gmix(c, u_shadow * (1. - .62 * smoothstep(-4., 30., -d)), clamp(s, 0., 1.) * u_shown);
     if (d > 0.) {
       float fade = clamp((512. - v_px.y) / 26., 0., 1.); fade = fade * fade * (3. - 2. * fade);
       float F = u_refl.x * exp(-d / u_refl.y) * span * fade * u_shown;
       if (F > .004) {
         vec2 q = vec2(p.x, 2. * gy - p.y);
 #ifdef CHEAP_MIRROR
-        vec3 m1 = texture2D(u_m, uvIn(u_bm, q)).rgb;
-        float k1 = keyM(m1);
-        if (k1 > .001) c = gmix(c, m1 * u_tint, F * k1);
+        vec2 q1 = uvIn(u_bm, q);
+        float k1 = cover(u_am, u_em, q1);
+        if (k1 > .001) c = gmix(c, texture2D(u_m, q1).rgb * u_tint, F * k1);
 #else
         float r = u_refl.z + u_refl.w * d;
-        vec3 m1 = texture2D(u_m, uvIn(u_bm, q + vec2(-.75, -.25) * r)).rgb, m2 = texture2D(u_m, uvIn(u_bm, q + vec2(.25, -.75) * r)).rgb;
-        vec3 m3 = texture2D(u_m, uvIn(u_bm, q + vec2(.75, .25) * r)).rgb, m4 = texture2D(u_m, uvIn(u_bm, q + vec2(-.25, .75) * r)).rgb;
-        float k1 = keyM(m1), k2 = keyM(m2), k3 = keyM(m3), k4 = keyM(m4), ka = k1 + k2 + k3 + k4;
-        if (ka > .001) c = gmix(c, (m1 * k1 + m2 * k2 + m3 * k3 + m4 * k4) / ka * u_tint, F * ka * .25);
+        vec2 q1 = uvIn(u_bm, q + vec2(-.75, -.25) * r), q2 = uvIn(u_bm, q + vec2(.25, -.75) * r), q3 = uvIn(u_bm, q + vec2(.75, .25) * r), q4 = uvIn(u_bm, q + vec2(-.25, .75) * r);
+        vec4 k = vec4(cover(u_am, u_em, q1), cover(u_am, u_em, q2), cover(u_am, u_em, q3), cover(u_am, u_em, q4));
+        float ka = dot(k, vec4(1.));
+        if (ka > .001) c = gmix(c, (texture2D(u_m, q1).rgb * k.x + texture2D(u_m, q2).rgb * k.y + texture2D(u_m, q3).rgb * k.z + texture2D(u_m, q4).rgb * k.w) / ka * u_tint, F * ka * .25);
 #endif
       }
     }
   }
-  gl_FragColor = vec4(lit(mix(c, f, a * u_shown), p), 1.);
+  gl_FragColor = vec4(lit(c * (1. - f.a * u_shown) + f.rgb * u_shown, p), 1.);
 }"""
     }
 }
