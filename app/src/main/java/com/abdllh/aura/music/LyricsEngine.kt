@@ -10,7 +10,7 @@ import kotlin.math.min
 import kotlin.math.roundToLong
 
 /**
- * Pure-Kotlin lyrics parsing, metadata normalization, real word/syllable progress math, and display interlude engine
+ * Pure-Kotlin lyrics parsing, metadata normalization, and display interlude engine (how they move is [LyricMotion.kt])
  * shared by [Lyrics], [PhoneLink], and [LyricsView]. Has zero Android or `org.json` dependencies so JVM unit tests
  * exercise the exact production code.
  */
@@ -332,49 +332,6 @@ internal object LyricsEngine {
             }
         }
         return ct to ca
-    }
-
-    // ------------------------------------------------------------------------------------------ real word & syllable progress
-
-    /**
-     * Exact singing progress in `0f..1f` at [nowMs] for a real-timed word spanning `[startMs, endMs]`.
-     * When [syllables] has 2+ sub-word intervals, sweeps piecewise weighted by visible character length so held
-     * syllables stretch accurately without drifting ahead onto later syllables or words.
-     */
-    fun wordProgress(nowMs: Long, startMs: Long, endMs: Long, syllables: Array<Lyrics.Syllable>?): Float {
-        if (nowMs <= startMs) return 0f
-        if (nowMs >= endMs) return 1f
-        if (syllables == null || syllables.size < 2) {
-            val dur = max(50L, endMs - startMs).toFloat()
-            return ((nowMs - startMs) / dur).coerceIn(0f, 1f)
-        }
-        var totalWeight = 0f
-        for (syl in syllables) totalWeight += max(1, visibleLength(syl.text)).toFloat()
-        if (totalWeight <= 0f) return 0f
-        var accum = 0f
-        for (syl in syllables) {
-            val share = max(1, visibleLength(syl.text)).toFloat() / totalWeight
-            if (nowMs < syl.startMs) return accum.coerceIn(0f, 1f)
-            if (nowMs <= syl.endMs) {
-                val dur = max(40L, syl.endMs - syl.startMs).toFloat()
-                val frac = ((nowMs - syl.startMs) / dur).coerceIn(0f, 1f)
-                return (accum + share * frac).coerceIn(0f, 1f)
-            }
-            accum += share
-        }
-        return 1f
-    }
-
-    /** True while the singer is sustaining a long word or syllable (`>= 700ms` syllable or `>= 750ms` word) at [nowMs]. */
-    fun isWordSustaining(nowMs: Long, startMs: Long, endMs: Long, syllables: Array<Lyrics.Syllable>?): Boolean {
-        if (nowMs <= startMs || nowMs >= endMs) return false
-        if (syllables != null && syllables.size >= 2) {
-            for (syl in syllables) {
-                if (nowMs in syl.startMs..syl.endMs) return (syl.endMs - syl.startMs) >= 700L
-            }
-            return false
-        }
-        return (endMs - startMs) >= 750L
     }
 
     // ------------------------------------------------------------------------------------------ display rows & interludes

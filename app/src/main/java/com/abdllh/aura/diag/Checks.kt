@@ -28,7 +28,8 @@ internal object Checks {
             Test("ui.crossfade", R.string.diag_t_motion, UI_SECONDS, UI_BUDGET),
             Test("ui.bigtext", R.string.diag_t_motion, UI_SECONDS, UI_BUDGET),
             Test("ui.glass9", R.string.diag_t_motion, UI_SECONDS, UI_BUDGET),
-            Test("ui.fill", R.string.diag_t_motion, UI_SECONDS, UI_BUDGET)
+            Test("ui.fill", R.string.diag_t_motion, UI_SECONDS, UI_BUDGET),
+            Test("ui.lyrics", R.string.diag_t_motion, 9, UI_BUDGET)
         ),
         listOf(
             Test("map.texture", R.string.diag_t_map_texture, 26, 110_000L)

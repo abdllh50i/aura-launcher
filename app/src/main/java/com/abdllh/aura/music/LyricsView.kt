@@ -3,10 +3,11 @@ package com.abdllh.aura.music
 import android.animation.TimeInterpolator
 import android.animation.ValueAnimator
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
-import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Shader
@@ -17,6 +18,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.AnimationUtils
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
@@ -30,7 +32,6 @@ import com.abdllh.aura.ui.MATCH
 import com.abdllh.aura.ui.Motion
 import com.abdllh.aura.ui.Palette
 import com.abdllh.aura.ui.Recolours
-import com.abdllh.aura.ui.Spring
 import com.abdllh.aura.ui.Tokens2
 import com.abdllh.aura.ui.Type
 import com.abdllh.aura.ui.WRAP
@@ -42,23 +43,21 @@ import com.abdllh.aura.ui.iconView
 import com.abdllh.aura.ui.label
 import com.abdllh.aura.ui.lp
 import java.util.concurrent.Executors
-import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.ceil
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sign
 import kotlin.math.sin
 
 /**
  * Apple Music / Naghm-style synced lyrics on the AMRI 2.0 Music panel (both side column and full-screen view).
  *
- * - Real word-/syllable-by-syllable feathered liquid light sweep with subtle upward micro-lift, pop scale, and
- *   breathing luminous glow on held notes whenever real word/syllable timings exist (LyricsPlus Apple Music,
- *   BetterLyrics TTML, Enhanced LRC, LyricsServer, or Naghm). Never fakes word drift on line-only lyrics: line-only
- *   tracks glow whole with luminous bloom and gentle active lift.
- * - Elastic staggered Apple Music wave cascade on line transitions: active line rises and expands first while lines
- *   below ripple smoothly into place with per-distance depth-of-field hierarchy, using pure GPU transforms and layers.
+ * - With real word or syllable times (LyricsPlus Apple Music, BetterLyrics TTML, Enhanced LRC, LyricsServer, Naghm) a soft light runs through the words; a word rises a little as it is sung and stays,
+ *   and a held note swells and glows. Never fakes word drift on line-only lyrics: a line with no words' times is lit whole.
+ * - When the song goes on to another line the lines below follow one after the other, each on its own glide, instead of the list scrolling as a block; the line before stays lit until its last word is sung.
  * - Breathing 3-dot Apple Music interludes (`•••`) for instrumental intros and long breaks.
- * - Zero per-frame allocations inside `onDraw` and zero re-layout on line changes for smooth 60 fps on K2501 ES 2.0.
+ * - Nothing is made in a frame and nothing is laid out when a line changes. When and how far everything moves is [SongClock], [WordLight], [LineTurns] and [Glide] (LyricMotion.kt).
  */
 internal class LyricsView(c: Context, private val big: Boolean = false) : FrameLayout(c), Recolours {
     private val lineRole = if (big) Type.lyricFull else Type.lyric
@@ -115,31 +114,33 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
      */
     var onLineHold: ((Lyrics.Line) -> Boolean)? = null
 
-    // ---- the song's clock for the words
+    // ---- the song's clock
     /** Word by word: the owner's setting (Settings → Music). Off: whole lines. */
     var wordsOn = true
         set(v) {
             if (v == field) return
             field = v
-            views.getOrNull(current)?.let { it.karaoke = v && !it.note && it.times != null }
+            setTurns()
+            relight()
         }
-    private var clockMs = 0L
-    private var clockAt = 0L
-    /** The song plays: the clock runs on from its last report ([at]) between the screen's ticks. */
-    private var songPlaying = false
-    private var drawnMs = Long.MIN_VALUE
+    private val clock = SongClock()
+    private val songPlaying get() = clock.running
+    /** When each display row takes over (song ms). */
+    private var turnsAt = LongArray(0)
+    /** How many lines are lit though another has taken over ([Line.over]). */
+    private var overs = 0
 
-    /** Where the song is now, for the words: the last report carried on, never a small step back. */
-    fun songNow(): Long {
-        var p = if (songPlaying) clockMs + (SystemClock.uptimeMillis() - clockAt) else clockMs
-        // (a tick's report a few ms behind the clock carried on would jitter the sweep back and forth)
-        if (p < drawnMs && p > drawnMs - 250L) p = drawnMs
-        drawnMs = p
-        return p
+    /** The soft edge of the light, from a sung letter's ink to that of one not yet sung ([EDGE] of the letters' size): one for words that read to the right, one for the others. */
+    private val soft = nowRole.px * EDGE
+    private lateinit var edgeRight: LinearGradient
+    private lateinit var edgeLeft: LinearGradient
+
+    private fun makeEdges() {
+        val ink = Palette.lyricLit
+        val dim = Palette.withAlpha(ink, UNSUNG)
+        edgeRight = LinearGradient(0f, 0f, soft, 0f, ink, dim, Shader.TileMode.CLAMP)
+        edgeLeft = LinearGradient(0f, 0f, -soft, 0f, ink, dim, Shader.TileMode.CLAMP)
     }
-
-    /** Elastic Apple Music scroll spring: snappy initial response with a silky organic settle. */
-    private val follow = Spring(0f, 175f, 0.84f, 0.5f) { scroll.scrollTo(0, it.roundToInt()) }
 
     /** Unknown position: no line lit, all of them there to be read and tapped (Bluetooth: until a line is tapped or the next song starts). */
     var needSync = false
@@ -149,21 +150,20 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
             windowOn = true
             pad()
             if (v) {
-                views.getOrNull(current)?.let { it.activeLine = false; it.karaoke = false }
+                allOff()
                 current = -1
-                paint(animate = true)
-                glideTop()
+                place(animate = true, to = 0)
             }
         }
 
     init {
+        makeEdges()
         scroll.addView(list, LayoutParams(MATCH, WRAP))
         addView(scroll, flp(MATCH, MATCH))
         scroll.setOnTouchListener { _, e ->
             touchedAt = SystemClock.elapsedRealtime()
-            follow.cancel()
             removeCallbacks(followAgain)
-            if (windowOn && e.actionMasked == MotionEvent.ACTION_MOVE) { windowOn = false; paint(animate = true) }
+            if (windowOn && e.actionMasked == MotionEvent.ACTION_MOVE) { windowOn = false; place(animate = true) }
             if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) postDelayed(followAgain, FOLLOW_AFTER_TOUCH_MS)
             false
         }
@@ -189,10 +189,7 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
     fun wordColours(pill: Int, ink: Int) {
         wordFill = pill
         wordInk = ink
-        views.getOrNull(current)?.let {
-            it.invalidateShader()
-            it.invalidate()
-        }
+        views.getOrNull(current)?.invalidate()
     }
 
     private var wordFill = Palette.wordPill
@@ -219,12 +216,12 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
     }
 
     override fun onLook() {
+        makeEdges()
         for (v in views) {
             v.setTextColor(Palette.lyricLit)
-            v.invalidateShader()
             v.invalidate()
         }
-        paint(animate = false)
+        place(animate = false)
     }
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
@@ -261,9 +258,9 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
      */
     fun dim() {
         if (scroll.visibility == View.VISIBLE && list.childCount > 0) {
-            for (v in views) { v.isClickable = false; v.isLongClickable = false; v.activeLine = false; v.karaoke = false }
+            for (v in views) { v.isClickable = false; v.isLongClickable = false }
+            allOff()
             sourceLines = emptyList(); displayRows = emptyList(); views = emptyList(); current = -1
-            follow.cancel()
             scroll.fadeTo(0.25f)
         } else if (statusBox.visibility == View.VISIBLE) statusBox.fadeTo(0.25f)
     }
@@ -281,8 +278,8 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         gen++
         pending = null; pendingRows = null; texts = null; times = null; made = ArrayList()
         onLaid = null
-        removeCallbacks(buildStep); removeCallbacks(idleBuild)
-        follow.cancel()
+        removeCallbacks(buildStep); removeCallbacks(idleBuild); removeCallbacks(letGoLater); removeCallbacks(readyNext)
+        overs = 0
     }
 
     private var onLaid: (() -> Unit)? = null
@@ -303,6 +300,7 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         current = -1
         windowOn = true
         views = emptyList()
+        turnsAt = if (r.synced) LineTurns.of(rows, LongArray(rows.size) { -1L }) else LongArray(0) // (until the lines are made and their words' ends known)
         pending = r
         pendingRows = rows
         pad()
@@ -347,8 +345,13 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         attach()
     }
 
+    /** On the screen: nothing runs for a list nobody sees (beside the song and alone on the screen there are two, told the same things). */
+    private var inSight = false
+
     override fun onVisibilityAggregated(isVisible: Boolean) {
         super.onVisibilityAggregated(isVisible)
+        inSight = isVisible
+        if (isVisible) for (v in views) if (v.activeLine) v.syncFrame()
         if (isVisible && pending != null && texts != null) { removeCallbacks(idleBuild); removeCallbacks(buildStep); post(buildStep) }
     }
 
@@ -359,6 +362,8 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         views = made
         made = ArrayList()
         for (v in views) list.addView(v)
+        setTurns()
+        views.getOrNull(current)?.let { light(it, wash = false) } // (the song was in it before it was made)
         statusBox.animate().cancel()
         statusBox.visibility = View.GONE
         scroll.visibility = View.VISIBLE
@@ -403,8 +408,6 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         style(this)
         try { setText(text) } catch (_: IllegalArgumentException) { setText(text.toString()) }
         note = row.isInterlude
-        interludeStartMs = row.ms
-        interludeEndMs = row.endMs
         if (!row.isInterlude) {
             words(wordTimes, row.line.ends, row.line.syllables)
             if (row.sourceIndex >= 0) setTranslationText(translations[row.sourceIndex])
@@ -457,8 +460,7 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
             if (moved) {
                 val n = fresh[k]
                 updatedRows.add(n)
-                if (n.isInterlude) { v.interludeStartMs = n.ms; v.interludeEndMs = n.endMs }
-                else v.words(Words.times(r.lines, n.sourceIndex), n.line.ends, n.line.syllables)
+                if (!n.isInterlude) v.words(Words.times(r.lines, n.sourceIndex), n.line.ends, n.line.syllables)
             } else if (!row.isInterlude && row.sourceIndex in r.lines.indices) {
                 val srcLine = r.lines[row.sourceIndex]
                 val nextMs = r.lines.getOrNull(row.sourceIndex + 1)?.ms ?: (srcLine.ms + 4500L)
@@ -470,62 +472,129 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
             }
         }
         displayRows = updatedRows
-        views.getOrNull(current)?.let { it.karaoke = wordsOn && !it.note && it.times != null }
+        setTurns()
+        relight()
     }
 
     // ---- following the song
-    fun at(ms: Long, playing: Boolean = songPlaying) {
-        val now = SystemClock.uptimeMillis()
-        val carried = if (songPlaying) clockMs + (now - clockAt) else clockMs
-        val moved = playing != songPlaying || abs(carried - ms) > 250L
-        clockMs = ms
-        clockAt = now
-        songPlaying = playing
-        if (moved) {
-            drawnMs = Long.MIN_VALUE
-            views.getOrNull(current)?.syncFrame()
-        }
-        if (!synced || displayRows.isEmpty() || needSync) return
-        val i = rowAt(displayRows, ms)
-        if (i == current) return
-        val prev = current
-        val delta = if (prev >= 0) i - prev else 0
-        views.getOrNull(prev)?.let { it.activeLine = false; it.karaoke = false }
-        current = i
-        val v = views.getOrNull(i)
-        if (v != null) {
-            v.activeLine = true
-            v.karaoke = wordsOn && !v.note && v.times != null
-            v.syncFrame()
-        }
-        val live = isShown
-        if (live) {
-            waveBusyUntil = SystemClock.uptimeMillis() + WAVE_BUSY_MS
-            paint(animate = true, lineDelta = delta)
-            if (SystemClock.elapsedRealtime() - touchedAt > FOLLOW_AFTER_TOUCH_MS) glide()
-        } else {
-            paint(animate = false)
-            settleScroll()
+    /** When each row takes over and until when it stays lit: anew when the lines are made, when their times change and when the words' light is switched on or off. */
+    private fun setTurns() {
+        val rows = displayRows
+        if (!synced || views.size != rows.size) return
+        val ends = LongArray(rows.size) { if (wordsOn) views[it].light?.end ?: -1L else -1L }
+        turnsAt = LineTurns.of(rows, ends)
+        for ((k, v) in views.withIndex()) {
+            v.litUntil = LineTurns.litUntil(rows, ends, k)
+            v.dotsFrom = turnsAt[k]
+            v.dotsTo = if (k + 1 < rows.size) turnsAt[k + 1] else rows[k].endMs
         }
     }
 
+    /** The lit lines word by word or whole, as their times and the setting say now. */
+    private fun relight() {
+        for (v in views) if (v.activeLine) v.karaoke = wordsOn && !v.note && v.light != null
+    }
+
     /**
-     * How long until the next line/interlude is due (from [ms]): lets [MusicPanel] schedule its tick right on the beat.
+     * The song is at [ms]. [reading]: that is only what its player says now and then, and the clock leans towards it ([SongClock]); else the song was moved or its timing set, and the lyrics are there at once.
      */
-    fun msToNext(ms: Long): Long {
-        if (!synced || needSync || displayRows.isEmpty()) return Long.MAX_VALUE
-        val next = displayRows.getOrNull(current + 1) ?: return Long.MAX_VALUE
-        return next.ms - LEAD_MS - ms
+    fun at(ms: Long, playing: Boolean = songPlaying, reading: Boolean = false) {
+        val now = SystemClock.uptimeMillis()
+        val moved = clock.say(ms, playing, now, exact = !reading)
+        if (moved) for (v in views) if (v.activeLine) v.syncFrame()
+        if (!synced || displayRows.isEmpty() || needSync) return
+        val t = clock.at(now)
+        val i = LineTurns.rowAt(turnsAt, t)
+        if (i != current) turn(i, t, moved) else if (overs > 0) letGo()
+    }
+
+    /** Row [i] takes over. The one before it stays lit until its last word is sung, and with a second voice both are ([Line.over]); not when the song was [moved]. */
+    private fun turn(i: Int, t: Double, moved: Boolean) {
+        val before = views.getOrNull(current)
+        val next = i == current + 1 && !moved
+        if (!next) allOff()
+        else if (before != null) {
+            if (t < before.litUntil) {
+                before.over = true
+                before.both = before.litUntil - t > BOTH_MS
+                overs++
+            } else unlight(before)
+        }
+        val near = current >= 0 && abs(i - current) <= NEAR_LINES
+        current = i
+        val live = isShown
+        views.getOrNull(i)?.let { light(it, wash = live) }
+        if (live) {
+            waveBusyUntil = SystemClock.uptimeMillis() + WAVE_BUSY_MS
+            if (list.laidFor(views.size) && scroll.height > 0) place(animate = true, to = followTo(), turn = near)
+            else { centerOnLayout = true; place(animate = false) }
+            removeCallbacks(readyNext)
+            postDelayed(readyNext, (msToNext() / 2).coerceIn(0L, READY_MS))
+        } else settleScroll()
+        if (overs > 0) letGo()
+    }
+
+    /** The next line is made ready for its turn while this one is sung: the frame in which it takes over has enough to do. */
+    private val readyNext = Runnable { if (wordsOn && synced && !needSync) { views.getOrNull(current)?.ready(); views.getOrNull(current + 1)?.ready() } }
+
+    /** Where the list goes with the song; null: it stays, a hand was on it a moment ago. */
+    private fun followTo(): Int? = if (SystemClock.elapsedRealtime() - touchedAt > FOLLOW_AFTER_TOUCH_MS) targetOf(current) else null
+
+    private fun light(v: Line, wash: Boolean) {
+        v.karaoke = wordsOn && !v.note && v.light != null // (first: a line lit word by word has no glow of the whole)
+        if (v.karaoke) v.wash(wash)
+        v.activeLine = true
+        v.syncFrame()
+    }
+
+    private fun unlight(v: Line) {
+        // (its words stand a little higher than it will: it comes down on its way)
+        if (v.karaoke && isShown) v.glide.add(-v.risen(), AnimationUtils.currentAnimationTimeMillis())
+        if (v.over) { v.over = false; v.both = false; overs-- }
+        v.activeLine = false
+        v.karaoke = false
+        v.atRest()
+    }
+
+    private fun allOff() {
+        for (v in views) if (v.activeLine || v.over) {
+            // (left in the middle: its words not yet sung do not flash up)
+            if (v.karaoke) v.alpha = v.brightness()
+            unlight(v)
+        }
+        removeCallbacks(letGoLater)
+    }
+
+    private val letGoLater = Runnable { letGo() }
+
+    /** The lines still lit though another has taken over: each goes when its time is up. */
+    private fun letGo() {
+        removeCallbacks(letGoLater)
+        val t = clock.at(SystemClock.uptimeMillis())
+        var wait = Long.MAX_VALUE
+        var gone = false
+        for (v in views) if (v.over) {
+            if (t >= v.litUntil) { unlight(v); gone = true } else wait = minOf(wait, ceil(v.litUntil - t).toLong())
+        }
+        if (gone) { if (isShown && list.laidFor(views.size)) place(animate = true, to = followTo()) else settleScroll() }
+        if (overs > 0 && songPlaying) postDelayed(letGoLater, wait.coerceIn(8L, 250L))
+    }
+
+    /**
+     * How long until the next line takes over: lets [MusicPanel] schedule its tick right on the beat.
+     */
+    fun msToNext(): Long {
+        if (!synced || needSync || current + 1 !in turnsAt.indices) return Long.MAX_VALUE
+        return ceil(turnsAt[current + 1] - clock.at(SystemClock.uptimeMillis())).toLong()
     }
 
     /** Brought into sight: the lines are made if they were not yet, and the line being sung stands in its slot at once. */
     fun settle() {
         finishNow()
-        follow.cancel()
         windowOn = true
-        paint(animate = false)
         settleScroll()
-        views.getOrNull(current)?.syncFrame()
+        for (v in views) if (v.activeLine) v.syncFrame()
+        post(readyNext)
     }
 
     private fun extraOf(k: Int): Float {
@@ -541,12 +610,18 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         (if (rows <= 1) nowRole.line else rows * rowPitch) + transPx
 
     /**
-     * Positions and styles every line with Apple Music depth-of-field hierarchy and elastic staggered wave transitions
-     * on line changes. Only animates GPU transform & alpha properties (with hardware layer during scale changes).
+     * Where every line stands and how it looks: the one being sung (and one that is still lit, [Line.over]) in full, the others smaller, and fainter the further they are. [to]: the list goes there too.
+     * [animate]: the list is there at once, every line is put back to where it was and glides to its place; [turn]: one after the other, from the one being sung down.
      */
-    private fun paint(animate: Boolean, lineDelta: Int = 0) {
+    private fun place(animate: Boolean, to: Int? = null, turn: Boolean = false) {
+        val from = scroll.scrollY
+        if (to != null && to != from) scroll.scrollTo(0, to)
         val vs = views
         if (vs.isEmpty()) return
+        val by = scroll.scrollY - from
+        // (another part of the song: what lies between is not flown over, the lines there come from close by)
+        val far = animate && abs(by) > height * FAR
+        val now = AnimationUtils.currentAnimationTimeMillis()
         val dark = Palette.dark
         val browseA = if (dark) 0.80f else 0.86f
         val up1A = if (dark) 0.56f else 0.62f
@@ -557,131 +632,124 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         val past3A = if (dark) 0.08f else 0.12f
 
         val top = if (synced && !needSync && windowOn) targetOf(current) else 0
-        val extra = if (current in vs.indices && list.laidFor(vs.size)) extraOf(current) else 0f
         val laid = list.laidFor(vs.size)
-        val cascade = animate && lineDelta != 0 && abs(lineDelta) <= 4 && windowOn
-        val leavingIdx = if (cascade) current - lineDelta else -1
+        var room = 0f // (what the lit lines above take more than they would small)
 
-        for ((k, v) in vs.withIndex()) {
-            val lit = k == current
+        for (k in vs.indices) {
+            val v = vs[k]
+            val lit = k == current || v.over
             val dist = if (current >= 0) abs(k - current) else k
-            val after = current in 0 until k
-            val s = when {
-                lit -> 1f
-                !windowOn -> small * 1.03f
-                dist <= 1 -> if (k < current) small * 0.98f else small
-                dist == 2 -> small * 0.955f
-                else -> small * 0.925f
-            }
-            val lift = if (lit && !v.note) -ACTIVE_LIFT_PX else 0f
-            val y = (if (lit) litDy else smallDy + if (after) extra else 0f) + lift
+            val s = if (lit) 1f else small
+            val y = room + if (lit) litDy - (if (v.note) 0f else ACTIVE_LIFT_PX) else smallDy
             val a = when {
                 lit -> 1f
-                windowOn && laid && !inWindow(k, top, after, extra) -> 0f
+                windowOn && laid && !inWindow(k, top, room) -> 0f
                 !windowOn -> browseA
                 !synced || needSync || current < 0 -> up1A
                 k < current -> when (dist) { 1 -> past1A; 2 -> past2A; else -> past3A }
                 else -> when (dist) { 1 -> up1A; 2 -> up2A; else -> up3A }
             }
-
-            val rippleLine = cascade && a > 0f && dist in 1..4 &&
-                ((lineDelta > 0 && k > current) || (lineDelta < 0 && k < current))
-            if (!rippleLine && v.wantAlpha == a && v.wantScale == s && v.wantY == y) continue
+            if (laid && lit && (k == current || v.both)) room += extraOf(k)
 
             val was = v.wantAlpha
+            val wasScale = v.wantScale
+            val way = v.wantY - y + by
             v.wantAlpha = a; v.wantScale = s; v.wantY = y
 
             if (!animate || was < 0f || (was == 0f && a == 0f)) {
                 v.animate().cancel()
+                v.glide.clear()
                 v.alpha = a; v.scaleX = s; v.scaleY = s; v.translationY = y
-            } else if (lit) {
-                move(v, a, s, y, dur = WAVE_ENTER_MS, interp = WAVE_ENTER, delay = 0L)
-            } else if (k == leavingIdx) {
-                move(v, a, s, y, dur = WAVE_EXIT_MS, interp = WAVE_EXIT, delay = 0L)
-            } else if (rippleLine) {
-                // Smooth Apple Music domino stagger without any 1-frame snap-back jump
-                move(v, a, s, y, dur = WAVE_CASCADE_MS, interp = WAVE_CASCADE, delay = (dist * WAVE_STAGGER_MS).coerceAtMost(144L))
-            } else if (v.scaleX != s) {
-                move(v, a, s, y, dur = Motion.MEDIUM, interp = WAVE_EXIT, delay = 0L)
-            } else {
-                move(v, a, s, y, dur = Motion.MEDIUM, interp = Motion.MOVE, delay = 0L)
+                continue
             }
+            val wait = if (turn && k > current) min(Glide.STAGGERED, k - current) * Glide.STAGGER_MS else 0L
+            if (far) {
+                v.animate().cancel()
+                v.glide.clear()
+                v.glide.add(sign(way) * FROM_PX, now)
+                v.scaleX = s; v.scaleY = s
+                if (!v.karaoke) v.alpha = 0f
+                fade(v, a, s, 0L)
+            } else {
+                if (abs(way) >= 0.5f) v.glide.add(way, now + wait)
+                if (a != was || s != wasScale) fade(v, a, s, wait)
+            }
+            v.translationY = y + v.glide.left(now)
         }
+        if (!gliding) glideOn()
+    }
+
+    /** A frame of the lines on their way ([Glide]). */
+    private val glideFrame = Runnable {
+        gliding = false
+        val now = AnimationUtils.currentAnimationTimeMillis()
+        val vs = views
+        for (k in vs.indices) { val v = vs[k]; if (v.glide.moving) v.translationY = v.wantY + v.glide.left(now) }
+        glideOn()
+    }
+    private var gliding = false
+
+    private fun glideOn() {
+        val vs = views
+        for (k in vs.indices) if (vs[k].glide.moving) { gliding = true; postOnAnimation(glideFrame); return }
     }
 
     /** Whether line [k] fits cleanly inside the visible bounds (allowing smooth entry/exit through the soft vertical fading edges). */
-    private fun inWindow(k: Int, top: Int, after: Boolean, extra: Float): Boolean {
+    private fun inWindow(k: Int, top: Int, room: Float): Boolean {
+        val t = list.baseOf(k) + room - top
+        val b = t + plainHeight(list.rowsOf(k), list.transOf(k))
         if (!big && !asList) {
-            val t = list.baseOf(k) + (if (after) extra else 0f) - top
-            val b = t + plainHeight(list.rowsOf(k), list.transOf(k))
             val viewH = if (height > 0) height else HEIGHT
             return b >= -24f && t <= viewH + 24f
         }
-        val t = list.baseOf(k) + (if (after) extra else 0f) - top
-        val b = t + plainHeight(list.rowsOf(k), list.transOf(k))
         return b >= firstTop - 28 && t <= lastBottom + 28
     }
 
     /**
-     * Animates a line to [alpha], [scale], and [y]. Uses a hardware layer whenever [scale] changes so the GPU scales
+     * Takes a line to [alpha] and [scale]. Uses a hardware layer whenever [scale] changes so the GPU scales
      * a single texture instead of re-rasterizing text glyphs each frame.
      */
-    private fun move(v: View, alpha: Float, scale: Float, y: Float, dur: Long, interp: TimeInterpolator, delay: Long) {
+    private fun fade(v: View, alpha: Float, scale: Float, wait: Long) {
         v.animate().cancel()
-        val a = v.animate().alpha(alpha).scaleX(scale).scaleY(scale).translationY(y)
-            .setStartDelay(delay).setDuration(dur).setInterpolator(interp)
-        if (v.scaleX != scale) a.withLayer()
+        val a = v.animate().alpha(alpha).setStartDelay(wait)
+        if (v.scaleX != scale) a.scaleX(scale).scaleY(scale).setDuration(SIZE_MS).setInterpolator(TURN).withLayer()
+        else a.setDuration(FADE_MS).setInterpolator(FADE)
         a.start()
     }
 
     private fun targetOf(k: Int): Int {
         if (k < 0 || !list.laidFor(views.size)) return 0
         val rise = if (big) 0 else (list.rowsOf(k) - 1) * rowPitch / 2
-        return (list.baseOf(k) - firstTop - slot + rise).coerceIn(0, (list.height - scroll.height).coerceAtLeast(0))
+        var room = 0f // (a second voice above it, lit as well)
+        if (overs > 0) for (i in 0 until k) if (views[i].both) room += extraOf(i)
+        return (list.baseOf(k) + room.roundToInt() - firstTop - slot + rise).coerceIn(0, (list.height - scroll.height).coerceAtLeast(0))
     }
 
     private fun settleScroll() {
-        follow.cancel()
-        if (list.height == 0 || scroll.height == 0) { centerOnLayout = true; return }
-        scroll.scrollTo(0, targetOf(current))
-    }
-
-    private fun glide() {
-        if (!list.laidFor(views.size) || scroll.height == 0) { centerOnLayout = true; return }
-        if (!follow.isRunning) follow.snapTo(scroll.scrollY.toFloat())
-        follow.animateTo(targetOf(current).toFloat())
-    }
-
-    private fun glideTop() {
-        if (scroll.height == 0) return
-        if (!follow.isRunning) follow.snapTo(scroll.scrollY.toFloat())
-        follow.animateTo(0f)
+        if (list.height == 0 || scroll.height == 0) { centerOnLayout = true; place(animate = false); return }
+        place(animate = false, to = targetOf(current))
     }
 
     private val followAgain = Runnable {
         if (!isShown || !synced || needSync) return@Runnable
         windowOn = true
-        paint(animate = true)
-        glide()
+        place(animate = true, to = targetOf(current))
     }
 
     override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
         super.onLayout(changed, l, t, r, b)
         if (centerOnLayout && views.isNotEmpty() && list.laidFor(views.size)) {
             centerOnLayout = false
-            paint(animate = false)
-            if (SystemClock.elapsedRealtime() - touchedAt > FOLLOW_AFTER_TOUCH_MS) {
-                follow.cancel()
-                scroll.scrollTo(0, if (synced && !needSync) targetOf(current) else 0)
-            }
+            place(animate = false, to = if (synced && !needSync) followTo() else if (followTo() == null) null else 0)
+            post(readyNext)
         }
         val f = onLaid
         if (f != null && pending == null && !centerOnLayout && views.isNotEmpty() && list.laidFor(views.size)) { onLaid = null; post { f() } }
     }
 
     override fun onDetachedFromWindow() {
-        follow.cancel()
-        removeCallbacks(followAgain); removeCallbacks(buildStep); removeCallbacks(idleBuild)
+        removeCallbacks(followAgain); removeCallbacks(buildStep); removeCallbacks(idleBuild); removeCallbacks(letGoLater); removeCallbacks(readyNext); removeCallbacks(glideFrame)
+        gliding = false
         super.onDetachedFromWindow()
     }
 
@@ -700,11 +768,19 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         var wantAlpha = -1f
         var wantScale = -1f
         var wantY = Float.NaN
+        /** The way it still has to go to [wantY]. */
+        val glide = Glide()
 
         /** Instrumental interlude line rendered as 3 breathing Apple Music dots (`•••`). */
         var note = false
-        var interludeStartMs = 0L
-        var interludeEndMs = 0L
+        /** From when to when the dots fill (song ms): their turn. */
+        var dotsFrom = 0L
+        var dotsTo = 0L
+
+        /** It is lit though another line has taken over, until [litUntil] (song ms; -1: it goes when that one comes). [both]: for so long that the lines below make room for it, as for a second voice. */
+        var over = false
+        var both = false
+        var litUntil = -1L
 
         /** Smooth 0..1 luminous bloom factor for line-only active transitions. */
         private var glowK = 0f
@@ -738,13 +814,38 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
             }
         }
 
-        /** When each word starts, and where the last ends (song ms); null: line-synced only or untimed. */
-        var times: LongArray? = null
+        /** The light through its words; null: they have no times, and the line is lit whole. */
+        var light: WordLight? = null
             private set
-        /** Where a word's singing ends before a pause (song ms, -1: runs on to next word); null: none known. */
-        private var pauses: LongArray? = null
-        /** Optional per-word sub-syllable intervals (Apple Music TTML / LyricsPlus). */
-        private var syllables: Array<Array<Lyrics.Syllable>?>? = null
+        private var plain = ""
+
+        /** How much higher than its place it is drawn now: its words have risen as they were sung. */
+        fun risen(): Float = light?.let { LIFT_PX * it.lift(it.size - 1, owner.clock.at(SystemClock.uptimeMillis()) + LineTurns.WORD_LEAD_MS) } ?: 0f
+
+        /** Its words come from the brightness the whole line had to that of words not yet sung ([dimAt]), while the view is at its full one at once: a sung word is never dimmed by the line's own coming. */
+        private var washFrom = 0f
+        private var washAt = 0L
+
+        fun wash(on: Boolean) {
+            washFrom = alpha
+            washAt = if (on) AnimationUtils.currentAnimationTimeMillis() else 0L
+            animate().cancel()
+            alpha = 1f
+        }
+
+        private fun washed(now: Long): Float = if (washAt == 0L) 1f else WASH.at((now - washAt) / FADE_MS.toFloat())
+
+        /** How bright the line is over all its words. */
+        fun brightness(): Float {
+            val w = light ?: return 1f
+            val ms = owner.clock.at(SystemClock.uptimeMillis()) + LineTurns.WORD_LEAD_MS
+            var sung = 0f
+            for (j in 0 until w.size) sung += w.lit(j, ms)
+            return UNSUNG + (1f - UNSUNG) * sung / w.size
+        }
+
+        /** The brightness of a word not yet sung. */
+        private fun dimAt(now: Long): Float = UNSUNG + (washFrom - UNSUNG).coerceAtLeast(0f) * (1f - washed(now))
 
         /** Active line with real word timings and word-by-word setting enabled. */
         var karaoke = false
@@ -763,15 +864,18 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         private var box = NO_FLOATS
         private var row = NO_INTS
         private var rtl = NO_BOOLS
+        /** The word reads one way from end to end, and so does the whole row it is in: then its text is drawn as it is, and that of its neighbours with it. Else only the layout knows the order of its letters. */
+        private var plainWord = NO_BOOLS
+        private var plainRow = NO_BOOLS
+        /** Each row's baseline in this view. */
+        private var base = NO_FLOATS
+        /** The glow of each held note (half its size). */
+        private var glows: Array<Bitmap?> = NO_GLOWS
         private var boxesOf: android.text.Layout? = null
         private var boxesH = -1
         private var boxesBad = false
 
-        // Reusable GPU shader + matrix + interlude dot paint + Arabic translation paint (zero allocations in onDraw)
-        private var sweepShader: LinearGradient? = null
-        private var shaderLit = 0
-        private var shaderDim = 0
-        private val sweepMatrix = Matrix()
+        private val glowPaint = Paint(Paint.FILTER_BITMAP_FLAG)
         private val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private var looping = false
         private var transText: String? = null
@@ -819,45 +923,22 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
             if (extra > 0) setMeasuredDimension(measuredWidth, measuredHeight + extra)
         }
 
-        fun invalidateShader() {
-            sweepShader = null
-        }
-
-        private fun ensureShader(lit: Int, dim: Int): LinearGradient {
-            val cur = sweepShader
-            if (cur != null && shaderLit == lit && shaderDim == dim) return cur
-            shaderLit = lit
-            shaderDim = dim
-            return LinearGradient(0f, 0f, 1f, 0f, lit, dim, Shader.TileMode.CLAMP).also { sweepShader = it }
-        }
-
         fun words(t: LongArray?, p: LongArray? = null, s: Array<Array<Lyrics.Syllable>?>? = null) {
             val text = text
             val cnt = if (t == null) 0 else Words.count(text)
             if (t == null || cnt == 0 || t.size != cnt + 1) {
-                times = null; pauses = null; syllables = null; n = 0; invalidate(); return
+                light = null; n = 0; invalidate(); return
             }
             if (starts.size < cnt) {
-                starts = IntArray(cnt); ends = IntArray(cnt); row = IntArray(cnt); rtl = BooleanArray(cnt)
+                starts = IntArray(cnt); ends = IntArray(cnt); row = IntArray(cnt); rtl = BooleanArray(cnt); plainWord = BooleanArray(cnt)
                 box = FloatArray(4 * cnt)
             }
             Words.bounds(text, starts, ends)
             n = cnt
-            times = t
-            pauses = p?.takeIf { it.size == cnt }
-            syllables = s?.takeIf { it.size == cnt }
+            plain = text.toString()
+            light = WordLight(t, p?.takeIf { it.size == cnt }, s?.takeIf { it.size == cnt })
             boxesOf = null
             if (karaoke) syncFrame() else invalidate()
-        }
-
-        /** Exact end time for word [j], honoring real syllable/pause end times for long held notes without artificial cutoffs. */
-        private fun endOf(t: LongArray, j: Int): Long {
-            val p = pauses?.getOrNull(j) ?: -1L
-            val next = if (j + 1 < n) t[j + 1] else t[n]
-            val hasRealEnd = (p > t[j] && p <= next) || (syllables?.getOrNull(j) != null)
-            val rawEnd = if (p > t[j] && p < next) p else next
-            val cap = if (hasRealEnd || j == n - 1) MAX_HELD_WORD_MS else MAX_IMPLICIT_WORD_MS
-            return minOf(maxOf(t[j] + 40L, rawEnd), t[j] + cap)
         }
 
         private val frameTick = Runnable {
@@ -865,10 +946,12 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
             invalidate()
             scheduleNext()
         }
+        private val wakeTick = Runnable { scheduleNext() }
 
         private fun stopLoop() {
             looping = false
             removeCallbacks(frameTick)
+            removeCallbacks(wakeTick)
         }
 
         /** Triggers an immediate redraw and arms the 60 fps animation loop only while actively singing or pulsing. */
@@ -879,50 +962,56 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         }
 
         private fun scheduleNext() {
-            if (!isAttachedToWindow || !owner.songPlaying) return
-            if (note && activeLine) {
-                val now = owner.songNow() + LEAD_MS
-                if (now <= interludeEndMs + 120L) {
+            if (!isAttachedToWindow || !owner.inSight) return
+            val now = AnimationUtils.currentAnimationTimeMillis()
+            val t = owner.clock.at(now)
+            if (note) {
+                if (activeLine && owner.songPlaying && t <= dotsTo + 120.0) {
                     looping = true
                     postOnAnimation(frameTick)
                 }
                 return
             }
-            val t = times
-            if (!karaoke || t == null || n == 0) return
-            val now = owner.songNow() + WORD_LEAD_MS
-            val lastEnd = endOf(t, n - 1)
-            if (now > lastEnd + 80L) return
-
-            // Run at 60 fps while any word is actively sweeping or about to start; sleep cleanly through silent pauses
-            var sweeping = false
-            var nextWake = Long.MAX_VALUE
-            for (j in 0 until n) {
-                val ws = t[j]
-                val we = endOf(t, j)
-                if (now in (ws - 60L)..(we + 40L)) {
-                    sweeping = true
-                    break
-                }
-                if (ws > now && ws < nextWake) nextWake = ws
-            }
-            looping = true
-            if (sweeping) {
+            val w = light ?: return
+            if (!karaoke) return
+            // A frame after the other while anything of the line moves; sleep cleanly through silent pauses
+            val ms = t + LineTurns.WORD_LEAD_MS
+            if (washed(now) < 1f || owner.songPlaying && w.moving(ms)) {
+                looping = true
                 postOnAnimation(frameTick)
-            } else if (nextWake < Long.MAX_VALUE) {
-                postDelayed(frameTick, (nextWake - now - 40L).coerceIn(16L, 2000L))
+            } else if (owner.songPlaying) {
+                val next = w.next(ms)
+                // (looked at again within a fifth of a second: the clock may lean the other way meanwhile)
+                if (next != Long.MAX_VALUE) postDelayed(wakeTick, (next - ms - 40.0).toLong().coerceIn(16L, 200L))
             }
         }
 
         /**
-         * Measures each word's exact layout box once per Layout on a plain-text StaticLayout copy matching Android 10
-         * PrecomputedText line breaks.
+         * Everything that drawing the line word by word needs, ahead of its turn ([readyNext]) so that no frame makes anything: each word's exact box, from a plain-text StaticLayout copy that breaks the
+         * lines as Android 10's PrecomputedText does, each row's baseline, and the glow of the held notes.
          */
-        private fun measureWords(l: android.text.Layout) {
+        fun ready() {
+            val l = layout ?: return
+            val w = light ?: return
+            if (l === boxesOf && height == boxesH) return
             boxesOf = l
             boxesH = height
-            boxesBad = false
-            val s = text.toString()
+            boxesBad = !measureWords(l)
+            glows = NO_GLOWS
+            if (!boxesBad) for (j in 0 until n) if (w.held(j) && plainWord[j]) {
+                if (glows.size != n) glows = arrayOfNulls(n)
+                glows[j] = try { glowOf(j) } catch (_: Throwable) { null }
+            }
+        }
+
+        /** It is no longer sung: what only that needed goes. */
+        fun atRest() {
+            glows = NO_GLOWS
+            boxesOf = null
+        }
+
+        private fun measureWords(l: android.text.Layout): Boolean {
+            val s = plain
             val m = try {
                 android.text.StaticLayout.Builder.obtain(s, 0, s.length, paint, l.width)
                     .setAlignment(l.alignment)
@@ -934,15 +1023,18 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
                     .setJustificationMode(justificationMode)
                     .build()
             } catch (_: Throwable) { null }
-            if (m == null || m.lineCount != l.lineCount) { boxesBad = true; return }
-            for (r in 0 until m.lineCount) if (m.getLineEnd(r) != l.getLineEnd(r)) { boxesBad = true; return }
+            if (m == null || m.lineCount != l.lineCount) return false
+            for (r in 0 until m.lineCount) if (m.getLineEnd(r) != l.getLineEnd(r)) return false
             val px = totalPaddingLeft.toFloat()
             val py = totalPaddingTop.toFloat()
             val last = l.lineCount - 1
+            if (base.size <= last) { base = FloatArray(last + 1); plainRow = BooleanArray(last + 1) }
+            for (r in 0..last) { base[r] = py + l.getLineBaseline(r); plainRow[r] = true }
             for (j in 0 until n) {
                 m.getSelectionPath(starts[j], ends[j], TMP_PATH)
                 TMP_PATH.computeBounds(TMP_RECT, true)
                 val r = m.getLineForOffset(starts[j])
+                if (m.getLineForOffset(ends[j] - 1) != r) return false // (longer than a row, and broken in two)
                 row[j] = r
                 rtl[j] = m.isRtlCharAt(starts[j])
                 var left = TMP_RECT.left
@@ -955,20 +1047,34 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
                 box[4 * j + 1] = if (r == 0) 0f else py + l.getLineTop(r)
                 box[4 * j + 2] = px + right
                 box[4 * j + 3] = if (r >= last) (py + l.height + 6f).coerceAtMost(height.toFloat()) else py + l.getLineBottom(r)
+                plainWord[j] = (starts[j] until ends[j]).all { m.isRtlCharAt(it) == rtl[j] }
+                if (!plainWord[j] || j > 0 && row[j - 1] == r && rtl[j - 1] != rtl[j]) plainRow[r] = false
             }
+            return true
         }
 
-        private fun drawText(c: Canvas, l: android.text.Layout) {
-            val save = c.save()
-            c.translate(totalPaddingLeft.toFloat(), totalPaddingTop.toFloat())
-            l.draw(c)
-            c.restoreToCount(save)
+        private fun wide(j: Int) = (box[4 * j + 2] - box[4 * j]).coerceAtLeast(4f)
+
+        /** The glow of word [j] alone, made once at half its size: drawn as a picture it costs a frame nothing. */
+        private fun glowOf(j: Int): Bitmap {
+            val b = Bitmap.createBitmap(ceil(wide(j) / 2f).toInt() + 2 * GLOW_ROOM, ceil(textSize * 0.9f).toInt() + 2 * GLOW_ROOM, Bitmap.Config.ALPHA_8)
+            val p = android.text.TextPaint(paint)
+            p.shader = null
+            p.clearShadowLayer()
+            p.color = Color.WHITE
+            p.maskFilter = BlurMaskFilter(GLOW_PX / 2f, BlurMaskFilter.Blur.NORMAL)
+            val c = Canvas(b)
+            c.scale(0.5f, 0.5f)
+            c.drawTextRun(plain, starts[j], ends[j], starts[j], ends[j], 2f * GLOW_ROOM, 2f * GLOW_ROOM + textSize * GLOW_BASE, rtl[j], p)
+            return b
         }
 
         private fun drawTranslation(c: Canvas, l: android.text.Layout?) {
             val tl = transLayout ?: return
             if (l == null) return
-            transPaint.color = Palette.withAlpha(Palette.lyricLit, if (activeLine) 0.78f else 0.52f)
+            // (it is as bright under a line being sung as under the others, and comes with its line: no step when that is lit)
+            val k = if (karaoke) washed(AnimationUtils.currentAnimationTimeMillis()) else 1f
+            transPaint.color = Palette.withAlpha(Palette.lyricLit, TRANS_A * (washFrom + (1f - washFrom) * k))
             val save = c.save()
             c.translate(totalPaddingLeft.toFloat(), totalPaddingTop + l.height + TRANS_GAP_PX.toFloat())
             tl.draw(c)
@@ -977,20 +1083,20 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
 
         override fun onDraw(c: Canvas) {
             if (note) { drawInterludeDots(c); return }
-            val t = times
+            val w = light
             val l = layout
-            if (!karaoke || t == null || l == null || n == 0) {
+            if (!karaoke || w == null || l == null || n == 0) {
                 drawLineOnly(c)
                 drawTranslation(c, l)
                 return
             }
-            if (l !== boxesOf || height != boxesH) measureWords(l)
+            ready()
             if (boxesBad) {
                 drawLineOnly(c)
                 drawTranslation(c, l)
                 return
             }
-            drawAppleMusicWords(c, l, t)
+            drawWords(c, l, w)
             drawTranslation(c, l)
         }
 
@@ -1005,169 +1111,97 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
                 paint.setShadowLayer((if (Palette.dark) 14f else 8f) * g, 0f, 0f, glowColor)
                 super.onDraw(c)
                 paint.clearShadowLayer()
-            } else {
-                paint.clearShadowLayer()
-                super.onDraw(c)
-            }
+            } else super.onDraw(c)
             paint.color = lit
         }
 
         /**
-         * Authentic Naghm / Apple Music real word-/syllable-synced rendering:
-         * - Unsung words sit softly dimmed (`0.30` alpha).
-         * - Already-sung words stand bright (`1.0` alpha) with a subtle lingering halo and tiny rest lift.
-         * - Currently singing word sweeps smoothly via a feathered GPU [LinearGradient] in its natural script direction
-         *   (RTL for Arabic, LTR for English), following exact sub-word syllables so held notes stretch and breathe
-         *   with a gentle upward micro-lift, pop scale, and luminous glow.
+         * The line word by word: those not yet sung dim, the light on its way through the one being sung with a soft edge in its own direction (Arabic from the right), those sung bright and a little
+         * higher. A held note swells and glows meanwhile. Whatever a word does begins and ends at nothing, so there is no step at either end of it ([WordLight]). Words of a row that look the same are
+         * drawn in one go. Nothing is made here ([ready]).
          */
-        private fun drawAppleMusicWords(c: Canvas, l: android.text.Layout, t: LongArray) {
-            val lit = currentTextColor
-            val dark = Palette.dark
-            val unsung = Palette.withAlpha(lit, if (dark) 0.30f else 0.32f)
-            val glowBase = if (dark) Color.WHITE else owner.wordFill
-            val shader = ensureShader(lit, unsung)
-            val now = owner.songNow() + WORD_LEAD_MS
-            val breathSec = SystemClock.uptimeMillis() / 1000.0
-            val padL = totalPaddingLeft.toFloat()
-
-            val rowCount = l.lineCount
-            var wordCursor = 0
-            for (r in 0 until rowCount) {
-                val rStart = wordCursor
-                while (wordCursor < n && row[wordCursor] == r) wordCursor++
-                val rEnd = wordCursor
-                if (rStart >= rEnd) continue
-
-                val rowTop = box[4 * rStart + 1]
-                val rowBottom = box[4 * rStart + 3]
-
-                // Check fast-path: entire row unsung or entire row already finished singing
-                var allUnsung = true
-                var allSung = true
-                for (j in rStart until rEnd) {
-                    val ws = t[j]
-                    val we = endOf(t, j)
-                    val p = LyricsEngine.wordProgress(now, ws, we, syllables?.getOrNull(j))
-                    if (p > 0.001f) allUnsung = false
-                    if (p < 0.999f) allSung = false
+        private fun drawWords(c: Canvas, l: android.text.Layout, w: WordLight) {
+            val ink = currentTextColor
+            val now = AnimationUtils.currentAnimationTimeMillis()
+            val ms = owner.clock.at(now) + LineTurns.WORD_LEAD_MS
+            val dim = dimAt(now)
+            paint.shader = null // (and no shadow: [drawLineOnly] takes its own away, and even taking none away makes an object)
+            var j = 0
+            while (j < n) {
+                val look = lookOf(w, j, ms)
+                var last = j
+                if (look != MOVING && plainRow[row[j]]) while (last + 1 < n && row[last + 1] == row[j] && lookOf(w, last + 1, ms) == look) last++
+                when (look) {
+                    DIM -> { paint.color = Palette.withAlpha(ink, dim); drawRun(c, l, j, last, 0f, 0f) }
+                    LIT -> { paint.color = ink; drawRun(c, l, j, last, 0f, -LIFT_PX) }
+                    else -> drawMoving(c, l, w, j, ms, ink, dim)
                 }
+                j = last + 1
+            }
+            paint.color = ink
+        }
 
-                if (allUnsung) {
-                    val save = c.save()
-                    c.clipRect(0f, rowTop, width.toFloat(), rowBottom)
-                    paint.shader = null
-                    paint.clearShadowLayer()
-                    paint.color = unsung
-                    drawText(c, l)
-                    c.restoreToCount(save)
-                    continue
-                }
+        private fun lookOf(w: WordLight, j: Int, ms: Double): Int = when {
+            ms <= w.from(j) -> DIM
+            ms >= w.to(j) && w.lift(j, ms) >= 1f -> LIT
+            else -> MOVING
+        }
 
-                if (allSung) {
-                    val save = c.save()
-                    c.translate(0f, -0.8f)
-                    c.clipRect(0f, rowTop, width.toFloat(), rowBottom)
-                    paint.shader = null
-                    if (dark) paint.setShadowLayer(6f, 0f, 0f, Palette.withAlpha(glowBase, 0.22f))
-                    else paint.clearShadowLayer()
-                    paint.color = lit
-                    drawText(c, l)
-                    paint.clearShadowLayer()
-                    c.restoreToCount(save)
-                    continue
-                }
+        /** Words [a] to [b] of a row (only one, where the row reads both ways), so far from their place. */
+        private fun drawRun(c: Canvas, l: android.text.Layout, a: Int, b: Int, dx: Float, dy: Float) {
+            if (plainWord[a]) {
+                c.drawTextRun(plain, starts[a], ends[b], starts[a], ends[b], dx + box[4 * (if (rtl[a]) b else a)], dy + base[row[a]], rtl[a], paint)
+                return
+            }
+            val e0 = wordEdge(a, start = true)
+            val e1 = wordEdge(a, start = false)
+            val save = c.save()
+            c.translate(dx, dy)
+            c.clipRect(minOf(e0, e1), box[4 * a + 1], maxOf(e0, e1), box[4 * a + 3])
+            c.translate(totalPaddingLeft.toFloat(), totalPaddingTop.toFloat())
+            l.draw(c)
+            c.restoreToCount(save)
+        }
 
-                // Active row: draw each word in its own clean clip slice (preserving full Arabic cursive shaping)
-                for (j in rStart until rEnd) {
-                    val ws = t[j]
-                    val we = endOf(t, j)
-                    val syls = syllables?.getOrNull(j)
-                    val p = LyricsEngine.wordProgress(now, ws, we, syls)
-                    val e0 = wordEdge(j, start = true)
-                    val e1 = wordEdge(j, start = false)
-                    val clipL = minOf(e0, e1)
-                    val clipR = maxOf(e0, e1)
-                    if (clipR <= clipL) continue
-
-                    if (p <= 0.001f) {
-                        val save = c.save()
-                        c.clipRect(clipL, rowTop, clipR, rowBottom)
-                        paint.shader = null
-                        paint.clearShadowLayer()
-                        paint.color = unsung
-                        drawText(c, l)
-                        c.restoreToCount(save)
-                    } else if (p >= 0.999f) {
-                        // Graceful lingering halo decay over 360ms after word finishes singing
-                        val sinceEnd = (now - we).coerceAtLeast(0L)
-                        val linger = (1f - sinceEnd / 360f).coerceIn(0f, 1f)
-                        val save = c.save()
-                        c.translate(0f, -0.8f - 0.5f * linger)
-                        c.clipRect(clipL, rowTop, clipR, rowBottom)
-                        paint.shader = null
-                        if (dark) paint.setShadowLayer(6f + 4f * linger, 0f, 0f, Palette.withAlpha(glowBase, 0.18f + 0.20f * linger))
-                        else paint.clearShadowLayer()
-                        paint.color = lit
-                        drawText(c, l)
-                        paint.clearShadowLayer()
-                        c.restoreToCount(save)
-                    } else {
-                        val sustained = LyricsEngine.isWordSustaining(now, ws, we, syls)
-                        val smoothP = p * p * (3f - 2f * p)
-                        val wave = if (sustained) sin(breathSec * 4.2).toFloat() else 0f
-                        val baseArc = -3.4f * sin(min(1f, smoothP * 1.04f) * PI.toFloat() * 0.78f)
-                        val restLift = -0.8f * smoothP
-                        val holdLift = if (sustained) -(1.4f + 0.65f * wave) else 0f
-                        val liftY = baseArc + restLift + holdLift
-
-                        val popDelta = if (sustained) (0.040f + 0.011f * wave) else (0.028f * sin(smoothP * PI.toFloat()))
-                        val popScale = 1f + popDelta
-
-                        val glowAlpha = if (dark) {
-                            if (sustained) 0.58f + 0.14f * wave else 0.28f + 0.36f * sin(smoothP * PI.toFloat())
-                        } else {
-                            if (sustained) 0.32f + 0.06f * wave else 0.22f * sin(smoothP * PI.toFloat())
-                        }
-                        val glowRadius = if (sustained) 15f else 11f
-
-                        // Wide liquid Apple Music feather sweep across the word in its natural script direction
-                        val lx0 = box[4 * j] - padL
-                        val lx1 = box[4 * j + 2] - padL
-                        val w = (lx1 - lx0).coerceAtLeast(4f)
-                        val feather = maxOf(w * 0.38f, 22f)
-                        if (rtl[j]) {
-                            val head = lx1 - p * (w + feather)
-                            val tail = head + feather
-                            sweepMatrix.setScale(-feather, 1f)
-                            sweepMatrix.postTranslate(tail, 0f)
-                        } else {
-                            val head = lx0 + p * (w + feather)
-                            val tail = head - feather
-                            sweepMatrix.setScale(feather, 1f)
-                            sweepMatrix.postTranslate(tail, 0f)
-                        }
-                        shader.setLocalMatrix(sweepMatrix)
-
-                        val cx = (box[4 * j] + box[4 * j + 2]) * 0.5f
-                        val cy = (rowTop + rowBottom) * 0.5f
-                        val save = c.save()
-                        c.translate(0f, liftY)
-                        c.scale(popScale, popScale, cx, cy)
-                        c.clipRect(clipL, rowTop, clipR, rowBottom)
-                        paint.color = lit
-                        paint.shader = shader
-                        if (glowAlpha > 0.02f) paint.setShadowLayer(glowRadius, 0f, 0f, Palette.withAlpha(glowBase, glowAlpha))
-                        else paint.clearShadowLayer()
-                        drawText(c, l)
-                        paint.shader = null
-                        paint.clearShadowLayer()
-                        c.restoreToCount(save)
-                    }
+        /** The word being sung, or one that has been and still rises. The canvas is moved to where the light's edge begins, and the word back: so the edge itself stays as it was made. */
+        private fun drawMoving(c: Canvas, l: android.text.Layout, w: WordLight, j: Int, ms: Double, ink: Int, dim: Float) {
+            val p = w.lit(j, ms)
+            val swell = w.swell(j, ms)
+            val way = p * (wide(j) + owner.soft) - owner.soft
+            val x = if (rtl[j]) box[4 * j + 2] - way else box[4 * j] + way
+            val save = c.save()
+            c.translate(0f, -LIFT_PX * w.lift(j, ms))
+            if (swell > 0f) {
+                // (in steps: the letters of a size are made once, not in every frame)
+                val s = 1f + SWELL * (swell * SWELL_STEPS).roundToInt() / SWELL_STEPS
+                c.scale(s, s, (box[4 * j] + box[4 * j + 2]) * 0.5f, base[row[j]] - textSize * 0.3f)
+                val glow = glows.getOrNull(j)
+                if (glow != null) {
+                    val top = base[row[j]] - textSize * GLOW_BASE - 2f * GLOW_ROOM
+                    val left = box[4 * j] - 2f * GLOW_ROOM
+                    TMP_RECT.set(left, top, left + 2f * glow.width, top + 2f * glow.height)
+                    glowPaint.color = if (Palette.dark) Palette.withAlpha(Color.WHITE, 0.55f * swell) else Palette.withAlpha(owner.wordFill, 0.32f * swell)
+                    c.drawBitmap(glow, null, TMP_RECT, glowPaint)
                 }
             }
-            paint.shader = null
-            paint.clearShadowLayer()
-            paint.color = lit
+            c.translate(x, 0f)
+            if (!plainWord[j]) {
+                // (as a whole, from dim to bright: where its letters are only the layout knows)
+                paint.color = Palette.withAlpha(ink, dim + (1f - dim) * p)
+                drawRun(c, l, j, j, -x, 0f)
+            } else {
+                // (letters on a canvas that is straight stand on whole pixels, and would go up in three steps: a tilt nobody sees sets them free)
+                c.skew(0f, FREE)
+                paint.color = ink
+                if (p < 1f) paint.shader = if (rtl[j]) owner.edgeLeft else owner.edgeRight
+                drawRun(c, l, j, j, -x, 0f)
+                paint.shader = null
+                if (p < 1f && dim > UNSUNG + 0.004f) { // (the line is still coming, [wash])
+                    paint.color = Palette.withAlpha(ink, (dim - UNSUNG) / (1f - UNSUNG))
+                    drawRun(c, l, j, j, -x, 0f)
+                }
+            }
+            c.restoreToCount(save)
         }
 
         /**
@@ -1196,11 +1230,10 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
             val dir = if (owner.fromRight) -1f else 1f
 
             val active = activeLine
-            val now = owner.songNow() + LEAD_MS
-            val dur = maxOf(600L, interludeEndMs - interludeStartMs).toFloat()
-            val progress = if (active) ((now - interludeStartMs) / dur).coerceIn(0f, 1f) else 0f
+            val now = AnimationUtils.currentAnimationTimeMillis()
+            val progress = if (active) ((owner.clock.at(now) - dotsFrom) / maxOf(600L, dotsTo - dotsFrom)).toFloat().coerceIn(0f, 1f) else 0f
             val exitScale = if (active && progress > 0.92f) (1f - (progress - 0.92f) * 2.5f).coerceIn(0.45f, 1f) else 1f
-            val breathSec = SystemClock.uptimeMillis() / 1000.0
+            val breathSec = now / 1000.0
 
             for (slot in 0..2) {
                 val fill = if (active) (progress * 3f - slot).coerceIn(0f, 1f) else 0f
@@ -1230,7 +1263,7 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
     }
 
     /**
-     * The lines, each where it lies with none lit (the line being sung and those after it are moved by a transform, [paint]),
+     * The lines, each where it lies with none lit (the line being sung and those after it are moved by a transform, [place]),
      * and behind the one under the finger a press tint.
      */
     private inner class LineList(c: Context) : ViewGroup(c) {
@@ -1347,59 +1380,54 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
 
         /** Subtle upward float on the active line (px). */
         private const val ACTIVE_LIFT_PX = 4f
-        /** Apple Music spring-overshoot entry and smooth ease-out cascade curves. */
-        private val WAVE_ENTER: TimeInterpolator = PathInterpolator(0.22f, 1.06f, 0.36f, 1.0f)
+        /** A line's size goes with its glide ([Glide.CURVE], a little shorter), its brightness by itself. */
+        private val TURN: TimeInterpolator = PathInterpolator(0.24f, 0.92f, 0.28f, 1f)
+        private val FADE: TimeInterpolator = PathInterpolator(0.25f, 0.1f, 0.25f, 1f)
+        private val WASH = Ease(0.25f, 0.1f, 0.25f, 1f)
         private val WAVE_EXIT: TimeInterpolator = PathInterpolator(0.23f, 1.0f, 0.32f, 1.0f)
-        private val WAVE_CASCADE: TimeInterpolator = PathInterpolator(0.20f, 0.96f, 0.32f, 1.0f)
-        private const val WAVE_ENTER_MS = 380L
-        private const val WAVE_EXIT_MS = 300L
-        private const val WAVE_CASCADE_MS = 420L
-        private const val WAVE_STAGGER_MS = 36L
+        private const val SIZE_MS = 620L
+        private const val FADE_MS = 420L
+        /** So many lines on or back the song goes from one to the other; further it was moved, and the lines come together. */
+        private const val NEAR_LINES = 4
+        /** More than so many heights of the list away is another part of the song: the lines come from [FROM_PX] away, and fade in. */
+        private const val FAR = 1.5f
+        private const val FROM_PX = 64f
+        /** A line that stays lit so long after its turn is a second voice: the lines below make room for it. */
+        private const val BOTH_MS = 300.0
         private const val WAVE_BUSY_MS = 180L
 
-        /** Lit a little before its time: the eye needs the light a little before the ear hears the word. */
-        const val LEAD_MS = 150L
         const val FOLLOW_AFTER_TOUCH_MS = 4000L
         const val LINES_PER_FRAME = 12
         const val IDLE_BUILD_MS = 1500L
         val worker = Executors.newSingleThreadExecutor()
 
-        /** The last line that has started, a moment early (before the first one: -1). */
-        fun lineAt(lines: List<Lyrics.Line>, ms: Long): Int {
-            val t = ms + LEAD_MS
-            var lo = 0
-            var hi = lines.size - 1
-            var i = -1
-            while (lo <= hi) {
-                val mid = (lo + hi) / 2
-                if (lines[mid].ms <= t) { i = mid; lo = mid + 1 } else hi = mid - 1
-            }
-            return i
-        }
-
-        private fun rowAt(rows: List<LyricsEngine.DisplayRow>, ms: Long): Int {
-            val t = ms + LEAD_MS
-            var lo = 0
-            var hi = rows.size - 1
-            var i = -1
-            while (lo <= hi) {
-                val mid = (lo + hi) / 2
-                if (rows[mid].ms <= t) { i = mid; lo = mid + 1 } else hi = mid - 1
-            }
-            return i
-        }
-
-        /** A word lights a little before it is heard, as a line is lit early ([LEAD_MS]), but less. */
-        const val WORD_LEAD_MS = 60L
-        /** Real word/syllable end cap (supports long sustained vocal notes up to 12 s). */
-        const val MAX_HELD_WORD_MS = 12_000L
-        /** Implicit word end cap when no explicit end time was provided before a long gap. */
-        const val MAX_IMPLICIT_WORD_MS = 3500L
+        /** What a word looks like: not yet sung, sung and at rest, or anything between. */
+        private const val DIM = 0
+        private const val LIT = 1
+        private const val MOVING = 2
+        /** So much a sung word stands higher (.055 of its size on the owner's site, whole pixels here). */
+        private const val LIFT_PX = 3f
+        /** A held note at its largest, reached in so many steps, and how far its glow goes. */
+        private const val SWELL = 0.045f
+        private const val SWELL_STEPS = 12f
+        private const val GLOW_PX = 12f
+        /** Room round a glow's picture, and where the letters stand in it (a part of their size). */
+        private const val GLOW_ROOM = 13
+        private const val GLOW_BASE = 1.05f
+        /** The brightness of a word not yet sung, and the light's soft edge (a part of the letters' size). */
+        private const val UNSUNG = 0.31f
+        private const val EDGE = 0.55f
+        private const val FREE = 0.0006f
+        /** The next line is made ready so long after a turn at the latest: when the lines have come to rest. */
+        private const val READY_MS = 800L
+        /** The translation under a line, of the line's own brightness. */
+        private const val TRANS_A = 0.74f
 
         val TMP_PATH = android.graphics.Path()
         val TMP_RECT = RectF()
         val NO_INTS = IntArray(0)
         val NO_FLOATS = FloatArray(0)
         val NO_BOOLS = BooleanArray(0)
+        private val NO_GLOWS = arrayOfNulls<Bitmap>(0)
     }
 }

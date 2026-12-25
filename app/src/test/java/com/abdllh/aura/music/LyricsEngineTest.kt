@@ -57,11 +57,11 @@ class LyricsEngineTest {
         assertEquals("na", syls[1].text)
 
         // Halfway through the held syllable "na" (11500ms): word 1 ("gonna") is still sweeping, word 2 ("fly") is at 0.0!
-        val pGonna = LyricsEngine.wordProgress(11500L, line.words!![1], 12400L, syls)
-        val pFly = LyricsEngine.wordProgress(11500L, line.words!![2], 13800L, line.syllables?.get(2))
+        val light = WordLight(line.words!!, line.ends, line.syllables)
+        val pGonna = light.lit(1, 11500.0)
         assertTrue("Expected gonna around 0.8 (got $pGonna)", pGonna in 0.72f..0.88f)
-        assertEquals(0f, pFly, 0.0001f)
-        assertTrue(LyricsEngine.isWordSustaining(11500L, line.words!![1], 12400L, syls))
+        assertEquals(0f, light.lit(2, 11500.0), 0.0001f)
+        assertTrue(light.held(1))
     }
 
     @Test fun lyricsPlusKeepsArabicWordsIntactForCursiveShaping() {
@@ -116,9 +116,10 @@ class LyricsEngineTest {
         assertEquals(15500L, lines[0].words!![1])
         assertEquals(16500L, lines[0].words!![2])
         assertEquals(3, lines[0].syllables!![0]!!.size)
-        // Held middle syllable "de" (1800ms) is sustaining at 13300ms while "tonight" has not started
-        assertTrue(LyricsEngine.isWordSustaining(13300L, 12000L, 15400L, lines[0].syllables!![0]))
-        assertEquals(0f, LyricsEngine.wordProgress(13300L, 15500L, 16500L, null), 0.0001f)
+        // "Chandelier" is held (3.4 s) and "tonight" has not started at 13300ms
+        val light = WordLight(lines[0].words!!, lines[0].ends, lines[0].syllables)
+        assertTrue(light.held(0))
+        assertEquals(0f, light.lit(1, 13300.0), 0.0001f)
     }
 
     @Test fun lineOnlyLrcHasNoFakeWordTimingsAndEnhancedLrcWorks() {

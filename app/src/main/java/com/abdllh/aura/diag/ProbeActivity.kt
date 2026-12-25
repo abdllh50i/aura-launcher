@@ -19,6 +19,8 @@ import android.widget.FrameLayout
 import android.widget.LinearLayout
 import com.abdllh.aura.BuildConfig
 import com.abdllh.aura.R
+import com.abdllh.aura.music.Lyrics
+import com.abdllh.aura.music.LyricsView
 import com.abdllh.aura.nav.offline.TileServer
 import com.abdllh.aura.system.Animations
 import com.abdllh.aura.system.LocalAdb
@@ -379,10 +381,11 @@ class ProbeActivity : Activity() {
         val v = ui { motionView(name).also { root.addView(it, root.indexOfChild(strip)) } }
         pause(300L)
         val cpu = CpuSnap.take()
+        val ms = if (name == "ui.lyrics") LYRICS_MS else MOTION_MS
         log.begin()
-        val until = SystemClock.elapsedRealtime() + MOTION_MS
-        ui { play(name, v, until, 0) }
-        pause(MOTION_MS)
+        val until = SystemClock.elapsedRealtime() + ms
+        ui { if (v is LyricsView) sing(v, SystemClock.uptimeMillis(), until) else play(name, v, until, 0) }
+        pause(ms)
         o.put("hwui", log.end())
         cpu.since(o)
         ui { v.animate().cancel(); root.removeView(v) }
@@ -390,8 +393,36 @@ class ProbeActivity : Activity() {
         return o
     }
 
+    /** The lyrics as beside a song, word by word: a player that says every quarter of a second where it is, up to 60 ms wrong. */
+    private fun sing(v: LyricsView, from: Long, until: Long, round: Int = 0) {
+        if (SystemClock.elapsedRealtime() >= until || stop != null) return
+        val ms = SystemClock.uptimeMillis() - from + if (round % 3 == 1) 60 else if (round % 3 == 2) -45 else 0
+        v.at(ms.coerceAtLeast(0L), true, reading = round > 0)
+        v.postDelayed({ sing(v, from, until, round + 1) }, minOf(250L, v.msToNext()).coerceAtLeast(16L))
+    }
+
+    /** Lines that say nothing (they count), with everything that can move in them: quick words, held ones, a line that follows at once, two rows, two voices. */
+    private fun counted(): Lyrics.Result {
+        val lines = ArrayList<Lyrics.Line>()
+        var t = 600L
+        for (k in 0 until 9) {
+            val words = COUNT.drop(k % 4).take(if (k % 4 == 2) 9 else 4)
+            val each = if (words.size > 4) 150L else 260L
+            val at = LongArray(words.size + 1) { t + it * each }
+            if (k % 2 == 1) at[words.size] += 1100L
+            lines.add(Lyrics.Line(t, words.joinToString(" "), at, endMs = at[words.size]))
+            t = at[words.size] - if (k % 4 == 1) 500L else 0L
+        }
+        return Lyrics.Result(true, lines)
+    }
+
     /** What moves in test [name], added above the map, invisible until it plays. */
     private fun motionView(name: String): View = when (name) {
+        "ui.lyrics" -> LyricsView(this).apply {
+            setBackgroundColor(Palette.withAlpha(Palette.bg, 0.72f))
+            layoutParams = flp(584, LyricsView.HEIGHT, Gravity.TOP or Gravity.END).apply { topMargin = LyricsView.TOP }
+            show(counted())
+        }
         "ui.crossfade" -> object : View(this) {
             override fun hasOverlappingRendering() = false // (one flat fill: no layer asked for, none needed)
         }.apply {
@@ -465,6 +496,8 @@ class ProbeActivity : Activity() {
     private companion object {
         const val TAG = "AuraDiag"
         const val MOTION_MS = 3000L
+        const val LYRICS_MS = 8000L
+        val COUNT = "واحد اثنين ثلاثة أربعة خمسة ستة سبعة ثمانية تسعة عشرة أحد عشر".split(" ")
         val BIG_TEXT = arrayOf("عمري يسمعك", "الدمام ١٨ كم", "لفّ يمين بعد قليل", "الخبر الكورنيش", "طريق الملك فهد", "خلصت الأغنية")
     }
 }

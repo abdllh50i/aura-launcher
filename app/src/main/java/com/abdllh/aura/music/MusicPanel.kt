@@ -570,9 +570,11 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
             val playing = nowPlaying()
             // (the lyrics' time: the song's, with the owner's correction of a Bluetooth song's timing, or the sound's delay)
             var lyricAt = at + lyricsShift
-            if (SystemClock.uptimeMillis() < tapLitUntil) lyricAt = maxOf(lyricAt, tapLitMs)
+            // (a line tapped to go to stays lit, its light waiting, until the sound has come to it)
+            val waits = SystemClock.uptimeMillis() < tapLitUntil && lyricAt < tapLitMs
+            if (waits) lyricAt = tapLitMs
             val unknown = positionUnknown
-            lyrics { it.needSync = unknown; it.at(lyricAt, playing) }
+            lyrics { it.needSync = unknown; it.at(lyricAt, playing && !waits, reading = true) }
             // (each side is told: the one out of sight draws nothing for it, and is right the moment it is shown)
             when (src) {
                 // YouTube's app tells its song's length and where it is (the real position)
@@ -597,7 +599,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
                 }
             }
             // the lyrics follow the song closely: the next tick comes when the next line is due, not up to a tick late
-            val next = if (playing) lyricsView.msToNext(lyricAt) else Long.MAX_VALUE
+            val next = if (playing && !waits) minOf(lyricsView.msToNext(), lyricsBig.msToNext()) else Long.MAX_VALUE
             root.postDelayed(this, minOf(TICK_MS, next).coerceAtLeast(16L))
         }
     }
@@ -1021,7 +1023,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
                 if (!BtMusic.playing) BtMusic.control(BtMusic.PLAY)
                 tapLitMs = l.ms
                 tapLitUntil = SystemClock.uptimeMillis() + BtMusic.effectiveDelayMs + TAP_LIT_SLACK_MS
-                lyrics { it.needSync = false; it.at(l.ms) }
+                lyrics { it.needSync = false; it.at(l.ms, playing = false) }
                 return
             }
             // Single-tap per-song timing lock for Naghm over Bluetooth:
@@ -1461,13 +1463,13 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
     private fun autoShow(s: LyricSong, r: Lyrics.Result, ms: Long, dAtStart: Long) {
         if (!stillShows(s, r)) return
         quiet = Quiet(s.key, ms, dAtStart)
-        lyrics { it.at(positionNow() + lyricsShift) }
+        lyrics { it.at(positionNow() + lyricsShift, reading = true) }
         moreSheet?.takeIf { it.isOpen }?.refresh()
     }
 
     /** The Bluetooth delay was just set by ear ([BtCalibration]): the lines go with it at once, and he is told. */
     private fun delayLearned(ch: BtCalibration.Applied) {
-        lyrics { it.at(positionNow() + lyricsShift) }
+        lyrics { it.at(positionNow() + lyricsShift, reading = true) }
         if (!isGone) causeText(BtCalibration.Cause.DELAY, ch.toMs, 0L)?.let { Snack.show(this, it, aboveDp = snackAbove) }
     }
 
@@ -1528,7 +1530,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
             SyncOrigin.keep(this, s.title, s.artist, SyncOrigin.Origin(SyncOrigin.Kind.AUTO, lyricsOffset, confirms, now,
                 if (lyricsOffset == 0L) SyncOrigin.BTD_FOLLOW else lyricsBtD, foundD))
             if (known && (lyricsOffset == 0L || lyricsBtD == SyncOrigin.BTD_FOLLOW)) tellNaghm(s, lyricsOffset)
-            lyrics { it.at(positionNow() + lyricsShift) }
+            lyrics { it.at(positionNow() + lyricsShift, reading = true) }
             moreSheet?.takeIf { it.isOpen }?.refresh()
         }
         OnDeviceAudioSync.noteCause(s.key, v.cause, dAtStart, dNow, known, next)
