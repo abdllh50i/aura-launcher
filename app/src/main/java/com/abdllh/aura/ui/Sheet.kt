@@ -390,7 +390,8 @@ open class Sheet(ctx: Context, fullHeight: Boolean = false, private val side: Bo
 
     private companion object {
         const val SIDE_W = 440
-        const val SIDE_MAX_H = 456
+        /** Down to the foot of Home's cards, y 508: nothing of them looks out from under it. */
+        const val SIDE_MAX_H = 460
         const val SIDE_X = 16
         const val SIDE_IN = -32f
         const val SIDE_OUT = -24f

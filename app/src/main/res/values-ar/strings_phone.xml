@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The Phone screen: the pad, the names of the linked phone and its calls -->
+    <string name="phone_enter">أدخل الرقم</string>
+    <string name="phone_delete">امسح</string>
+    <string name="phone_call">اتصل</string>
+    <string name="phone_tones">الأرقام تروح للمكالمة</string>
+    <string name="phone_names">الأسماء</string>
+    <string name="phone_missed">الفائتة</string>
+    <string name="phone_received">الواردة</string>
+    <string name="phone_dialled">الصادرة</string>
+    <string name="phone_hidden">رقم مخفي</string>
+    <string name="phone_refresh">جيب الأسماء من الجوال مرة ثانية</string>
+    <string name="phone_refreshed">تحدّثت الأسماء</string>
+    <string name="phone_refresh_none">ما وصل شي من الجوال</string>
+    <string name="phone_loading">جاري جلب الأسماء من الجوال</string>
+    <string name="phone_loading_calls">جاري جلب المكالمات من الجوال</string>
+    <string name="phone_came">وصل %1$s</string>
+    <string name="phone_none">ما فيه جوال متصل بالبلوتوث</string>
+    <string name="phone_none_how">وصّل الآيفون من إعدادات البلوتوث فيه، أو اربطه من هنا</string>
+    <string name="phone_pair">اربط الجوال</string>
+    <string name="phone_nothing">ما وصلت الأسماء من الجوال</string>
+    <string name="phone_nothing_how">في الآيفون: الإعدادات، بلوتوث، زر المعلومات جنب السيارة، ثم فعّل «مزامنة جهات الاتصال»</string>
+    <string name="phone_nothing_calls">ما وصلت المكالمات من الجوال</string>
+    <string name="phone_no_match">ما فيه اسم بهذا الرقم</string>
+    <string name="phone_no_missed">ما فيه مكالمات فائتة</string>
+    <string name="phone_no_received">ما فيه مكالمات واردة</string>
+    <string name="phone_no_dialled">ما فيه مكالمات صادرة</string>
+    <string name="phone_in_call">عندك مكالمة شغالة</string>
+    <string name="phone_no_call">ما قدرت أتصل</string>
+    <string name="phone_stock">تطبيق الهاتف</string>
+</resources>

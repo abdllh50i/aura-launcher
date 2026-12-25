@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="car_turn_wait">لحظة، أجهز دوران السيارة (%1$s٪)</string>
+    <string name="car_turn_wait">لحظة، أجهز دوران السيارة (\u2066%1$s%%\u2069)</string>
     <string name="car_turn_failed">ما قدرت أجهز دوران السيارة</string>
     <!-- ما يقوله نظام السيارة: الأبواب والكفرات -->
     <string name="car_title">سيارتي</string>
     <string name="car_all_fine">كل شي تمام</string>
+    <string name="car_fuel_little">البنزين قليل</string>
+    <string name="car_service_near">الصيانة قربت</string>
     <string name="car_all_shut">الأبواب مقفلة</string>
     <string name="car_door_fl">باب السائق</string>
     <string name="car_door_fr">باب الراكب</string>
@@ -39,7 +41,7 @@
     <string name="car_today_time">وقت السواقة</string>
     <string name="car_minutes">د</string>
     <string name="car_hours">س</string>
-    <string name="car_fuel_low">البنزين %1$s٪، شوف أقرب محطة</string>
+    <string name="car_fuel_low">البنزين \u2066%1$s%%\u2069، شوف أقرب محطة</string>
     <string name="car_hint">اضغط السيارة تشوف حالتها</string>
     <string name="car_no_tyres">ما وصل ضغط الكفرات من السيارة</string>
     <string name="car_nothing_yet">تظهر هنا الأبواب وضغط الكفرات أول ما ترسلها السيارة</string>

@@ -164,9 +164,10 @@ internal class BrowseCards(panel: MapsPanel) : MapsPart(panel) {
             notKept = if (i.getBoolean(MapsActivity.EXTRA_KEEP, true)) null else pos
             select(Place(i.getString(MapsActivity.EXTRA_NAME).orEmpty(), i.getString(MapsActivity.EXTRA_DETAIL).orEmpty(), pos))
         }
-        if (i?.getBoolean("search", false) == true) openSearch()
-        // a search asked for by name (the assistant's "where is the nearest petrol station", and the emulator's tests)
-        i?.getString("q")?.takeIf { it.isNotBlank() }?.let { q ->
+        // a search asked for by name (the assistant's "where is the nearest petrol station", the car's low fuel, and the emulator's tests): what it finds, and no keyboard over it
+        val q = i?.getString("q")?.takeIf { it.isNotBlank() }
+        if (q == null) { if (i?.getBoolean("search", false) == true) openSearch() }
+        else {
             openSearch(keyboard = false)
             input.setText(q)
             input.setSelection(q.length)

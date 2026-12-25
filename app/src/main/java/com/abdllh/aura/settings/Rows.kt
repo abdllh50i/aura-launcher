@@ -191,14 +191,15 @@ fun Context.block(icon: Int?, title: CharSequence?, subtitle: CharSequence?, bod
 
 /**
  * A row with its control at the far end, inline with the label: the theme's choices, the map's view. [controlW]: its width, 440 in
- * Settings (section 6.6), 400 beside the column on a trip.
+ * Settings (section 6.6), 400 beside the column on a trip. [under]: a label under its name, which says what it stands at.
  */
-fun Context.controlRow(title: CharSequence, control: View, controlW: Int = 440): SettingRow = SettingRow(this, INSET).apply {
+fun Context.controlRow(title: CharSequence, control: View, controlW: Int = 440, under: AText? = null): SettingRow = SettingRow(this, INSET).apply {
     orientation = LinearLayout.HORIZONTAL
     gravity = Gravity.CENTER_VERTICAL
     minimumHeight = ROW_MIN
     setPaddingRelative(INSET, 0, INSET, 0)
-    addView(label(Type.rowLabel, { Palette.ink }).apply { text = title }, lp(0, Type.rowLabel.viewH, 1f))
+    if (under == null) addView(label(Type.rowLabel, { Palette.ink }).apply { text = title }, lp(0, Type.rowLabel.viewH, 1f))
+    else addView(titles(title, null).apply { addView(under, lp(MATCH, WRAP).apply { topMargin = -2; bottomMargin = -2 }) }, lp(0, WRAP, 1f))
     addView(control, lp(controlW, WRAP).apply { marginStart = GAP })
 }
 

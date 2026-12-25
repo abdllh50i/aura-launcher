@@ -51,6 +51,7 @@ internal class CarCard(ctx: Context, private val say: (Int) -> Unit, onClose: ()
     private val note: AText = ctx.label(Type.rowHint, { Palette.ink2 }, lines = 2, gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP)
     private var weight = 0
     private var bare = false
+    private var little = false // (the fuel, as the chip under the date says it)
     private var shown = List(4) { CarNews.Wheel.NONE }
 
     /** Every touch on it: Home counts from the last one before it puts its map back in a drive. */
@@ -111,6 +112,9 @@ internal class CarCard(ctx: Context, private val say: (Int) -> Unit, onClose: ()
         shown = CarNews.wheels(CarLink.tyres)
         val open = CarNews.open(context, bits ?: 0)
         val worst = CarNews.worst(shown)
+        val left = CarNews.fuel(CarLink.fuel)
+        val km = CarNews.service(CarLink.serviceKm)
+        little = CarNews.lowFuel(left, Prefs.carFuelSeen, little) != null
         weight = when {
             open != null -> if (DriveState.moving) 2 else 1
             worst != null -> if (shown[worst] == CarNews.Wheel.EMPTY) 2 else 1
@@ -119,21 +123,21 @@ internal class CarCard(ctx: Context, private val say: (Int) -> Unit, onClose: ()
         title.fit(when {
             open != null -> open
             worst != null -> CarNews.wheel(context, worst, shown[worst])
+            little -> context.getString(R.string.car_fuel_little)
+            km != null && km <= SERVICE_NEAR -> context.getString(R.string.car_service_near)
             bits != null && CarLink.tyres != null -> context.getString(R.string.car_all_fine)
             bits != null -> context.getString(R.string.car_all_shut)
             else -> context.getString(R.string.car_title)
         }, TITLE, TITLE_W, 19f)
         title.setTextColor(titleInk())
         val volts = CarNews.volts(CarLink.volts)
-        val left = CarNews.fuel(CarLink.fuel)
-        val km = CarNews.service(CarLink.serviceKm)
         battery.show(volts?.let { "%.1f".format(java.util.Locale.ENGLISH, it) }, R.string.car_volts, false)
-        fuel.show(left?.let { "$it" }, 0, left != null && left <= CarNews.FUEL_LOW)
+        fuel.show(left?.let { "$it" }, 0, little || left != null && left <= CarNews.FUEL_LOW)
         service.show(km?.let { "%,d".format(java.util.Locale.ENGLISH, it) }, R.string.car_km, km != null && km <= SERVICE_NEAR)
         val day = CarDay.now()
         val room = 3 - listOf(volts, left, km).count { it != null }
         today.show(day?.takeIf { room > 0 }?.let { DayDrive.km(it.km) }, R.string.car_km, false)
-        val m = day?.minutes ?: 0
+        val m = maxOf(1, day?.minutes ?: 0) // (three hundred metres are not no time at all)
         hours.show(if (day == null || room < 2) null else if (m < 60) "$m" else DayDrive.hours(m), if (m < 60) R.string.car_minutes else R.string.car_hours, false)
         val any = volts != null || left != null || km != null || day != null
         row.visibility = if (any) VISIBLE else INVISIBLE

@@ -5,6 +5,8 @@
     <!-- What the car says: its doors and tyres -->
     <string name="car_title">My car</string>
     <string name="car_all_fine">All good</string>
+    <string name="car_fuel_little">Fuel is low</string>
+    <string name="car_service_near">Service is due soon</string>
     <string name="car_all_shut">All doors closed</string>
     <string name="car_door_fl">Driver\'s door</string>
     <string name="car_door_fr">Passenger door</string>

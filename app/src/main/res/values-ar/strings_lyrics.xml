@@ -19,6 +19,6 @@
     <string name="lyr_srv_unreachable">ما فيه رد. الخادم شغّال والكمبيوتر مفتوح؟ والعنوان صحيح؟</string>
     <string name="lyr_srv_cleartext">استخدم عنوان دومينك اللي يبدأ بـ ⁨https⁩: الجهاز ما يرسل ⁨http⁩ العادي لأجهزة ثانية</string>
     <string name="lyr_srv_no_address">اكتب عنوان الخادم أول</string>
-    <string name="lyr_srv_listen">توقيت الكلمات بالاستماع</string>
+    <string name="lyr_srv_listen">خادمك يوقّت الكلمات</string>
     <string name="lyr_srv_listen_needs">اضبط عنوان الخادم ومفتاحه أول</string>
 </resources>

@@ -13,9 +13,9 @@
     <string name="amri_nearby_map">أبشر، أقرب %1$s على الخريطة</string>
     <string name="amri_nearby_none">ما لقيت %1$s قريب</string>
     <string name="amri_search_place">أدوّر على %1$s في الخريطة</string>
-    <string name="amri_brighter">رفعت الإضاءة: %1$d٪</string>
-    <string name="amri_dimmer">خففت الإضاءة: %1$d٪</string>
-    <string name="amri_brightness_now">الإضاءة %1$d٪</string>
+    <string name="amri_brighter">رفعت الإضاءة: \u2066%1$d%%\u2069</string>
+    <string name="amri_dimmer">خففت الإضاءة: \u2066%1$d%%\u2069</string>
+    <string name="amri_brightness_now">الإضاءة \u2066%1$d%%\u2069</string>
     <string name="amri_brightness_permission">اسمح لـ ⁨AMRI⁩ يعدّل إعدادات النظام، واطلبها مرة ثانية</string>
     <string name="amri_open_app">أبشر، أفتح %1$s</string>
     <string name="amri_app_missing">ما لقيت تطبيق اسمه %1$s</string>

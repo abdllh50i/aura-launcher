@@ -202,7 +202,7 @@ abstract class TypeRoles {
     @JvmField val stripLimit = Type.Role("stripLimit", 18, 600, 34, 18, 600)
     @JvmField val msgFrom = Type.Role("msgFrom", 24, 400, 32, 24, 400)
     @JvmField val sourceSub = Type.Role("sourceSub", 24, 400, 30, 24, 400)
-    @JvmField val controlLabel = Type.Role("controlLabel", 24, 400, 30, 22, 400)
+    @JvmField val controlLabel = Type.Role("controlLabel", 22, 400, 30, 22, 400)
     @JvmField val dialKey = Type.Role("dialKey", 36, 500, 44, 36, 500)
     @JvmField val dialSub = Type.Role("dialSub", 20, 400, 24, 20, 400)
     @JvmField val dialField = Type.Role("dialField", 34, 500, 44, 32, 500)

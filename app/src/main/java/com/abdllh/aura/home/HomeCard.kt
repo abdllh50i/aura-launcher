@@ -125,6 +125,9 @@ internal class HomeCard(private val shell: HomeActivity, private val host: HomeH
         speedFace.addView(overPlate, at(0, 0, PILL_W, 52))
         speedFace.addView(speedSign, at(4, 4, HOME_LIMIT.px, HOME_LIMIT.px))
         speedFace.addView(speedNumber, SPEED_ROLE.box(56, 2, 280))
+        // (a card keeps the touches on it, so each of these opens Maps itself, as the map round it does)
+        speedFace.setOnClickListener { openMaps(false) }
+        pressable(speedFace, PressGesture.SURFACE)
         addView(speedFace, Surface.PILL.at(PILL_X, PILL_Y, PILL_W, 52))
 
         // the trip's two pills, the tile at the reading edge and End on the driver's side as the mockup has them
@@ -137,6 +140,8 @@ internal class HomeCard(private val shell: HomeActivity, private val host: HomeH
         turnPill.addView(turnText, Type.chipPrayer.box(if (ar) 8 else 66, 16, 274))
         turnPill.setOnClickListener { openMaps(false) }
         pressable(turnPill, PressGesture.SURFACE)
+        etaPill.setOnClickListener { openMaps(false) }
+        pressable(etaPill, PressGesture.SURFACE)
         etaPill.addView(end, at(3, 3, 100, 58))
         etaPill.addView(etaText, Type.chipPrayer.box(111, 16, 226))
         // End: the 100 x 58 plate has a hit of 122 x 80, which runs past the pill's edges

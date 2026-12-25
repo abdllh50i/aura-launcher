@@ -527,6 +527,8 @@ object ScreenCheck {
         r.put("o_maps", part { mapsNow(app) })
         // the lyrics' timing by listening (beta 11): the last sessions' numbers (no song name, no sound)
         r.put("p_autosync", part { com.abdllh.aura.music.OnDeviceAudioSync.report(app) })
+        // the Phone screen's way to the names and the calls (beta 17): how many came and how long it took (no name, no number)
+        r.put("q_phone", part { com.abdllh.aura.phone.PhoneBook.report() })
         val trip = TripRecorder.recorded(app)
         if (trip.length() > 0) r.put("trip", trip)
         write(app, r)

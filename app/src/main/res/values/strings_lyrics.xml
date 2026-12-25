@@ -20,6 +20,6 @@
     <string name="lyr_srv_unreachable">No answer. Is the server running and the PC on? Is the address right?</string>
     <string name="lyr_srv_cleartext">Use your domain\'s https address: the unit does not send plain http to other devices</string>
     <string name="lyr_srv_no_address">Type the server\'s address first</string>
-    <string name="lyr_srv_listen">Sync lyrics by listening</string>
+    <string name="lyr_srv_listen">Your server times lyrics</string>
     <string name="lyr_srv_listen_needs">Set the server\'s address and key first</string>
 </resources>

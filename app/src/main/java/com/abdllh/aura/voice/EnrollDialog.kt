@@ -75,7 +75,7 @@ internal object EnrollDialog {
                 if (on && !filled[i]) { v.scaleX = 0.6f; v.scaleY = 0.6f; v.anim(Motion.MEDIUM, Motion.EMPHASIZED).scaleX(1f).scaleY(1f).start() }
                 filled[i] = on
             }
-            prompt.text = act.getString(R.string.amri_enroll_say, words.size + 1, samples)
+            prompt.text = String.format(java.util.Locale.ROOT, act.getString(R.string.amri_enroll_say), words.size + 1, samples) // (Western digits, as everywhere)
         }
         paint()
 

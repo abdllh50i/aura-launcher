@@ -24,11 +24,15 @@ import com.abdllh.aura.system.WifiOnStart
 import com.abdllh.aura.ui.ABtn
 import com.abdllh.aura.ui.AuraSlider
 import com.abdllh.aura.ui.Confirm
+import com.abdllh.aura.ui.IconButton
 import com.abdllh.aura.ui.Palette
 import com.abdllh.aura.ui.Segmented
 import com.abdllh.aura.ui.Snack
 import com.abdllh.aura.ui.Theme
+import com.abdllh.aura.ui.Tones
+import com.abdllh.aura.ui.Type
 import com.abdllh.aura.ui.iconView
+import com.abdllh.aura.ui.label
 import com.abdllh.aura.update.UpdateManager
 import com.abdllh.aura.util.Fmt
 import com.abdllh.aura.util.Prefs
@@ -161,21 +165,31 @@ class MusicPage(private val act: SettingsPanel) : Page(R.string.st_music, R.draw
 
     override fun build(ctx: Context): View {
         val btDelay = com.abdllh.aura.music.BtMusic
+        // (its value goes with the finger, and Reset is there while there is something to reset)
+        val delayNow = ctx.label(Type.rowHint, { Palette.ink2 })
+        val delayReset = IconButton(ctx, R.drawable.ic_refresh, 24, 52, 60, token = { Palette.ink2 }).apply { contentDescription = ctx.getString(R.string.music_timing_reset_btn) }
+        fun tellDelay() {
+            val word = when {
+                !btDelay.delaySet -> R.string.st_bt_delay_auto
+                // (beta 13: heard by the unit, from the songs whose lyrics are known to be right)
+                btDelay.delaySource == btDelay.SRC_EAR -> R.string.st_bt_delay_by_ear
+                else -> R.string.st_bt_delay_manual
+            }
+            delayNow.text = ctx.getString(word, com.abdllh.aura.music.MusicActivity.delaySeconds(btDelay.effectiveDelayMs))
+            delayReset.visibility = if (btDelay.delaySet) View.VISIBLE else View.INVISIBLE
+        }
         val delaySlider = AuraSlider(ctx).apply {
             max = (btDelay.DELAY_MAX_MS / btDelay.DELAY_STEP_MS).toInt()
             setProgress((btDelay.effectiveDelayMs / btDelay.DELAY_STEP_MS).toInt(), false)
-            onChange = { v, user ->
-                if (user) btDelay.setDelayByOwner(v * btDelay.DELAY_STEP_MS)
-            }
+            onChange = { v, user -> if (user) { btDelay.setDelayByOwner(v * btDelay.DELAY_STEP_MS); tellDelay() } }
         }
-        val delaySub = if (btDelay.delaySet && btDelay.delaySource == btDelay.SRC_EAR) {
-            // (beta 13: heard by the unit, from the songs whose lyrics are known to be right)
-            ctx.getString(R.string.st_bt_delay_by_ear, com.abdllh.aura.music.MusicActivity.delaySeconds(btDelay.delayMs))
-        } else if (btDelay.delaySet) {
-            ctx.getString(R.string.st_bt_delay_manual, com.abdllh.aura.music.MusicActivity.delaySeconds(btDelay.delayMs))
-        } else {
-            ctx.getString(R.string.st_bt_delay_auto, com.abdllh.aura.music.MusicActivity.delaySeconds(btDelay.effectiveDelayMs))
+        delayReset.setOnClickListener {
+            Tones.tick(ctx)
+            btDelay.clearDelay()
+            delaySlider.setProgress((btDelay.effectiveDelayMs / btDelay.DELAY_STEP_MS).toInt(), true)
+            tellDelay()
         }
+        tellDelay()
         return ctx.rows(
             // (shown on only where it can work: without the microphone's permission it hears nothing)
             ctx.switchRow(null, ctx.getString(R.string.lyr_srv_listen), ctx.getString(R.string.st_lyrics_listen_sub), LyricsServer.listen && Amri.hasMicPermission(ctx)) { on ->
@@ -187,16 +201,16 @@ class MusicPage(private val act: SettingsPanel) : Page(R.string.st_music, R.draw
             },
             // (the word being sung lights on the lyrics' lit line; off: whole lines)
             ctx.switchRow(null, ctx.getString(R.string.kar_words), null, com.abdllh.aura.music.Words.on) { on -> com.abdllh.aura.music.Words.on = on },
-            ctx.controlRow(ctx.getString(R.string.st_bt_delay) + " · " + delaySub, delaySlider, act.controlW),
-            if (!btDelay.delaySet) null else ctx.settingRow(null, ctx.getString(R.string.st_bt_delay), null, ABtn(ctx).apply {
-                kind = ABtn.Kind.TONAL
-                setText(R.string.music_timing_reset_btn)
-                setOnClickListener { btDelay.clearDelay(); act.rebuild() }
-            }),
+            ctx.controlRow(ctx.getString(R.string.st_bt_delay), ctx.sliderControl(delaySlider, end = delayReset), DELAY_W, delayNow),
             ctx.settingRow(null, ctx.getString(R.string.lyr_srv_title), null, ctx.valueChevron(ctx.getString(if (LyricsServer.configured) R.string.st_saved else R.string.st_not_set))) {
                 act.open(LyricsServerPage())
             }
         )
+    }
+
+    private companion object {
+        /** The slider's part of its row: its name is a long one, and it has its value under it. */
+        const val DELAY_W = 330
     }
 }
 

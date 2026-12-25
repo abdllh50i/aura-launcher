@@ -1,8 +1,6 @@
 package com.abdllh.aura.phone
 
 import android.content.Context
-import android.graphics.Canvas
-import android.graphics.Paint
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -11,13 +9,15 @@ import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import com.abdllh.aura.R
+import com.abdllh.aura.home.HomeActivity
+import com.abdllh.aura.home.Screens
+import com.abdllh.aura.system.Front
 import com.abdllh.aura.ui.ABtn
 import com.abdllh.aura.ui.AText
 import com.abdllh.aura.ui.Fonts
 import com.abdllh.aura.ui.Motion
 import com.abdllh.aura.ui.OverlayWindow
 import com.abdllh.aura.ui.Palette
-import com.abdllh.aura.ui.Recolours
 import com.abdllh.aura.ui.Surface
 import com.abdllh.aura.ui.SurfaceCard
 import com.abdllh.aura.ui.TallHit
@@ -37,7 +37,7 @@ import com.abdllh.aura.util.Prefs
  * A phone call on screen, over everything (SPEC.md sections 5 and 6.5): a banner at x 392..1008, y 48, beside the driver's column. While it rings, Answer at x 405 and Decline at x 551; in a call
  * Mute at x 405 and `قفل` at x 551, in the same places, so the red stays where it was and a double press on Answer can only reach Mute, which is not taken for 600 ms after the answer. 3 s after
  * answering the name goes and the banner shrinks to x 392..702, short of the car's line. No timer: a number that ticks every second is moving text. It shows what [Calls] knows and tells it what was
- * pressed; nothing else.
+ * pressed; nothing else. A call that goes on is shown by the Phone screen itself, in the same place ([CallHead]): no banner over it there, except while it rings.
  */
 internal object CallBanner {
     private val main = Handler(Looper.getMainLooper())
@@ -45,12 +45,17 @@ internal object CallBanner {
 
     fun init() {
         Calls.addListener { main.post { sync() } }
+        // (from the Phone screen to another one and back)
+        Front.addPanelListener { if (Calls.state != Calls.State.IDLE) main.post { sync() } }
+        Front.addOwnListener { if (Calls.state != Calls.State.IDLE) main.post { sync() } }
     }
 
     private fun sync() {
         val c = Calls.context ?: return
         val state = Calls.state
-        if (state == Calls.State.IDLE) { hide(); return }
+        if (state == Calls.State.IDLE || (onPhoneScreen() && (state == Calls.State.DIALING || state == Calls.State.TALKING))) { hide(); return }
+        // (the last word of a call the Phone screen has shown to its end)
+        if (state == Calls.State.ENDED && view == null) return
         if (!Settings.canDrawOverlays(c)) return
         var v = view
         // (a new call while the small one was going: it comes in whole)
@@ -65,6 +70,8 @@ internal object CallBanner {
         if (v.window.attached) { v.stay(); return }
         if (v.window.add()) v.enter() else view = null
     }
+
+    private fun onPhoneScreen() = Front.ownResumed && Front.panel == Screens.PHONE && HomeActivity.current?.root?.night?.isUp != true
 
     private fun hide() {
         val v = view ?: return
@@ -86,7 +93,7 @@ internal object CallBanner {
         private val stage = FrameLayout(c)
         private val narrow = SurfaceCard(c, Surface.OVERLAY)
         private val wide = SurfaceCard(c, Surface.OVERLAY)
-        private val avatar = Avatar(c)
+        private val avatar = CallFace(c)
         private val name: AText = c.label(Type.callName, { Palette.ink }, gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL)
         private val sub: AText = c.label(Type.callSub, { Palette.ink2 }, gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL)
         private val leftSlot = TallHit(c, BUTTON_Y, BUTTON_H)
@@ -109,7 +116,7 @@ internal object CallBanner {
         init {
             stage.addView(narrow, Surface.OVERLAY.at(ROOM, ROOM, NARROW_W, CARD_H))
             stage.addView(wide, Surface.OVERLAY.at(ROOM, ROOM, WIDE_W, CARD_H))
-            stage.addView(avatar, at(ROOM + 534, ROOM + 15, Avatar.SIZE, Avatar.SIZE))
+            stage.addView(avatar, at(ROOM + 534, ROOM + 15, CallFace.SIZE, CallFace.SIZE))
             stage.addView(name, Type.callName.box(ROOM + TEXT_END - TEXT_W, ROOM + 10, TEXT_W))
             stage.addView(sub, Type.callSub.box(ROOM + TEXT_END - TEXT_W, ROOM + 52, TEXT_W))
             leftSlot.addView(answer, at(0, BUTTON_Y, BUTTON_W, BUTTON_H))
@@ -151,14 +158,8 @@ internal object CallBanner {
         fun bind() {
             window.syncLook()
             val state = Calls.state
-            val who = Calls.name.trim()
-            val number = Calls.number.trim()
-            // (a number is read left to right, in Arabic too)
-            name.text = when {
-                who.isNotEmpty() -> who
-                number.isNotEmpty() -> "⁦$number⁩"
-                else -> name.context.getString(R.string.call_unknown)
-            }
+            name.text = Calls.title(name.context)
+            avatar.who = Calls.who
             sub.setText(when (state) {
                 Calls.State.RINGING -> if (Calls.answering) R.string.call_answering else R.string.call_sub_incoming
                 Calls.State.DIALING -> R.string.call_dialing
@@ -247,43 +248,6 @@ internal object CallBanner {
         fun stop() {
             stage.removeCallbacks(shrink)
             stage.animate().cancel()
-        }
-    }
-
-    /** The disc with the person, drawn once; the 2 px ring outside it while it rings and in a call's first seconds. No pulse on a moving car. */
-    private class Avatar(c: Context) : View(c), Recolours {
-        private val disc = Paint(Paint.ANTI_ALIAS_FLAG)
-        private val line = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2f }
-        private val glyph = c.getDrawable(R.drawable.ic_person)!!.mutate().apply { setBounds(16, 16, 52, 52) }
-
-        var ring = false
-            set(v) {
-                if (v == field) return
-                field = v
-                invalidate()
-            }
-
-        init { onLook() }
-
-        override fun onLook() {
-            disc.color = Palette.fill2
-            line.color = Palette.green
-            glyph.setTint(Palette.ink)
-            invalidate()
-        }
-
-        override fun hasOverlappingRendering() = false
-
-        override fun onDraw(c: Canvas) {
-            val m = SIZE / 2f
-            c.drawCircle(m, m, 32f, disc)
-            if (ring) c.drawCircle(m, m, 33f, line)
-            glyph.draw(c)
-        }
-
-        companion object {
-            /** The disc 64 and the ring outside it. */
-            const val SIZE = 68
         }
     }
 

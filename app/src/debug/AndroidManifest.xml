@@ -18,6 +18,10 @@
         <receiver
             android:name=".debug.MusicProbe"
             android:exported="true" />
+        <!-- A phone with invented names and calls for the Phone screen: am broadcast -n com.abdllh.aura/.debug.PhoneProbe (PhoneProbe.kt) -->
+        <receiver
+            android:name=".debug.PhoneProbe"
+            android:exported="true" />
         <!-- The system's own sound heard for a while (SysCaptureProbe.kt): am broadcast -n com.abdllh.aura/.debug.SysCaptureProbe -->
         <receiver
             android:name=".debug.SysCaptureProbe"

@@ -46,7 +46,7 @@
     <string name="st_pack_old_sub">تاخذ %1$s، وما عاد لها داعي</string>
     <string name="st_pack_old_btn">امسحها</string>
 
-    <string name="st_lyrics_listen_sub">يرسل صوت من مايك السيارة لخادمك</string>
+    <string name="st_lyrics_listen_sub">للكلمات اللي بدون توقيت: يوصله صوت الأغنية</string>
     <string name="st_saved">محفوظ</string>
     <string name="st_not_set">مو محدد</string>
     <string name="st_live_map">تحديث الخريطة أونلاين</string>

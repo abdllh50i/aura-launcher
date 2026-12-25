@@ -46,7 +46,7 @@
     <string name="st_pack_old_sub">It takes %1$s and is not needed any more</string>
     <string name="st_pack_old_btn">Remove it</string>
 
-    <string name="st_lyrics_listen_sub">Sends car microphone audio to your server</string>
+    <string name="st_lyrics_listen_sub">For lyrics without timing: it gets the song\'s sound</string>
     <string name="st_saved">Saved</string>
     <string name="st_not_set">Not set</string>
     <string name="st_live_map">Live updated map online</string>

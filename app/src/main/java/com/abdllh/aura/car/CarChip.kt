@@ -60,8 +60,8 @@ internal class CarChip(ctx: Context) : View(ctx), Recolours {
         isClickable = true
     }
 
-    /** What the car says now. [quiet]: its card is open and says it. */
-    fun sync(animate: Boolean, quiet: Boolean) {
+    /** What the car says now. [quiet]: its card is open and says it. [covered]: something else has its place for a moment. */
+    fun sync(animate: Boolean, quiet: Boolean, covered: Boolean) {
         val open = CarNews.open(context, CarLink.open ?: 0)
         val wheels = CarNews.wheels(CarLink.tyres)
         val worst = CarNews.worst(wheels)
@@ -86,7 +86,7 @@ internal class CarChip(ctx: Context) : View(ctx), Recolours {
                 invalidate()
             }
         }
-        val want = say != null && !quiet
+        val want = say != null && !quiet && !covered
         if (want == up) return
         up = want
         if (want) visibility = VISIBLE

@@ -15,11 +15,10 @@ import android.view.View
 import android.widget.FrameLayout
 import com.abdllh.aura.R
 import com.abdllh.aura.home.Actions
-import com.abdllh.aura.home.AppRepo
 import com.abdllh.aura.home.ControlsSheet
 import com.abdllh.aura.home.HomeActivity
+import com.abdllh.aura.home.HomeClock
 import com.abdllh.aura.home.HomePanel
-import com.abdllh.aura.home.Known
 import com.abdllh.aura.home.Screens
 import com.abdllh.aura.media.MediaMonitor
 import com.abdllh.aura.media.NowPlaying
@@ -41,6 +40,7 @@ import com.abdllh.aura.system.PrayerTimes
 import com.abdllh.aura.ui.Fonts
 import com.abdllh.aura.ui.Look
 import com.abdllh.aura.ui.Motion
+import com.abdllh.aura.ui.OverlayWindow
 import com.abdllh.aura.ui.Palette
 import com.abdllh.aura.ui.Recolours
 import com.abdllh.aura.ui.Snack
@@ -64,7 +64,7 @@ import kotlin.math.roundToInt
  */
 class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(shell), Recolours {
     internal val strip = Strip(shell, { openControls() }, { shell.root.night.show() })
-    internal val row = Row(shell) { open(it) }
+    internal val row = Row(shell) { open(it) }.apply { again = { it == Screens.HOME && HomePanel.current?.carUp == true } }
     internal val volume = VolumeCluster(shell)
     internal val voice = VoiceButton(shell) { voiceTap() }
     internal val songCard = SongCard(shell)
@@ -109,14 +109,23 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
     internal fun show(name: String, animate: Boolean) {
         panel = name
         row.mark(name, animate)
-        val showClock = name != Screens.HOME
-        strip.time.fade(showClock, animate)
-        fadePrayer(animate)
+        fadeClock(animate)
         refreshFaces(animate)
     }
 
-    /** The next prayer in the strip: not on Home, which has it by its clock, and not where the turn's one line has its place ([GuidePill]). */
-    private fun fadePrayer(animate: Boolean) = strip.prayer.fade(panel != Screens.HOME && !GuidePill.lineUp, animate)
+    /** The time and the next prayer in the strip: not on Home, which has its own clock, unless a call's or a message's card lies on that one. */
+    private fun fadeClock(animate: Boolean) {
+        clockHere = panel != Screens.HOME || HomeClock.covered()
+        strip.time.fade(clockHere, animate)
+        fadePrayer(animate)
+    }
+
+    private var clockHere = false
+
+    /** (not where the turn's one line has its place: [GuidePill]) */
+    private fun fadePrayer(animate: Boolean) = strip.prayer.fade(clockHere && !GuidePill.lineUp, animate)
+
+    private val onWindows: () -> Unit = { if (panel == Screens.HOME && !debugHeld) fadeClock(canMove()) }
 
     private val onTurnLine: () -> Unit = { fadePrayer(canMove()) }
 
@@ -290,8 +299,7 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
             Screens.MUSIC -> Screens.music(context)
             Screens.SETTINGS -> Screens.settings(context)
             Screens.APPS -> Screens.apps(context)
-            // (no panel in this version: the firmware's own dial pad, the design's fallback, section 6.0's table)
-            Screens.PHONE -> if (!AppRepo.launch(context, Known.PHONE)) Snack.show(context, R.string.err_app_missing)
+            Screens.PHONE -> Screens.phone(context)
         }
     }
 
@@ -332,7 +340,8 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
         Amri.addStateListener(onVoice)
         Amri.onLevel = { l -> voice.level(l) }
         GuidePill.onLine = onTurnLine
-        fadePrayer(false)
+        OverlayWindow.addListener(onWindows)
+        fadeClock(false)
         MediaMonitor.observe(onSong)
         // (the overlay windows too: a theme changed by an old panel's own path does not go through ThemeSwap, which tells them)
         Theme.changed = { post { if (appliedDark != Palette.dark) { Look.apply(this); Look.applyToWindows() } } }
@@ -351,6 +360,7 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
         Amri.removeStateListener(onVoice)
         Amri.onLevel = null
         if (GuidePill.onLine === onTurnLine) GuidePill.onLine = null
+        OverlayWindow.removeListener(onWindows)
         MediaMonitor.unobserve(onSong)
         Theme.changed = null
         removeCallbacks(fixGone)

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The Phone screen: the pad, the names of the linked phone and its calls -->
+    <string name="phone_enter">Enter a number</string>
+    <string name="phone_delete">Delete</string>
+    <string name="phone_call">Call</string>
+    <string name="phone_tones">Keys go to the call</string>
+    <string name="phone_names">Contacts</string>
+    <string name="phone_missed">Missed</string>
+    <string name="phone_received">Received</string>
+    <string name="phone_dialled">Dialled</string>
+    <string name="phone_hidden">Hidden number</string>
+    <string name="phone_refresh">Get the names from the phone again</string>
+    <string name="phone_refreshed">Contacts are up to date</string>
+    <string name="phone_refresh_none">Nothing came from the phone</string>
+    <string name="phone_loading">Getting the names from the phone</string>
+    <string name="phone_loading_calls">Getting the calls from the phone</string>
+    <string name="phone_came">%1$s so far</string>
+    <string name="phone_none">No phone connected by Bluetooth</string>
+    <string name="phone_none_how">Connect the iPhone from its Bluetooth settings, or pair it here</string>
+    <string name="phone_pair">Pair a phone</string>
+    <string name="phone_nothing">The names did not come from the phone</string>
+    <string name="phone_nothing_how">On the iPhone: Settings, Bluetooth, the info button beside the car, then turn on “Sync Contacts”</string>
+    <string name="phone_nothing_calls">The calls did not come from the phone</string>
+    <string name="phone_no_match">No name has this number</string>
+    <string name="phone_no_missed">No missed calls</string>
+    <string name="phone_no_received">No received calls</string>
+    <string name="phone_no_dialled">No dialled calls</string>
+    <string name="phone_in_call">You are in a call</string>
+    <string name="phone_no_call">The call did not go through</string>
+    <string name="phone_stock">Phone app</string>
+</resources>

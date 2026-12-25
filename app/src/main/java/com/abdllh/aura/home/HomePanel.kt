@@ -38,6 +38,7 @@ import com.abdllh.aura.ui.Fonts
 import com.abdllh.aura.ui.MATCH
 import com.abdllh.aura.ui.MapBackdropView
 import com.abdllh.aura.ui.Motion
+import com.abdllh.aura.ui.OverlayWindow
 import com.abdllh.aura.ui.Palette
 import com.abdllh.aura.ui.Plates
 import com.abdllh.aura.ui.Recolours
@@ -54,6 +55,7 @@ import com.abdllh.aura.ui.Type
 import com.abdllh.aura.ui.afterNextDraw
 import com.abdllh.aura.ui.at
 import com.abdllh.aura.ui.box
+import com.abdllh.aura.ui.fadeTo
 import com.abdllh.aura.ui.label
 import com.abdllh.aura.ui.look
 import com.abdllh.aura.ui.surfaceImage
@@ -240,6 +242,8 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
         widget.listen(true)
         clock.refresh()
         syncFace(false)
+        OverlayWindow.addListener(windowListener)
+        clock.makeWay(false)
         CarLink.addListener(carListener)
         CarDay.onChange = { if (carOpen) carCard.sync(false) }
         syncCar(false)
@@ -252,6 +256,7 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
         NavSession.removeListener(navListener)
         DriveState.removeListener(driveListener)
         CarLink.removeListener(carListener)
+        OverlayWindow.removeListener(windowListener)
         CarDay.onChange = null
         room.removeCallbacks(carAway)
         card.listen(false)
@@ -337,10 +342,18 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
     }
 
     // ------------------------------------------------------------------------------------------ what the car says
+    /** A call or a message over the clock: it and the word under it make way, and the strip has the time ([com.abdllh.aura.chrome.Chrome]). */
+    private val windowListener: () -> Unit = {
+        clock.makeWay(canMove())
+        syncCar(canMove())
+    }
+
+    private fun chipCovered() = OverlayWindow.over(CHIP_RIGHT - 300, CHIP_Y, CHIP_RIGHT, CHIP_Y + CarChip.H)
+
     /** What stands open, on the car itself; the word under the date; the card, when it is up. */
     private fun syncCar(animate: Boolean) {
         stage.setOpen(CarLink.open ?: 0, animate)
-        carChip.sync(animate, quiet = carOpen)
+        carChip.sync(animate, quiet = carOpen, covered = chipCovered())
         if (carOpen || carCard.visibility == View.VISIBLE) carCard.sync(animate)
     }
 
@@ -359,7 +372,7 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
             carCard.visibility = View.VISIBLE
             carStays()
         }
-        carChip.sync(animate, quiet = open)
+        carChip.sync(animate, quiet = open, covered = chipCovered())
         if (!animate) { carFade.stop(); carA.snap(if (open) 1f else 0f); carRests(); return }
         Tones.tick(shell)
         carCard.setLayerType(View.LAYER_TYPE_HARDWARE, null)
@@ -379,6 +392,9 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
         room.removeCallbacks(carAway)
         if (carOpen && movingLook) room.postDelayed(carAway, CAR_CARD_STAYS_MS)
     }
+
+    /** The car's card lies over the map and the song. */
+    internal val carUp: Boolean get() = carOpen
 
     /** Back, and the Home button on Home: the card goes. */
     override fun onBack(): Boolean = carOpen.also { if (it) openCar(false) }
@@ -667,6 +683,7 @@ internal class HomeClock(ctx: Context) : FrameLayout(ctx) {
         digitSpacing(-1f)
     }
     private var debugHeld = false
+    private val away = HashSet<View>()
 
     init {
         addView(prayerPill, at(PILL_ZONE_X, 18 - HomePrayerPill.ROOM, PILL_ZONE_W, HomePrayerPill.H + 2 * HomePrayerPill.ROOM))
@@ -710,6 +727,21 @@ internal class HomeClock(ctx: Context) : FrameLayout(ctx) {
     private fun line(now: Date): String =
         if (Fonts.arabicUi) SimpleDateFormat("EEEE، d MMMM", Fmt.locale()).format(now) else SimpleDateFormat("EEE, d MMM", Locale.ENGLISH).format(now)
 
+    /** What a card over the screen lies on goes while it is there, each part by itself: beside the small plate of a call the time stands as ever. */
+    fun makeWay(animate: Boolean) {
+        val c = covered()
+        part(time, c, animate)
+        part(date, c, animate)
+        val r = PILL_ZONE_X + prayerPill.right()
+        part(prayerPill, c || OverlayWindow.over(r - HomePrayerPill.MOST_W, 18, r, 18 + HomePrayerPill.H), animate)
+    }
+
+    private fun part(v: View, gone: Boolean, animate: Boolean) {
+        if (if (gone) !away.add(v) else !away.remove(v)) return
+        if (animate) v.fadeTo(if (gone) 0f else 1f, Tokens2.MS_swap, Motion.MOVE)
+        else { v.animate().cancel(); v.alpha = if (gone) 0f else 1f }
+    }
+
     internal fun debugHold(t: String, d: String, p: String) {
         debugHeld = true
         prayer.visibility = VISIBLE
@@ -717,14 +749,17 @@ internal class HomeClock(ctx: Context) : FrameLayout(ctx) {
         set(t, d, p)
     }
 
-    private companion object {
-        const val RIGHT = 1008
+    companion object {
+        private const val RIGHT = 1008
         /** The digits' own side bearing: their ink ends at [RIGHT]. */
-        const val TIME_RIGHT = 1011
-        const val W = 400
-        const val PILL_ZONE_X = 408
-        const val PILL_ZONE_W = 470
-        const val PILL_GAP = 22f
+        private const val TIME_RIGHT = 1011
+        private const val W = 400
+        private const val PILL_ZONE_X = 408
+        private const val PILL_ZONE_W = 470
+        private const val PILL_GAP = 22f
+
+        /** A card lies on the time and the date. */
+        fun covered(): Boolean = OverlayWindow.over(RIGHT - 150, 14, RIGHT, 124)
     }
 }
 
@@ -766,6 +801,9 @@ internal class HomePrayerPill(ctx: Context) : View(ctx), Recolours {
         soon = isSoon
         invalidate()
     }
+
+    /** Its right edge, in its own view. */
+    fun right(): Int = rightX.toInt()
 
     fun anchorRight(localRight: Float) {
         if (kotlin.math.abs(localRight - rightX) < 1f) return
@@ -859,6 +897,8 @@ internal class HomePrayerPill(ctx: Context) : View(ctx), Recolours {
     companion object {
         const val H = 60
         const val ROOM = 16
+        /** About as wide as it gets. */
+        const val MOST_W = 160
     }
 }
 

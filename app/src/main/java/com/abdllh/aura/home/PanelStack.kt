@@ -12,6 +12,7 @@ import com.abdllh.aura.BuildConfig
 import com.abdllh.aura.R
 import com.abdllh.aura.music.MusicPanel
 import com.abdllh.aura.nav.MapsPanel
+import com.abdllh.aura.phone.PhonePanel
 import com.abdllh.aura.settings.SettingsPanel
 import com.abdllh.aura.system.Front
 import com.abdllh.aura.system.IdleGc
@@ -224,6 +225,7 @@ class PanelStack(private val shell: HomeActivity, private val home: Panel) {
             Screens.MAPS -> MapsPanel(shell)
             Screens.MUSIC -> MusicPanel(shell)
             Screens.APPS -> AppsPanel(shell)
+            Screens.PHONE -> PhonePanel(shell)
             else -> if (BuildConfig.DEBUG) debugPanel(name) else null
         }
         p?.also { attach(it) }

@@ -27,7 +27,6 @@ import com.abdllh.aura.ui.Type
 import com.abdllh.aura.ui.at
 import com.abdllh.aura.ui.glyph
 import com.abdllh.aura.ui.label
-import com.abdllh.aura.ui.look
 import com.abdllh.aura.ui.lp
 import com.abdllh.aura.util.Prefs
 
@@ -56,12 +55,12 @@ class ControlsSheet(ctx: Context, private val host: HomeHost) : Sheet(ctx, false
         val body = FrameLayout(ctx)
         val dim = ImageView(ctx).apply { setImageResource(R.drawable.ic_sun_dim) }.glyph { Palette.ink }.apply { layoutParams = lp(24, 24) }
         val full = ImageView(ctx).apply { setImageResource(R.drawable.ic_sun) }.glyph { Palette.ink }.apply { layoutParams = lp(28, 28) }
-        body.addView(ctx.sliderControl(brightness, dim, full, gap = 18), at(22, 8, 396, AuraSlider.HEIGHT))
-        body.addView(object : View(ctx) { override fun hasOverlappingRendering() = false }.look { setBackgroundColor(Palette.line) }, at(22, 76, 396, 1))
-        body.addView(theme, at(14, 88, 412, 60))
+        body.addView(ctx.sliderControl(brightness, dim, full, gap = 18), at(22, 12, 396, AuraSlider.HEIGHT))
+        body.addView(theme, at(14, 92, 412, 60))
         for ((i, t) in listOf(wifi, bluetooth, hotspot, screenOff).withIndex()) {
-            // (first at the reading edge)
-            body.addView(t, at(if (Fonts.arabicUi) 329 - 105 * i else 14 + 105 * i, 168, Tile.W, Tile.H))
+            // (two by two, the first at the reading edge)
+            val far = (i % 2 == 0) == Fonts.arabicUi
+            body.addView(t, at(if (far) 14 + Tile.W + Tile.GAP else 14, 172 + i / 2 * (Tile.H + Tile.GAP), Tile.W, Tile.H))
         }
         panel.addView(body, lp(SIDE_W, BODY_H))
 
@@ -131,7 +130,7 @@ class ControlsSheet(ctx: Context, private val host: HomeHost) : Sheet(ctx, false
 
     override fun onOpen() = refresh()
 
-    /** 97 x 132: the glyph on a 48 plate, `accent` when on, the word under it in up to two lines. */
+    /** 201 x 100: the glyph on a 52 plate, `accent` when on, and its word beside it. */
     private class Tile(ctx: Context, icon: Int, word: Int, private val tap: () -> Unit) : FrameLayout(ctx), Recolours {
         private val plate = Tint(ctx, R.drawable.plate_18) { Palette.fill }
         private val iconPlate = Tint(ctx, R.drawable.plate_16) { if (on) Palette.accent else Palette.fill2 }
@@ -149,9 +148,11 @@ class ControlsSheet(ctx: Context, private val host: HomeHost) : Sheet(ctx, false
             isClickable = true
             contentDescription = ctx.getString(word)
             addView(View(ctx).apply { background = plate.drawable }, at(0, 0, W, H))
-            addView(View(ctx).apply { background = iconPlate.drawable }, at(24, 10, 48, 48))
-            addView(glyphView, at(34, 20, 28, 28))
-            addView(ctx.label(Type.controlLabel, { Palette.ink }, lines = 2, gravity = Gravity.CENTER_HORIZONTAL).apply { setText(word) }, at(0, 64 + Type.controlLabel.viewTop, W, 66))
+            val ar = Fonts.arabicUi
+            addView(View(ctx).apply { background = iconPlate.drawable }, at(if (ar) W - 14 - PLATE else 14, (H - PLATE) / 2, PLATE, PLATE))
+            addView(glyphView, at(if (ar) W - 14 - PLATE + 12 else 26, (H - 28) / 2, 28, 28))
+            addView(ctx.label(Type.controlLabel, { Palette.ink }, gravity = (if (ar) Gravity.RIGHT else Gravity.LEFT) or Gravity.CENTER_VERTICAL).apply { setText(word) },
+                at(if (ar) 6 else 14 + PLATE + 12, 0, W - 14 - PLATE - 12 - 6, H))
             setOnClickListener { tap() }
             onLook()
         }
@@ -170,16 +171,18 @@ class ControlsSheet(ctx: Context, private val host: HomeHost) : Sheet(ctx, false
         override fun onTouchEvent(e: MotionEvent): Boolean = gesture.tolerant(e) { super.onTouchEvent(it) }
 
         companion object {
-            const val W = 97
-            const val H = 132
+            const val W = 201
+            const val H = 100
+            const val GAP = 10
+            const val PLATE = 52
         }
     }
 
     private companion object {
         val MODES = listOf(Theme.AUTO, Theme.LIGHT, Theme.DARK)
         const val SIDE_W = 440
-        /** Under the head's 64: 376 in all. */
-        const val BODY_H = 312
+        /** Under the head's 64: the sheet's full height. */
+        const val BODY_H = 396
         const val BRIGHT_GAP_MS = 50L
     }
 }

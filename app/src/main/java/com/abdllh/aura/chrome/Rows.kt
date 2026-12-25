@@ -41,6 +41,13 @@ import com.abdllh.aura.ui.look
  */
 internal class Row(ctx: Context, open: (String) -> Unit) : FrameLayout(ctx) {
     private val tiles = Asked.ORDER_NEAREST.map { panel -> Tile(ctx, panel).apply { setOnClickListener { open(panel) } } }
+
+    /** Whether a tap on the tile of the screen he is on has something to do there now. */
+    var again: (String) -> Boolean = { false }
+        set(v) {
+            field = v
+            for (t in tiles) t.again = { v(t.panel) }
+        }
     private val lens = Lens(ctx, tiles)
 
     init {
@@ -50,7 +57,7 @@ internal class Row(ctx: Context, open: (String) -> Unit) : FrameLayout(ctx) {
         for ((i, t) in tiles.withIndex()) addView(t, at(ChromeRules.tileX(i) - Tile.W / 2, SOLID, Tile.W, 84))
     }
 
-    /** The screen he is on: its tile is marked, and a press on it does nothing. A panel with no tile: none. */
+    /** The screen he is on: its tile is marked, and a press on it does nothing but what [again] says. A panel with no tile: none. */
     fun mark(panel: String, animate: Boolean) {
         for (t in tiles) t.current = t.panel == panel
         val i = tiles.indexOfFirst { it.panel == panel }
@@ -100,8 +107,12 @@ internal class Tile(ctx: Context, val panel: String) : View(ctx), Recolours {
             if (v) {
                 gesture.reset() // (the press that brought him here, if the finger is still on it)
                 isPressed = false
+                heard = false
             }
         }
+
+    internal var again: () -> Boolean = { false }
+    private var heard = false // the touch that is on it is meant for it
 
     init {
         isClickable = true
@@ -120,7 +131,8 @@ internal class Tile(ctx: Context, val panel: String) : View(ctx), Recolours {
     }
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
-        if (current) return true
+        if (e.actionMasked == MotionEvent.ACTION_DOWN) heard = !current || again()
+        if (!heard) return true
         gesture.onTouch(e)
         if (e.actionMasked == MotionEvent.ACTION_DOWN) Tones.tick(context)
         return super.dispatchTouchEvent(e)

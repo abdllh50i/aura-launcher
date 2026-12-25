@@ -666,7 +666,7 @@ Debug hooks: `ChromeProbe` (its head lists them: `--es show`, `--ef kmh 60` for 
 
 Volume on the emulator: with nothing playing Android moves another stream, so `input keyevent KEYCODE_VOLUME_UP` changes no number there; `media volume --stream 3 --set 11` is a change from elsewhere, and the wheel's hook is what the unit does. The firmware's own path can be run too: a stub APK of package `com.nwd.setting.service` (a manifest and nothing else, `aapt2 link`, `apksigner`), `setprop ro.nwd.platform.name stub` as root, a start of the app, then `settings put system mcu_system_volume 25` and `settings put system mcu_mute_state 1`. A reboot and `adb uninstall` take it away.
 
-**Left for the screens:** Home's old cards; Phone stays the firmware's dial pad in this version (`Chrome.open`, the design's fallback). Controls and the voice card: "The overlays" below.
+**Left for the screens:** Home's old cards; Phone stays the firmware's dial pad in this version (`Chrome.open`, the design's fallback; its own panel since beta.17, "The Phone screen"). Controls and the voice card: "The overlays" below.
 
 ## The base of the screens (2.0: `home/PanelStack.kt`, `home/AppsPanel.kt`, `nav/MapsPanel.kt` and its parts)
 This branch is `v2-ds` and `v2-shell` merged over the map system, the chrome always on, and the old Dock and the quick buttons gone. It looks half done on purpose: the old cards in the new frame, each to be replaced by its builder. Home's old cards lie in y 44..506 (`CONTENT_TOP`, `CONTENT_BOTTOM`); so do Maps' (`TOP_EDGE`, `BOTTOM_EDGE`). Music and Settings still lie under the strip and the row. The dock's Apps cell opens `AppsPanel`, a stand-in with the old drawer over it, so the plate lands there and apps can still be started. `Route.better` and `NavSession.takeBetter` are gone: no late route comes any more.
@@ -809,7 +809,7 @@ Direction 4 of the design, section 6.1. `CarPanel`, `MapPanel`, `MediaCard`, `Wa
 
 **The no-cover wash** follows section 4's and 12's words, `Backdrop` with the logo's hue, deep blue at night and near white by day, as Music's `none-*` has it. The mockup `home-no-cover` drew the sea's wash there; on the same song the two panels now agree.
 
-**Not done:** the Phone panel of CHANGES.md section 1 and its keyboard: Phone is the firmware's dial pad and the search the system's keyboard in this version. `آخر أغنية` under the song at a start: nothing keeps a Bluetooth song across a boot, and the unit's own last song is already there, paused, with its own words. The Maps tile disabled with its reason when the map was refused: the shell lets the driver ask for Maps whatever `MapGuard` said at Home (`MapController.startForMaps`), a crash then being one he asked for, and the guard is over at the next boot, which on his car is the next drive; a disabled tile would take that away. Under the load of five emulators and builds no frame time here means anything: nothing about smoothness has been measured.
+**Not done:** the Phone panel of CHANGES.md section 1 and its keyboard: Phone is the firmware's dial pad and the search the system's keyboard in this version (the panel came with beta.17, "The Phone screen"). `آخر أغنية` under the song at a start: nothing keeps a Bluetooth song across a boot, and the unit's own last song is already there, paused, with its own words. The Maps tile disabled with its reason when the map was refused: the shell lets the driver ask for Maps whatever `MapGuard` said at Home (`MapController.startForMaps`), a crash then being one he asked for, and the guard is over at the next boot, which on his car is the next drive; a disabled tile would take that away. Under the load of five emulators and builds no frame time here means anything: nothing about smoothness has been measured.
 
 ## The overlays (2.0: `ui/OverlayWindow.kt`, `phone/CallBanner.kt`, `phone/MessageBanner.kt`, `phone/OverlayOrder.kt`, `system/VolumeHud.kt`, `voice/AmriOverlay.kt`, `link/TripCard.kt`, `nav/GuidePill.kt`, `home/ControlsSheet.kt`)
 The windows over everything, section 6.5 of the design, and Controls. Their logic is what it was (what `Calls`, `Amri`, `PlaceInbox` and the notification listener decide, the guards, the timers); the look and the place are new. "Settings, the call card and the overlays (1.12)" below is the history of that logic.
@@ -3927,3 +3927,49 @@ A service of 0 km, a fuel of 0 % and a warning byte of FF are taken for "does no
 * The unit of the pressure: the sum and the unit are the firmware's, a gauge has not been held to it.
 * What the CAN app's log costs on the unit.
 * The sensors' last levels may stand after they switch off, since the CAN app only tells changes. Show them only in reverse or at a walking pace.
+
+## The Phone screen (2.0.0-beta.17: `phone/PhonePanel.kt`, `PhoneViews.kt`, `PhoneBook.kt`, `PhoneKeeper.kt`, `PhonePeople.kt`, `PhoneDigits.kt`, `music/BtMusic.kt`)
+
+The bottom row's Phone opened the firmware's dial pad. Now it is a panel of AMRI's (`Screens.PHONE`): the pad in the driver's column, and a card with the phone's names and its missed, received and dialled calls. The firmware's app stays in Apps, and is offered where a phone is to be linked or a call did not come about. Calls themselves are as before: `Calls` follows them, `CallBanner` shows them on every screen.
+
+**Where the data is.** All of it is the car's Bluetooth service's, `com.bt.bc03`, read out of its code and not tried on the unit:
+
+| What | How |
+|---|---|
+| the linked phone | `BTFeature` 35 `isConnectHFP`, 38 `getConnectDevice` (its address comes first) |
+| the names the service keeps | the provider `content://com.nwd.bt.provider/phonebook`, a row a number, for every phone there ever was: by `phonebook_mac`. Its permission `com.nwd.bt.PHONEBOOK_READ` is a normal one, so the manifest's line is enough |
+| the names from the phone | 25 `getContact_CB` (kept ones if there are any, else from the phone), 62 `loadContactFromPhone` (from the phone whatever is kept), each told to callback code 1 |
+| the call log | 26 `getCallLog_CB`, told to callback code 2: type 0 received, 1 dialled, 2 missed, the newest first, with no times |
+| "that was all" | the broadcast `com.bt.ACTION_BT_PIM_SYNC_FINISH`, `extra_pim_sync_result` 1 names, 3 calls, 0 nothing |
+| calling, a key in a call | 13 `dial_BC`, 22 `sendDTMF`; answering and ending are `BtMusic`'s 14 and 15 |
+
+* The service asks the phone for nothing by itself when one links, and never loads a book again once it keeps a single row. A number saved on the phone later is only there after a refresh (the arrow over the letters, 62).
+* It says "done" with no names as well: that is an iPhone that does not allow it (Settings, Bluetooth, the car's info button, Sync Contacts), and the card says so.
+* An error in it ends in silence, and it refuses the call log while it loads names.
+
+**What asks for what** (`PhoneKeeper`, no Android in it). One question at a time: which phone, the names kept, else the names from the phone, then the calls. Each has a time it may take (10 s for what is only looked up, 25 s to the first name, 55 s for a refresh, 8 s between two), after which what came so far is taken. It ends in one of four states: no phone, loading, ready, nothing came. It starts 15 s after AMRI does, 8 s after a phone links, and when the screen comes up; the calls are asked for again 3 s after a call. When the phone goes, everything of it goes.
+
+**In memory only.** No name and no number is written to a file, put in a log line or in a report. The Screen check's `q_phone` has counts, milliseconds and the class names of errors (`PhoneBook.report`).
+
+**The people** (`PhonePeople`)
+
+* Sorted as a phone sorts them: every alef is one letter, the article counts, the UI's own letters come first, digits and signs last under `#`. The index has only letters there are names under. Where they do not all fit, every other one is a dot, and the finger still reaches each.
+* A number is known by its last nine digits, so `+966 55…`, `00966 55…` and `055…` are one. Shown as they are dialled at home, in groups; one from abroad as Android writes it.
+* Typed digits leave the names whose number has them, those that begin with them first.
+* The row of circles is the five people called and calling most, counted over the three lists. There is nothing to set up. Under three of them it does not show.
+* The circle has the letter of what is the name in it, or half of an Arabic book would be alefs: ف for أبو فهد, س for د. سامي.
+
+**In a call.** The keys send tones, the field says who it is (the banner goes small after 3 s and says it no more) and then what was pressed, and the green button is the red one. The first 600 ms after they change places a tap on it is not taken. The banner lies where the card's tabs are, so the card stands under it for the length of the call. Only its upper edge moves, and nothing is laid out on the way (`placeCard`).
+
+**A call that does not come about.** `PhoneBook.dial` waits 4 s for `Calls`, or for the service's own `key_bt_state`, to say that there is one. If neither does, the screen says so and offers the firmware's app. With no phone linked it is tried all the same, because that too is only what the service says.
+
+**A trap.** The panel fills itself in when it comes up (`onShow`), not in its `init`: Kotlin gives a class its fields in the order they are written, so a function called from `init` finds those below it empty, and what it set there is written over. That was a spinner that never showed.
+
+**Looking at it without a car** (debug builds): `am broadcast -n com.abdllh.aura/.debug.PhoneProbe --es state ready` puts a stand-in in the service's place, with invented names and calls that go the same way as real ones; `first`, `nothing`, `none`, `empty` and `silent` are the other states, `--ez dials false` a call that does not come about, `--ei many 2000` a large book, `report` what the Screen check would say. Then `am broadcast -a com.abdllh.aura.debug.CALL --es state talk|end`.
+
+**Seen on the emulator** (2026-12-25): both languages, night and day, every state, a letter held, digits typed, a call from the list to its end, a ring, a call that fails. 2,000 names told at once were sorted in 96 ms off the main thread, and flinging them took the main thread 1.1 ms a frame, 4.2 at most.
+
+**Not known**
+
+* Whether the unit answers as its code reads: the provider, the callback's two codes, 13 and 22. `q_phone` of the next Screen check says how far it came (`from`, `namesMs`, `callsMs`, `silent`, `refused`, `storeError`), and `dials` against `dialsHeard` whether calls came about.
+* How long his phone takes to give its names, and whether it does. The service gives a phone 50 s; the times above were set by that, not by a phone.

@@ -38,7 +38,7 @@ import com.abdllh.aura.voice.Amri
 
 /**
  * A trip keeps its guidance when he leaves Maps (SPEC.md section 6.5): the arrow, the distance, the road, and a touch goes back to Maps. Over another app at the turn card's place, 364 x 96. Over AMRI's panels that
- * show no road, Music, Apps and Settings, in the strip's free middle, one line, where it lies on nothing of theirs: at the turn card's place it hid half of Settings' first row and took its touches. Home has its pills,
+ * show no road, Music, Phone, Apps and Settings, in the strip's free middle, one line, where it lies on nothing of theirs: at the turn card's place it hid half of Settings' first row and took its touches. Home has its pills,
  * Maps its column. Its numbers change with the fix, the only thing it redraws. Not over the reversing camera or the Night Panel, which has the turn itself.
  */
 internal object GuidePill {
@@ -186,7 +186,7 @@ internal object GuidePill {
         }
     }
 
-    private val NO_ROAD = setOf(Screens.MUSIC, Screens.APPS, Screens.SETTINGS)
+    private val NO_ROAD = setOf(Screens.MUSIC, Screens.PHONE, Screens.APPS, Screens.SETTINGS)
 
     /** The card: x 16..380, y 48..144 on the screen, which is this window's own coordinates. */
     private const val X = 16

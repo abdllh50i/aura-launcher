@@ -13,6 +13,7 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import com.abdllh.aura.system.DriveState
 import java.lang.reflect.Proxy
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * One window of SPEC.md section 6.5, over everything: a fixed rect, its own `TYPE_APPLICATION_OVERLAY`, an opaque card on the `overlay` 9-patch with room in the window for
@@ -69,6 +70,8 @@ internal class OverlayWindow(
             wm.addView(root, params)
             attached = true
             Look.opened(root)
+            up.add(this)
+            tell()
             true
         } catch (t: Throwable) {
             Log.w("AuraOverlay", "$name: $t")
@@ -81,11 +84,14 @@ internal class OverlayWindow(
         attached = false
         Look.closed(root)
         try { wm.removeView(root) } catch (_: Throwable) { }
+        up.remove(this)
+        tell()
     }
 
     /** The part of the window, in its coordinates, that shows and takes touches. */
     fun visible(l: Int, t: Int, r: Int, b: Int) {
         touchRegion.set(l, t, r, b)
+        if (attached) tell()
         if (insets) {
             if (attached) root.invalidate() // (asked for again at the next traversal)
             return
@@ -114,6 +120,22 @@ internal class OverlayWindow(
     /** The theme changed by a path that does not tell open windows. */
     fun syncLook() {
         if (lookDark != Palette.dark) Look.apply(root)
+    }
+
+    companion object {
+        private val up = ArrayList<OverlayWindow>()
+        private val listeners = CopyOnWriteArrayList<() -> Unit>()
+
+        /** Told on the main thread when a card came, went, or became smaller. */
+        fun addListener(l: () -> Unit) { listeners.add(l) }
+        fun removeListener(l: () -> Unit) { listeners.remove(l) }
+        private fun tell() { for (l in listeners) l() }
+
+        /** Whether a card lies on this part of the screen: what would look out from under it makes way ([com.abdllh.aura.home.HomeClock]). */
+        fun over(l: Int, t: Int, r: Int, b: Int): Boolean = up.any { w ->
+            val v = w.touchRegion
+            w.x + v.left < r && w.x + v.right > l && w.y + v.top < b && w.y + v.bottom > t
+        }
     }
 }
 

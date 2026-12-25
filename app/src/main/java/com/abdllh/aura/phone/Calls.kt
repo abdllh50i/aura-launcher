@@ -70,6 +70,19 @@ object Calls {
     var talkingSince = 0L
         private set
 
+    /** Their name, from the phone's book or from what the service says; "" for a number nobody is known by. */
+    val who: String get() = PhoneBook.nameOf(number, name)
+
+    /** What a call is headed with: the name, else the number in its groups (read left to right in Arabic too), else that it is not known. */
+    fun title(c: Context): String {
+        val w = who
+        return when {
+            w.isNotEmpty() -> w
+            number.isNotEmpty() -> "\u2066" + PhoneBook.pretty(number) + "\u2069"
+            else -> c.getString(com.abdllh.aura.R.string.call_unknown)
+        }
+    }
+
     internal val unit get() = Device.isNwd || (BuildConfig.DEBUG && SystemProps.get("debug.aura.unit") == "1")
     val available get() = unit
 
