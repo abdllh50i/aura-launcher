@@ -70,7 +70,8 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
     private val firstTop: Int get() = if (big) FIRST_TOP_BIG else if (asList) FIRST_TOP_LIST else FIRST_TOP
     private val slot = if (big) SLOT_BIG else 0
     private val lastBottom = if (big) LAST_BOTTOM_BIG else LAST_BOTTOM_LIST
-    private val rtlUi = Fonts.arabicUi
+    /** The side a song's lines start from: the song's own, not the screen's ([LyricsEngine.dominantRtl]). An English song on the Arabic screen stood with its lines ragged on the left up to 2.0.0-beta.16. */
+    private var fromRight = Fonts.arabicUi
     /** A line at the smaller role is the larger one at this scale. */
     private val small = lineRole.px.toFloat() / nowRole.px
     private val rowPitch = nowRole.line + ROW_EXTRA
@@ -297,6 +298,7 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         translations = emptyMap()
         val rows = LyricsEngine.buildDisplayRows(r.lines, r.synced)
         displayRows = rows
+        fromRight = LyricsEngine.dominantRtl(r.lines, Fonts.arabicUi)
         synced = r.synced
         current = -1
         windowOn = true
@@ -370,6 +372,7 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         v.typeface = Fonts.of(nowRole)
         v.setTextColor(Palette.lyricLit)
         v.alignStart = true
+        v.layoutDirection = if (fromRight) View.LAYOUT_DIRECTION_RTL else View.LAYOUT_DIRECTION_LTR
         v.textDirection = View.TEXT_DIRECTION_FIRST_STRONG_LTR
         v.setLineSpacing(rowPitch - nowRole.viewH.toFloat(), 1f)
         v.hyphenationFrequency = android.text.Layout.HYPHENATION_FREQUENCY_NONE
@@ -803,7 +806,8 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
             val availW = (measuredWidth - totalPaddingLeft - totalPaddingRight).coerceAtLeast(1)
             if (transLayout == null || transAvailW != availW) {
                 transAvailW = availW
-                val align = if (owner.rtlUi) android.text.Layout.Alignment.ALIGN_NORMAL else android.text.Layout.Alignment.ALIGN_NORMAL
+                // (Arabic, under a line that may start at the left: it stands under that line's start)
+                val align = if (owner.fromRight) android.text.Layout.Alignment.ALIGN_NORMAL else android.text.Layout.Alignment.ALIGN_OPPOSITE
                 transLayout = android.text.StaticLayout.Builder.obtain(tr, 0, tr.length, transPaint, availW)
                     .setAlignment(align)
                     .setTextDirection(android.text.TextDirectionHeuristics.RTL)
@@ -1179,7 +1183,7 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         }
 
         /**
-         * Breathing Apple Music 3-dot interlude (`•••`): fills sequentially in the UI's reading direction with subtle
+         * Breathing Apple Music 3-dot interlude (`•••`): fills sequentially in the song's reading direction with subtle
          * vertical phase-shifted waves and a gentle shrink right before the next sung line arrives.
          */
         private fun drawInterludeDots(c: Canvas) {
@@ -1188,8 +1192,8 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
             val radius = (textSize * 0.165f).coerceIn(5.5f, 8f)
             val step = radius * 3.5f
             val cy = totalPaddingTop + owner.nowRole.viewH * 0.52f
-            val anchorX = if (owner.rtlUi) width - totalPaddingRight - radius - 2f else totalPaddingLeft + radius + 2f
-            val dir = if (owner.rtlUi) -1f else 1f
+            val anchorX = if (owner.fromRight) width - totalPaddingRight - radius - 2f else totalPaddingLeft + radius + 2f
+            val dir = if (owner.fromRight) -1f else 1f
 
             val active = activeLine
             val now = owner.songNow() + LEAD_MS
@@ -1274,7 +1278,7 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
                 val v = getChildAt(k)
                 val top = bases[k] - PILL_ROOM_TOP
                 v.layout(0, top, v.measuredWidth, top + v.measuredHeight)
-                v.pivotX = if (rtlUi) v.measuredWidth - SIDE.toFloat() else SIDE.toFloat()
+                v.pivotX = if (fromRight) v.measuredWidth - SIDE.toFloat() else SIDE.toFloat()
                 v.pivotY = PILL_ROOM_TOP.toFloat()
             }
         }

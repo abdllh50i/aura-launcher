@@ -4,15 +4,16 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.ColorFilter
 import android.graphics.LinearGradient
 import android.graphics.Paint
+import android.graphics.PixelFormat
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
+import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.Shader
 import android.graphics.drawable.Drawable
-import android.graphics.drawable.InsetDrawable
-import android.graphics.drawable.LayerDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -20,7 +21,6 @@ import com.abdllh.aura.R
 import com.abdllh.aura.ui.Palette
 import com.abdllh.aura.ui.Plates
 import com.abdllh.aura.ui.Surfaces
-import com.abdllh.aura.ui.Tint
 import com.abdllh.aura.ui.Tokens2
 import java.util.concurrent.Executors
 
@@ -253,11 +253,57 @@ internal object Backdrop {
         return out
     }
 
-    /** A song with no cover, at any size: a `fill2` plate at the cover's rect with the `music` glyph in `ink2`, at 45 % of its size unless told [glyphPx] (at 400, 150). */
-    fun noArt(ctx: Context, size: Int, radius: Int, glyphPx: Int = size * 45 / 100): Drawable {
-        val plate = Tint(ctx, Plates.res(radius)) { Palette.card3 }
-        val glyph = Tint(ctx, R.drawable.ic_music) { Palette.ink2 }
-        val inset = (size - glyphPx) / 2
-        return LayerDrawable(arrayOf(plate.drawable, InsetDrawable(glyph.drawable, inset)))
+    /** A song with no cover, at any size: a plate of glass at the cover's rect with the `music` glyph in it, at 42 % of its size unless told [glyphPx] (at 400, 150). Of the theme it is made in. */
+    fun noArt(ctx: Context, size: Int, radius: Int, glyphPx: Int = size * 42 / 100): Drawable = NoArt(ctx, size, radius.toFloat(), glyphPx)
+
+    /** Its light comes from the top left, as on the icons of the bottom row; a little colour gathers at the foot, and the rim catches the light on top. */
+    private class NoArt(ctx: Context, private val size: Int, private val r: Float, glyphPx: Int) : Drawable() {
+        private val s = size.toFloat()
+        private val note = glyph(ctx, glyphPx, 0, if (Palette.dark) 0xFFD3DBEA.toInt() else 0xFF66738C.toInt())
+        private val under = if (Palette.dark) glyph(ctx, glyphPx, (size * .012f + .5f).toInt(), 0x38000000) else null
+        private val layers: Array<Shader>
+        private val rim: Shader
+        private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        init {
+            val c = if (Palette.dark) intArrayOf(0xFF4C566C.toInt(), 0xFF2E3647.toInt(), 0xFF1A1F2B.toInt()) else intArrayOf(0xFFFFFFFF.toInt(), 0xFFEDF1F7.toInt(), 0xFFCDD6E4.toInt())
+            val foot = if (Palette.dark) 0xFF6E86C8.toInt() else 0xFF9DB4E8.toInt()
+            layers = arrayOf(
+                LinearGradient(s * .3f, 0f, s * .7f, s, c, floatArrayOf(0f, .5f, 1f), Shader.TileMode.CLAMP),
+                RadialGradient(s * .72f, s * 1.2f, s * .85f, Palette.withAlpha(foot, .34f), Palette.withAlpha(foot, 0f), Shader.TileMode.CLAMP),
+                RadialGradient(s * .26f, -s * .1f, s * .95f, Palette.withAlpha(-1, if (Palette.dark) .18f else .5f), Palette.withAlpha(-1, 0f), Shader.TileMode.CLAMP),
+            )
+            val edge = if (Palette.dark) intArrayOf(Palette.withAlpha(-1, .38f), Palette.withAlpha(-1, .08f), Palette.withAlpha(-1, .16f)) else intArrayOf(0x141E2A42, 0x1A1E2A42, 0x2E1E2A42)
+            rim = LinearGradient(0f, 0f, 0f, s, edge, floatArrayOf(0f, .5f, 1f), Shader.TileMode.CLAMP)
+        }
+
+        override fun draw(c: Canvas) {
+            val b = bounds
+            if (b.isEmpty) return
+            c.save()
+            c.translate(b.left.toFloat(), b.top.toFloat())
+            c.scale(b.width() / s, b.height() / s)
+            p.style = Paint.Style.FILL
+            for (l in layers) { p.shader = l; c.drawRoundRect(0f, 0f, s, s, r, r, p) }
+            p.style = Paint.Style.STROKE
+            p.strokeWidth = 1.2f
+            p.shader = rim
+            c.drawRoundRect(.6f, .6f, s - .6f, s - .6f, r - .6f, r - .6f, p)
+            under?.draw(c)
+            note.draw(c)
+            c.restore()
+        }
+
+        private fun glyph(ctx: Context, px: Int, dy: Int, ink: Int): Drawable = ctx.getDrawable(R.drawable.ic_music)!!.mutate().apply {
+            val i = (size - px) / 2
+            setBounds(i, i + dy, i + px, i + dy + px)
+            setTint(ink)
+        }
+
+        override fun getIntrinsicWidth() = size
+        override fun getIntrinsicHeight() = size
+        override fun setAlpha(a: Int) {}
+        override fun setColorFilter(f: ColorFilter?) {}
+        @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.TRANSLUCENT
     }
 }
