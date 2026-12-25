@@ -139,7 +139,7 @@ All answers are JSON (UTF-8). The key goes in the header `X-Lyrics-Key` (or `?ke
 | `POST /api/report` | body: the car's screen check (Settings › About), JSON up to 2 MB; kept in `<cache>/reports/<utc-time>.json` (`AMRI_LYRICS_CACHE`), the newest 200. `{"ok": true}` |
 | `POST /api/live/poll` | body: what the unit says of itself, JSON; held up to 22 s: `{"ok": true, "do": {...} or null}` (the live link) |
 | `POST /api/live/result?id=&ok=&ms=&type=` | body: what came of it, up to 64 MB |
-| `GET /api/live/file?id=` | a file on its way onto the unit |
+| `GET /api/live/file?id=&from=` | a file on its way onto the unit |
 
 Untimed (no `times`): `covered` is the share of the sung lines that are timed by what was heard (or spread between two
 such lines); the car shows the timing from 70 % and stops listening at 90 %. Timed: `times` are the given ones and

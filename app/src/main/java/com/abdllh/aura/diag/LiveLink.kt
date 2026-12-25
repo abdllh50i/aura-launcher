@@ -21,6 +21,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.IOException
 import java.net.HttpURLConnection
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -245,14 +246,26 @@ object LiveLink {
         val f = File(File(app.getExternalFilesDir(null), "live").apply { mkdirs() }, id)
         try {
             val sum = MessageDigest.getInstance("SHA-256")
-            val con = LyricsServer.connect("GET", "/api/live/file?id=$id", 60_000) ?: throw IllegalStateException("no server")
-            try {
-                con.inputStream.use { i -> f.outputStream().use { o ->
-                    val buf = ByteArray(64 * 1024)
-                    while (true) { val n = i.read(buf); if (n < 0) break; sum.update(buf, 0, n); o.write(buf, 0, n) }
-                } }
-            } finally {
-                con.disconnect()
+            val whole = c.getLong("bytes")
+            var here = 0L
+            var stuck = 0
+            f.outputStream().use { o ->
+                val buf = ByteArray(64 * 1024)
+                while (here < whole) {
+                    // (over a phone's network it may break off: it goes on from there, and gives up where nothing comes any more)
+                    val before = here
+                    var why: IOException? = null
+                    val con = LyricsServer.connect("GET", "/api/live/file?id=$id&from=$here", 60_000) ?: throw IllegalStateException("no server")
+                    try {
+                        con.inputStream.use { i -> while (true) { val n = i.read(buf); if (n < 0) break; sum.update(buf, 0, n); o.write(buf, 0, n); here += n } }
+                    } catch (e: IOException) {
+                        why = e
+                    } finally {
+                        con.disconnect()
+                    }
+                    if (here > before) stuck = 0 else if (++stuck > 4) throw why ?: IOException("nothing came after $here bytes")
+                    if (here < whole) Thread.sleep(500L)
+                }
             }
             val got = sum.digest().joinToString("") { "%02x".format(java.util.Locale.ROOT, it.toInt() and 0xFF) }
             if (!got.equals(c.getString("sha256"), true)) return Done(false, "text", "it came broken: ${f.length()} bytes".toByteArray())

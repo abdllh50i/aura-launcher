@@ -341,15 +341,26 @@ class Handler(BaseHTTPRequestHandler):
             p = LIVE.file(arg(q, "id"))
             if p is None:
                 raise Bad(404, "no such file")
+            at = arg(q, "from", "0")
+            at = min(int(at), os.path.getsize(p)) if at.isdigit() else 0
             self.send_response(200)
             self.send_header("Content-Type", "application/octet-stream")
-            self.send_header("Content-Length", str(os.path.getsize(p)))
+            self.send_header("Content-Length", str(os.path.getsize(p) - at))
             self.send_header("Cache-Control", "no-store")
             self.send_header("Connection", "close")
             self.close_connection = True
             self.end_headers()
             with open(p, "rb") as f:
+                f.seek(at)
                 shutil.copyfileobj(f, self.wfile, 256 * 1024)
+            # (whoever reads it closes first. The Android emulator's network drops bytes of a connection that is closed
+            # with some still under way)
+            try:
+                self.connection.settimeout(20)
+                while self.connection.recv(4096):
+                    pass
+            except OSError:
+                pass
             return None
         raise Bad(404, "not found")
 

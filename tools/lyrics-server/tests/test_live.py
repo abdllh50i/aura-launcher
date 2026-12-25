@@ -76,8 +76,11 @@ class StandIn(threading.Thread):
         if c["kind"] == "shot":
             return 1, "jpg", b"\xff\xd8picture"
         if c["kind"] == "put":
-            code, data = self.ask("/api/live/file?id=" + c["file"])
-            same = code == 200 and hashlib.sha256(data).hexdigest() == c["sha256"]
+            # (it breaks off once on the way and goes on from there, as LiveLink.kt does)
+            data = self.ask("/api/live/file?id=" + c["file"])[1][:c["bytes"] // 3]
+            code, rest = self.ask("/api/live/file?id=%s&from=%d" % (c["file"], len(data)))
+            data += rest
+            same = code == 200 and len(data) == c["bytes"] and hashlib.sha256(data).hexdigest() == c["sha256"]
             return int(same), "text", b"there" if same else b"broken"
         return 0, "text", b"unknown"
 

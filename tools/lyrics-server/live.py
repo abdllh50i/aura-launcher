@@ -8,7 +8,7 @@ The car is behind a phone's network and nothing can reach it from outside, so th
   POST /api/live/poll                   body: what the unit says of itself (JSON). The answer waits up to HOLD seconds
                                         for something to do: {"ok": true, "do": {...} or null}
   POST /api/live/result?id=&ok=&ms=&type=      body: what came of it
-  GET  /api/live/file?id=               a file on its way onto the unit
+  GET  /api/live/file?id=&from=         a file on its way onto the unit, from that byte on (a phone's network breaks off)
 
 What is to be done comes from THIS PC'S DISK and from nowhere else: a file in <cache>/live/in, which only a program on
 this PC can put there (the commands below). No request can, whoever has the key: there is no route for it, and there
@@ -374,8 +374,9 @@ def main(argv=None):
             if not h["ok"]:
                 return 1
             if a.do == "install":
-                # (AMRI's own process goes with it: the shell does it behind its back, and what came of it stands in a file)
-                return ran("setsid sh -c 'sleep 1; pm install -r -d %s > %s.log 2>&1' </dev/null >/dev/null 2>&1 &" % (there, there), touch=True)
+                # (AMRI's own process goes with it: the shell does it behind its back, and what came of it stands in a file.
+                # adbd hangs up on a shell's whole group when the shell ends: the one behind must not hear that)
+                return ran("rm -f %s.log; trap '' HUP; setsid sh -c 'sleep 1; pm install -r -d %s > %s.log 2>&1; am start -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null 2>&1' </dev/null >/dev/null 2>&1 & sleep .5; echo 'installing: wait, then read %s.log'" % ((there,) * 4), touch=True)
         elif a.do == "say":
             h, said = u.ask("say", a.wait + 5, touch=True, text=a.words, wait=int(a.wait * 1000))
             out(said.decode("utf-8", "replace"))
