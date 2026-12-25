@@ -3867,3 +3867,63 @@ In plain terms: with a long intro about one word-timed song in ten was shown at 
 * Not on the unit yet. The songs are made up, and the stand-in does what Naghm's source says it does.
 * Naghm could say who set the offset it sends (its own estimate or the owner). Then nothing would have to be guessed. That is a change in the iPhone app and was not made here.
 * A song he left and came back to is still not heard again (see beta.15).
+
+## What the car says (2.0.0-beta.17: `system/CarLink.kt`, `system/CarWire.kt`)
+
+Doors, tyres, steering wheel, parking sensors, battery, fuel and the km to the service, as the car's CAN box says them. `CarLink` holds them for the screens (null: the car has not said, and for some of it may never say). `CarWire.kt` has the bytes and the rules as code without Android (`CarWireTest`, `CarStateTest`). All of it was read out of the firmware's CAN app (`com.nwd.can.setting` v.26, its parser `changan.raise`). **Nothing of it has been seen on his car yet**: the next Screen check tells what the car really sends (`j_car`, `carLink`).
+
+**Two ways in**, both through the CAN app:
+
+* **Its binder**, over the gear's connection (`CanGear`): after the car info (17) it is asked for doors (11), steering wheel (13), sensors (15), air (9) and tyres (33), one by one, so a kind it does not have costs only itself. Never 27, which changes what every other client gets. A frame is `6E <kind> <length> <data> FF` and comes when something changes; "all closed" at the start is never said. The CAN app waits for our answer to each, so `CarLink` only notes it there and tells the screens on the main thread.
+* **The box's raw messages**, `2E <kind> <length> <data> <check>`: this car's tyres, battery, fuel and service go to the CAN app's own page and to nobody else. But it writes every raw message into its log while its debug switch is on, the broadcast `com.nwd.netapp.ACTION_DEBUG_DOOR` (`ext_appkey` canapp, `ext_cmd` business_debug, `ext_cmd_data` 1). That is a variable in its process: gone with the process, nothing is left in the firmware's settings. AMRI may not read another app's log, so the unit's own adbd does: `LocalAdb.stream`, `logcat --pid=… -v raw -T 1 CAN:D *:S`, one thread at background priority.
+
+**The log, in detail**
+
+* The switch is sent half a second after the log is open, so nothing is switched on where adbd refuses. What the log hands out before that does not count: `-T 1` always gives one last line first, and it may be hours old, with a door in it that is long closed.
+* When it ends (the CAN app went, adbd went, nobody answered) it is opened again after 5 s, 30 s, 2 min and then every 10 min; one that ran 10 min starts the waits anew. An adbd that refuses or wants a key is left alone until the CAN app comes back.
+* Closing the socket ends the `logcat`, also a silent one. The unit's adbd has no pipe for a plain `shell:`, it takes a terminal instead (its own words: "Can't create raw subprocess without shell protocol, using PTY in raw mode instead"), and that hangs up.
+* The CAN app builds the text of each log line whether its switch is on or not. On, it writes about three lines for every message of the box, one of them ours. The others are dropped here. They also fill the unit's log (4 MB), so the check's own `logcat` parts look back less far than before.
+
+**The bytes** (hex; wheels and doors front left, front right, back left, back right)
+
+| Message | Its data |
+|---|---|
+| frame 03, doors | 80 40 20 10 the four doors, 08 trunk, 04 bonnet; set: open |
+| frame 06, steering wheel | degrees, low byte first, 80 in the high byte: to the left. Behind it the farthest it goes (550) and the number of the camera's picture of the lines (0 to 90, 45 straight on) |
+| frame 04, sensors | back L LC RC R, front L LC RC R: 1 very near to 10 far, anything else nothing there. The 12 bytes behind them are not used |
+| raw 3A, doors | 20 10 08 04 the four doors, 02 trunk, 01 bonnet (40: the sunroof). Then the km to the service, high byte first |
+| raw 29, steering wheel | tenths of a degree **to the left**, signed, high byte first |
+| raw 38, tyres | four temperatures (less 40 °C), four pressures (/ 70 − 0.1, the firmware's own sum and in bar by its own unit). 0 and FF: no value |
+| raw 39, tyre warnings | a byte a wheel: bit 0 too high, 1 too low, 2 a fault, 3 hot, 4 losing air fast, 5 and 7 the sensor not heard |
+| raw 54 | second byte the battery in tenths of a volt, third the fuel in percent |
+| raw 22 and 23, sensors | back and front, 1 far, 2 nearer, 3 very near: 10, 5 and 2 on the frames' scale, as the CAN app makes them |
+
+A service of 0 km, a fuel of 0 % and a warning byte of FF are taken for "does not know".
+
+**Whom to believe** (`CarState`)
+
+* A door frame wins until the CAN app goes or the unit sleeps, because the firmware may swap left and right by its settings (`car_config_front_door_need_reverse`, `car_config_back_door_need_reverse`). Until the first one the box's raw doors are used, with the same swap. The sensors go the same way.
+* **The steering wheel comes over the binder only in reverse**, for the camera's lines, and in steps of 12 degrees. While driving it can only come from raw 29. For 1.5 s after a frame a raw angle is taken if it is within 13 degrees of it: finer, but not something else. A frame's angle is forgotten when reverse ends, or the wheels would stand turned for the whole drive. `can_track_line_reverse` turns the raw angle round as it does the frame's.
+* The screens are told of a steering wheel that turned 2 degrees or more, and never of the same thing twice.
+
+**A sleep.** `uptimeMillis` stands still while the unit sleeps with the ignition off, `elapsedRealtime` does not. The two are compared before anything is believed, at `SCREEN_ON` and at the firmware's wake broadcast. After a sleep doors, steering wheel, sensors and battery are not known until the car speaks again. The tyres stay over a short stop and are forgotten once the unit has slept an hour in all since their last word. When the CAN app goes, doors, steering wheel and sensors go with it and the rest stays.
+
+**The Screen check** (`j_car`, `carLink`): `binder` (which kinds were taken), `log` (running, since when, lines, whether the switch was heard, why it last ended), `frames`, `raw` and `raw7D` (the general message, by its first byte): how often each kind came, its last 40 bytes and how long ago, at most 24 kinds each. `known` is what was made of it, with every door ever seen open by each way (is left left?) and the farthest the wheel was turned (is the scale right?). `firmware` has the settings that swap or stop the frames.
+
+**Without a car** (debug builds; played as real bytes through the same code): `adb shell am broadcast -a com.abdllh.aura.debug.CAR` with
+
+* `--ei doors 1` (1 front left, 2 front right, 4 back left, 8 back right, 16 trunk, 32 bonnet, added up; 0 all closed, -1 not known: that forgets steering wheel and sensors too),
+* `--es tyres "2.3,2.3,2.2,1.8" --es temps "31,31,33,34" --ei tyrewarn 8` (the wheels as the doors; a value left out or `-` is a wheel without one),
+* `--ef steer 90` (to the right), `--ei fuel 55 --ef volts 12.6`, `--ei service 5000`,
+* `--es radar "0,0,3,1,0,0,0,0"`,
+* `--es hex 2E3A03200000A2` (a raw message), `--es frame 6E030180FF` (a frame; after one with doors the raw doors no longer count, until `--ei doors -1`).
+
+**Tried** on the PC only: the unit tests, and `CarLink`, `CanGear` and `LocalAdb` themselves with a pretend CAN app, a pretend adbd and a clock of their own (one kind refused, the waits, the switch sent again, an adbd that refuses, a sleep, every debug broadcast). `scripts/fake_adbd.py` cannot stand in for the log: an emulator has no CAN app to read one from. The tools and options the command uses (`pidof`, `logcat --pid`, `-T`) are in the unit's firmware.
+
+**Not known**
+
+* Whether this car's box sends these messages at all, how often, and whether tyres have sensors. In his report of 2026-12-22 the CAN app had sent 2284 car infos and no gear; they may be the unit's own GPS speed.
+* Whether left is left, whether right is plus, and the scale of the angle.
+* The unit of the pressure: the sum and the unit are the firmware's, a gauge has not been held to it.
+* What the CAN app's log costs on the unit.
+* The sensors' last levels may stand after they switch off, since the CAN app only tells changes. Show them only in reverse or at a walking pace.

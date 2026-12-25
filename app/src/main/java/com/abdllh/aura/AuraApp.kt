@@ -114,6 +114,7 @@ class AuraApp : Application() {
             NwdBridge.stopBootTip(this) // (one an earlier AMRI started this boot)
             com.abdllh.aura.system.BetaLeftovers.removeOnce(this) // what a 1.6.1 beta left over the Bluetooth daemon
             Gear.init(this)
+            com.abdllh.aura.system.CarLink.start(this) // doors, tyres, steering wheel, as the car itself says them (over the gear's connection)
             com.abdllh.aura.system.DriveState.init(this) // Parked or Moving, the one source (after the gear it reads)
             com.abdllh.aura.phone.Calls.init(this) // a phone call: AMRI's own card and ring, not the stock window
             com.abdllh.aura.phone.BtMessages.init(this) // phone SMS/iMessage over Bluetooth MAP (ACTION_BT_SHORT_LETTER)

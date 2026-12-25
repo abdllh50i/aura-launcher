@@ -1,8 +1,11 @@
 package com.abdllh.aura.system
 
+import android.os.Process
 import android.util.Log
 import java.io.ByteArrayOutputStream
+import java.io.Closeable
 import java.io.DataInputStream
+import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.ByteBuffer
@@ -25,6 +28,10 @@ object LocalAdb {
     private const val VERSION = 0x01000000
     private const val MAXDATA = 256 * 1024
 
+    /** Why nothing ran: adbd is there and will not have us (asking again changes nothing). */
+    const val WANTS_KEY = "adbd asks for authorisation"
+    const val REFUSED = "adbd refused the shell"
+
     /** Debug builds may point at a test double (fake_adbd.py through the emulator's 10.0.2.2 host alias). */
     @Volatile var host = "127.0.0.1"
     @Volatile var port = 5555
@@ -39,13 +46,7 @@ object LocalAdb {
             s.soTimeout = timeoutMs
             val out = s.getOutputStream()
             val inp = DataInputStream(s.getInputStream())
-            out.write(packet(A_CNXN, VERSION, MAXDATA, "host::\u0000".toByteArray()))
-            out.flush()
-            var msg = read(inp)
-            while (msg.cmd != A_CNXN) {
-                if (msg.cmd == A_AUTH) return Result(false, "adbd asks for authorisation")
-                msg = read(inp)
-            }
+            if (!greet(out, inp)) return Result(false, WANTS_KEY)
             val local = 1
             out.write(packet(A_OPEN, local, 0, "shell:$cmd\u0000".toByteArray()))
             out.flush()
@@ -62,7 +63,7 @@ object LocalAdb {
                     }
                     A_CLSE -> {
                         // closed before it was ever accepted (OKAY): adbd refused to open the shell
-                        if (remote == 0) return Result(false, "adbd refused the shell")
+                        if (remote == 0) return Result(false, REFUSED)
                         out.write(packet(A_CLSE, local, remote, ByteArray(0)))
                         out.flush()
                         return Result(true, text.toString("UTF-8").replace("\r\n", "\n").trim())
@@ -78,7 +79,96 @@ object LocalAdb {
         }
     }
 
+    /**
+     * Runs a command that goes on for hours and hands its output out line by line as it comes: [onLine], on the stream's own
+     * thread (a daemon at background priority). It ends with [Closeable.close], or by itself: then, and only then, [onEnd]
+     * gets the reason. Once the command runs nothing times out (a quiet one is not a broken one, and an adbd that goes away
+     * closes the socket). Nothing of it goes to the log.
+     */
+    fun stream(cmd: String, onLine: (String) -> Unit, onEnd: (String) -> Unit = {}): Closeable = Stream(cmd, onLine, onEnd).apply { start() }
+
+    private class Stream(private val cmd: String, onLine: (String) -> Unit, private val onEnd: (String) -> Unit) : Thread("aura-adb-stream"), Closeable {
+        private val socket = Socket()
+        private val lines = Lines(onLine)
+        @Volatile private var closed = false
+
+        init { isDaemon = true }
+
+        override fun run() {
+            try { Process.setThreadPriority(Process.THREAD_PRIORITY_BACKGROUND) } catch (_: Throwable) { }
+            val why = try { talk() } catch (t: Throwable) { t.toString() }
+            shut()
+            if (!closed) onEnd(why)
+        }
+
+        private fun talk(): String {
+            socket.connect(InetSocketAddress(host, port), 2000)
+            socket.soTimeout = 15_000
+            val out = socket.getOutputStream()
+            val inp = DataInputStream(socket.getInputStream())
+            if (!greet(out, inp)) return WANTS_KEY
+            val local = 1
+            out.write(packet(A_OPEN, local, 0, "shell:$cmd\u0000".toByteArray()))
+            out.flush()
+            var remote = 0
+            while (true) {
+                val m = read(inp)
+                when (m.cmd) {
+                    A_OKAY -> { remote = m.arg0; socket.soTimeout = 0 }
+                    A_WRTE -> {
+                        lines.add(m.data)
+                        out.write(packet(A_OKAY, local, m.arg0, ByteArray(0))) // (only now: adbd sends no more than is read)
+                        out.flush()
+                    }
+                    A_CLSE -> return if (remote == 0) REFUSED else "the command ended"
+                }
+            }
+        }
+
+        /** The command ends with it, also one that is silent: adbd runs even a plain shell on a terminal of its own, which hangs up when the socket goes. */
+        override fun close() { closed = true; shut() }
+
+        private fun shut() { try { socket.close() } catch (_: Throwable) { } }
+    }
+
+    /** Cuts what comes in pieces into lines (ended by LF, or by CR LF where a terminal made that of it). Of an endless line only the first [MAX_LINE] bytes are kept. */
+    internal class Lines(private val onLine: (String) -> Unit) {
+        private val line = ByteArrayOutputStream(256)
+
+        fun add(piece: ByteArray) {
+            var from = 0
+            for (i in piece.indices) if (piece[i] == LF) { keep(piece, from, i); from = i + 1; end() }
+            keep(piece, from, piece.size)
+        }
+
+        private fun keep(b: ByteArray, from: Int, to: Int) {
+            val n = minOf(to - from, MAX_LINE - line.size())
+            if (n > 0) line.write(b, from, n)
+        }
+
+        private fun end() {
+            val s = line.toString("UTF-8")
+            line.reset()
+            onLine(s.trimEnd('\r'))
+        }
+
+        companion object {
+            const val MAX_LINE = 4096
+            private const val LF = '\n'.code.toByte()
+        }
+    }
+
     private class Msg(val cmd: Int, val arg0: Int, val arg1: Int, val data: ByteArray)
+
+    /** The greeting; false: this adbd wants a key first. */
+    private fun greet(out: OutputStream, inp: DataInputStream): Boolean {
+        out.write(packet(A_CNXN, VERSION, MAXDATA, "host::\u0000".toByteArray()))
+        out.flush()
+        while (true) when (read(inp).cmd) {
+            A_CNXN -> return true
+            A_AUTH -> return false
+        }
+    }
 
     private fun read(inp: DataInputStream): Msg {
         val h = ByteArray(24)

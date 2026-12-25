@@ -10,6 +10,8 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.Parcel
 import android.util.Log
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.util.concurrent.Executors
 
 /**
@@ -24,6 +26,9 @@ import java.util.concurrent.Executors
  *    understand the frames.
  * CAN app v.24 (the copy in /system) has no gear; v.26 fills it only for some cars and boxes — the Raise boxes (Changan
  * among them) give 1 P, 2 R, 3 N, 4 D (11..15: the forward gears of S / M). Frames of another layout are ignored.
+ *
+ * The same connection carries what else the CAN app hands out (doors, steering wheel, parking sensors, air, tyres): it is
+ * asked for after the car info, and goes to [CarLink] as it is ([ear]).
  */
 object CanGear {
     private const val TAG = "AuraCanGear"
@@ -33,6 +38,8 @@ object CanGear {
     private const val CALLBACK = "com.nwd.can.sdk.outer.adil.ICanRemoteModelCallback"
     private const val TX_INIT_SDK = 2
     private const val TX_ADD_CAR_INFO_CALLBACK = 17
+    /** The other kinds, each with a list of its own in the CAN app; the frames say which kind they are, so one callback does for all. (Never 27: see above.) */
+    private val TX_ADD_MORE = listOf("doors" to 11, "steer" to 13, "radar" to 15, "air" to 9, "tyres" to 33)
     private const val TX_ON_CAN_DATA = 1
     private const val TX_ON_CAR_INFO = 2
     private const val SDK_APP = "nwdapp"
@@ -54,6 +61,18 @@ object CanGear {
 
     /** Car-info messages from the CAN app so far (diagnostics: does it talk to us at all?). */
     @Volatile var messages = 0; private set
+
+    /** Who gets everything the CAN app sends, as it came. Called on the CAN app's own calls, which wait for it: it has to be quick. */
+    interface Ear {
+        /** Connected, and asked for each kind: false where the CAN app would not have it. */
+        fun asked(kinds: Map<String, Boolean>)
+        fun frame(f: ByteArray)
+        /** An object instead of a frame (2 car info, 3 the amplifier, 4 tyres): only its first bytes. */
+        fun other(code: Int, head: ByteArray)
+        fun gone()
+    }
+
+    @Volatile var ear: Ear? = null
 
     /**
      * The CAN box and the car the CAN app is set up for ("Raise · Changan Eado 2018"), from its configuration
@@ -140,7 +159,12 @@ object CanGear {
             val s = b ?: return
             worker.execute {
                 call(s, TX_INIT_SDK) { it.writeString(SDK_APP); it.writeString(SDK_KEY); it.writeByte(0); it.writeString("") }
-                if (call(s, TX_ADD_CAR_INFO_CALLBACK) { it.writeStrongBinder(callback) }) Log.i(TAG, "listening to the CAN car info")
+                val info = call(s, TX_ADD_CAR_INFO_CALLBACK) { it.writeStrongBinder(callback) }
+                if (info) Log.i(TAG, "listening to the CAN car info")
+                // one by one: a kind this CAN app does not have costs nothing but itself
+                val kinds = linkedMapOf("carInfo" to info)
+                for ((kind, code) in TX_ADD_MORE) kinds[kind] = call(s, code) { it.writeStrongBinder(callback) }
+                ear?.asked(kinds)
             }
         }
 
@@ -156,6 +180,7 @@ object CanGear {
     private fun gone() {
         raw = -1
         main.post { onGear?.invoke(-1) } // an old gear must not stay on screen
+        ear?.gone()
     }
 
     private fun call(b: IBinder, code: Int, write: (Parcel) -> Unit): Boolean {
@@ -184,19 +209,29 @@ object CanGear {
             if (code < FIRST_CALL_TRANSACTION || code > LAST_CALL_TRANSACTION) return super.onTransact(code, data, reply, flags)
             try {
                 data.enforceInterface(CALLBACK)
-                messages++
+                val start = data.dataPosition()
+                val f = if (code == TX_ON_CAN_DATA) data.createByteArray() else null
+                if (code == TX_ON_CAR_INFO || (f != null && f.size > 1 && f[1] == 2.toByte())) messages++
                 val g = when (code) {
-                    TX_ON_CAN_DATA -> fromFrame(data.createByteArray())
+                    TX_ON_CAN_DATA -> fromFrame(f)
                     TX_ON_CAR_INFO -> if (data.readInt() != 0) fromCarInfo(data) else null
                     else -> null
                 }
                 if (g != null && g != raw) { raw = g; main.post { onGear?.invoke(g) } }
+                if (f != null) ear?.frame(f) else ear?.let { data.setDataPosition(start); it.other(code, head(data)) }
             } catch (t: Throwable) {
                 Log.w(TAG, "car info: $t")
             }
             reply?.writeNoException()
             return true
         }
+    }
+
+    /** The first bytes of an object nobody here can read. */
+    private fun head(p: Parcel): ByteArray {
+        val b = ByteBuffer.allocate(40).order(ByteOrder.LITTLE_ENDIAN)
+        while (b.remaining() >= 4 && p.dataAvail() >= 4) b.putInt(p.readInt())
+        return b.array().copyOf(b.position())
     }
 
     /** The packed car info: 6E 02 71, 113 data bytes, FF; anything else (other kinds of data, another layout) is not it. */
