@@ -31,6 +31,7 @@ import com.abdllh.aura.music.PhoneLink
 import com.abdllh.aura.nav.CarLocation
 import com.abdllh.aura.nav.Places
 import com.abdllh.aura.system.CanGear
+import com.abdllh.aura.system.CarLink
 import com.abdllh.aura.system.Device
 import com.abdllh.aura.system.Gear
 import com.abdllh.aura.system.SystemProps
@@ -706,6 +707,7 @@ internal object Collect {
         o.put("canBoxVersion", CanGear.boxVersion(c) ?: JSONObject.NULL)
         o.put("canBox", CanGear.boxInfo(c) ?: JSONObject.NULL).put("canAppKnowsGear", CanGear.supported(c)).put("canGearPossible", CanGear.gearPossible(manager) ?: JSONObject.NULL)
         o.put("canMessages", CanGear.messages).put("canGearRaw", CanGear.raw)
+        o.put("carLink", try { CarLink.report() } catch (t: Throwable) { JSONObject().put("error", t.toString()) }) // (what the car really sends: doors, tyres, steering wheel)
         o.put("volume", try { volume(c) } catch (t: Throwable) { JSONObject().put("error", t.toString()) })
         return o
     }

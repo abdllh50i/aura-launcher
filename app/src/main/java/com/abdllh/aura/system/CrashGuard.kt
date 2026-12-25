@@ -130,7 +130,7 @@ object CrashGuard {
         // display and the music buttons start here when this process began with the switch on (both idempotent)
         try {
             if (enabled) {
-                VolumeHud.init(ctx); MusicKeys.init(ctx); HomeGuard.init(ctx); Gear.init(ctx); VolumeHud.apply(ctx)
+                VolumeHud.init(ctx); MusicKeys.init(ctx); HomeGuard.init(ctx); Gear.init(ctx); CarLink.start(ctx); VolumeHud.apply(ctx)
                 com.abdllh.aura.phone.Calls.init(ctx); com.abdllh.aura.phone.Calls.apply(ctx); MusicKeys.applyRules()
                 Notices.apply(ctx)
             } else {
