@@ -3920,9 +3920,18 @@ A service of 0 km, a fuel of 0 % and a warning byte of FF are taken for "does no
 
 **Tried** on the PC only: the unit tests, and `CarLink`, `CanGear` and `LocalAdb` themselves with a pretend CAN app, a pretend adbd and a clock of their own (one kind refused, the waits, the switch sent again, an adbd that refuses, a sleep, every debug broadcast). `scripts/fake_adbd.py` cannot stand in for the log: an emulator has no CAN app to read one from. The tools and options the command uses (`pidof`, `logcat --pid`, `-T`) are in the unit's firmware.
 
+**His car's first report with this in it** (2026-12-25, beta.17: he had opened a door and nothing opened on the screen). The binder was connected and all six kinds were taken; the CAN app's log ran for 109 s, 122 lines, its switch was heard. What came: one empty AC frame and 16 car infos with nothing in them but the unit's own GPS speed. **Not one message of the box**, so there was nothing to open. Either there is no box or it is not connected, or it talks another protocol or at another rate than the one chosen in the firmware ("Raise · ChangAn Eado DT 2018-Now(2Gen)"). Since beta.18 `j_car` has what tells these apart:
+
+* `carBox`: the serial ports' own counters (`tx`, `rx`) and who holds them: a port that has received nothing has no box at its other end; one that receives while `raw` stays empty has one that talks another language. With them the CAN app's own settings.
+* `carLink.log.said`: the first 40 kinds of its log's lines that were no message of the box, digits as `#`, with their counts.
+
+The car's card (`CarCard.silent`) has no dashes at the wheels of a car that has sent nothing, and a tap there says so.
+
+**The whole way without a box, on the unit** (through "The live link", with him there): the CAN app takes a message from the broadcast `com.nwd.can.ACTION_DEBUG_CMD` as if the box had said it: `--es can_data "2E 3A 03 20 00 00 A2"` is the driver's door open, `"2E 3A 03 00 00 00 C2"` everything shut.
+
 **Not known**
 
-* Whether this car's box sends these messages at all, how often, and whether tyres have sensors. In his report of 2026-12-22 the CAN app had sent 2284 car infos and no gear; they may be the unit's own GPS speed.
+* Whether this car's box sends these messages at all (see above), how often, and whether tyres have sensors.
 * Whether left is left, whether right is plus, and the scale of the angle.
 * The unit of the pressure: the sum and the unit are the firmware's, a gauge has not been held to it.
 * What the CAN app's log costs on the unit.
@@ -3946,8 +3955,15 @@ The bottom row's Phone opened the firmware's dial pad. Now it is a panel of AMRI
 * The service asks the phone for nothing by itself when one links, and never loads a book again once it keeps a single row. A number saved on the phone later is only there after a refresh (the arrow over the letters, 62).
 * It says "done" with no names as well: that is an iPhone that does not allow it (Settings, Bluetooth, the car's info button, Sync Contacts), and the card says so.
 * An error in it ends in silence, and it refuses the call log while it loads names.
+* **A call log can lock it.** The daemon under it (`gocsdk_8800`) ends the names with `PC` and a log with `PE`; the service knows `PC` and not `PE`. A log that gives nothing leaves it waiting for good, and from then on it refuses names and logs alike until the phone is linked anew. Its own watch after 50 s only says "done" and frees nothing.
+* 62 first throws away the names it has put by, also when it then refuses.
+* The daemon asks an iPhone for a phone book as it asks any phone (it leaves out only two kinds, both not Apple's), over the connection that stands. "Done" some 50 ms after the asking is therefore the phone's own answer: there was nothing for it to take.
 
 **What asks for what** (`PhoneKeeper`, no Android in it). One question at a time: which phone, the names kept, else the names from the phone, then the calls. Each has a time it may take (10 s for what is only looked up, 25 s to the first name, 55 s for a refresh, 8 s between two), after which what came so far is taken. It ends in one of four states: no phone, loading, ready, nothing came. It starts 15 s after AMRI does, 8 s after a phone links, and when the screen comes up; the calls are asked for again 3 s after a call. When the phone goes, everything of it goes.
+
+* **No names, no log** (2.0.0-beta.18): a phone that gives no names is not asked for its calls, which would lock the service (above) and make "Try again" useless. "Try again" under an empty list asks for the names first.
+* **`stuck`**: a log was asked for and its end never came. What came of it is kept, only the lists that did not come say so (`callsLost`), the service is not asked again and again, and a refresh is not sent (it could only lose the names): the arrow says that new names come when the phone connects again. Unlinking frees it; so does a "done" that comes late.
+* **Calls had here** (`happened`): a call that rings, is answered or dialled while the phone is linked is in its list at once, over what the phone's log said, until that log has it too. In memory like the rest, and all there is with a phone that tells nothing.
 
 **In memory only.** No name and no number is written to a file, put in a log line or in a report. The Screen check's `q_phone` has counts, milliseconds and the class names of errors (`PhoneBook.report`).
 
@@ -3971,7 +3987,8 @@ The bottom row's Phone opened the firmware's dial pad. Now it is a panel of AMRI
 
 **Not known**
 
-* Whether the unit answers as its code reads: the provider, the callback's two codes, 13 and 22. `q_phone` of the next Screen check says how far it came (`from`, `namesMs`, `callsMs`, `silent`, `refused`, `storeError`), and `dials` against `dialsHeard` whether calls came about.
+* Why his iPhone gave no names. His report of 2026-12-25 (beta.17): `NOTHING` after 553 ms (500 of them the service's own wait), then the log that never ended, `silent` 1 and `refused` 7; the call from the screen came about (`dials` 1, `dialsHeard` 1). Most likely Sync Contacts is off for the car. Since beta.18 `q_phone.steps` has the daemon's own words on it (`BtSteps`: only the lines of named functions, every address and long number as `#`, no name ever), and the check asks for the names once more first, so that they are fresh.
+* Whether the provider and the callback's two codes answer as their code reads: no name has come through them yet.
 * How long his phone takes to give its names, and whether it does. The service gives a phone 50 s; the times above were set by that, not by a phone.
 
 ## His car on the screen (2.0.0-beta.17: `car/`, `ui/CarParts.kt`, `ui/CarStage.kt`, `ui/CarGl.kt`, `tools/car3d/parts.py`, `edges.py`, `above/`)
@@ -4036,3 +4053,23 @@ His words: the timing "مو سموذ، مو مثل Apple Music، وتحسه رو
 **To try it:** `scripts/word_songs.py <folder>` makes two songs with word times, held notes, syllables, two voices and a line of two rows; pushed to `files/probe`, `MusicProbe --es file en.json --ef pos <s> --ez playing true` plays one as the phone would (after an `ACTION_AVRCP_MUSIC_ID3` with its title); `--ei waver <ms>` makes the phone say its time every half second up to that much wrong. With ±150 ms the light goes on evenly; with ±180 it jumps now and then, as two readings can then lie more than 200 ms from what is shown.
 
 **On the unit** the Screen check's motion tests have `ui.lyrics` (9 s: counted Arabic words, held ones, two rows, two voices, readings up to 60 ms wrong, over the map), beside the others. On the emulator: 58.8 frames a second, the main thread .9 ms at the median. **Not known:** the unit's own numbers, and how it feels on his screen.
+
+## The 3D car's lamps are his car's (2.0.0-beta.18: `system/CarLamps.kt`, `ui/CarLampMap.kt`, `ui/CarGl.kt`, `car/CarAbove.kt`, `tools/car3d/lampmap.py`)
+His words after beta.17: "لفيت النور طفيتها شغلتها باقي طالعه شغاله". The lit lamps were part of the pictures, so nothing could put them out.
+
+* **Where it is known from.** The unit has the lamps' own wire, the one that dims its buttons at night. Its MCU reports it and the firmware keeps it in `Settings.System.mcu_light_state` (1 on, 0 off), with or without a CAN box. In his reports it was 1 in both of the night and 0 in the three of the day. `CarLamps` reads it at the start and hears its changes; a unit that has never said anything keeps its lamps lit, as before. One wire: it knows position lamps from none, not dipped from high beam, no indicators, no brake.
+* **The pictures.** The 180 frames of each theme, the crisp copy and the pictures from above are now the car with its lamps **off** (the same renders as in "A better look" with `nlamps=0`). What the lit ones add, on the car and in the floor, is a layer of its own: the render with them on less the one without, which is never less than nothing and is nothing outside a few small boxes. `python lampmap.py <renders with the lamps on> <with them off> app/src/main/assets/car` packs those boxes, at most five a frame, into one sheet a theme (`car-lampmap-*.webp`, .9 and 1.1 MB) with `car-lampmap.json` beside it. `CarGl` lays a frame's boxes over it as much as the lamps are on: lit in 160 ms, out in 280, as a lamp does. Frame and layer together are beta.17's picture (mean difference .023 of 255).
+* The frames changed, so the unit bakes both themes once more in the background after the update.
+* **Without a car:** `am broadcast -a com.abdllh.aura.debug.LAMPS --ei on 0|1|-1` (debug builds; -1: never said), or the real key, `settings put system mcu_light_state 0|1`. `j_car.lamps` in the Screen check has what is known and how often it changed.
+
+## The live link (2.0.0-beta.18: `diag/LiveLink.kt`, `diag/LiveCard.kt`, `settings/LivePage.kt`, `chrome/Strip.kt`, `tools/lyrics-server/live.py`)
+His words: "تسوي شي عشان تقعد تجرب واقرى وتشوف الشاشه حقتي على طول". A Screen check answers what it was built to ask, a day later. While this is on, his own PC sees the unit's screen, reads what the car and AMRI say, and tries things on it.
+
+* **His switch** (Settings › Car and system › Live link; the row is there only where his own lyrics server and its key are set). Off until he turns it on, off by itself after 3 h, and it lives through a restart of AMRI or the unit until then (`until`, the clock's time). While it is on there is a sign in the strip on every screen, blue while the PC answers; a tap leads to the switch.
+* **The unit asks, nothing listens.** The car is behind a phone's network. `POST /api/live/poll` with the server's key and a few words of its own (version, panel, speed, moving, lamps, doors; no place, no name) is held for 22 s and answered with something to do or with nothing; what came of it goes to `/api/live/result`, a file for the unit comes from `/api/live/file`.
+* **What there is to do comes from that PC's disk and from nowhere else**: files in `<cache>/live/in`, put there by `live.py`. The server has no route for it, and must never get one: what is asked for runs in the unit's root shell (`LocalAdb`). Whoever has the key can at most pretend to be a unit.
+* **Not while he drives.** `live.py` marks what touches the screen or changes something (`tap`, `swipe`, `key`, `say`, `push`, `install`, and a `run` with `input` in it), and the unit refuses that while the car moves, by its own knowledge at that moment. Looking goes on.
+* **`live.py`** (its head has every command): `state`, `wait`, `shot`, `film`, `run`, `report [parts]` (parts of the Screen check as they are now, `ScreenCheck.now`), `pull`, `push`, `tap`, `swipe`, `key`, `say` (a card with one button over everything), `install`. The key is never in what it prints. `AMRI_LYRICS_CACHE` says where the cache is.
+* What was asked for is done once, also over a restart (`last`, kept before it is done), and what nobody came for in 40 s is dropped.
+* **Without a car:** a stand-in server on another port with a key of its own, `scripts/fake_adbd.py` as the unit's shell, and `setprop debug.aura.adb 10.0.2.2:<port>`, `debug.aura.unit 1`. `tests/test_live.py` tries the server's side against a pretend unit.
+* **Not known:** how long a picture takes to come from the car over the phone's network.

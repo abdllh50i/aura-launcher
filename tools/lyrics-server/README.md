@@ -100,6 +100,29 @@ Notes:
 Settings → Display & sound → Music → **Lyrics server**: the address (`https://lyrics.example.com`) and the key, then
 *Test* ("The server answers (1.0 · large-v3-turbo)"). **Sync lyrics by listening** is off until you turn it on.
 
+## The live link (from AMRI 2.0.0-beta.18)
+
+While **Settings → Car and system → Live link** is on in the car, this PC sees the car's screen, reads what the car and
+AMRI say, and can try things on it, at once. It is off until you turn it on, goes off by itself after 3 hours, and a sign
+at the top of the car's screen says so all the while. While the car moves this PC only looks: the unit refuses to be
+touched.
+
+The car asks this server whether there is something to do. What there is to do comes only from this PC's disk
+(`lyrics-cache\live\in`), where `live.py` puts it; nobody can put it there over the network, not even with the key.
+`live.py` is run with the environment's Python on the PC the server runs on:
+
+```
+..\lyrics-venv\Scripts\python.exe tools\lyrics-server\live.py state        is the car there, and what does it say
+...live.py wait                              until it is there
+...live.py shot                              its screen (into lyrics-cache\live\shots)
+...live.py report j_car q_phone              parts of the Screen check, as they are now
+...live.py run "getprop ro.build.id"         a command in the unit's own shell
+...live.py say "open the driver's door"      words on the car's screen, until its button is tapped
+```
+
+The other commands (`film`, `pull`, `push`, `tap`, `swipe`, `key`, `install`) are in its first lines. When the server
+runs from another folder than the cache's neighbour, set `AMRI_LYRICS_CACHE` for `live.py` as for the server.
+
 ## What the server does (API)
 
 All answers are JSON (UTF-8). The key goes in the header `X-Lyrics-Key` (or `?key=`).
@@ -114,6 +137,9 @@ All answers are JSON (UTF-8). The key goes in the header `X-Lyrics-Key` (or `?ke
 | `POST /api/sync/file?id=&name=` | body: the song's file (deleted once decoded) |
 | `GET /api/sync?id=&words=1` | `{"mode", "lrc", "times", "covered", "show", "done", "pending", "enhanced", "words", "diag", ...}` |
 | `POST /api/report` | body: the car's screen check (Settings › About), JSON up to 2 MB; kept in `<cache>/reports/<utc-time>.json` (`AMRI_LYRICS_CACHE`), the newest 200. `{"ok": true}` |
+| `POST /api/live/poll` | body: what the unit says of itself, JSON; held up to 22 s: `{"ok": true, "do": {...} or null}` (the live link) |
+| `POST /api/live/result?id=&ok=&ms=&type=` | body: what came of it, up to 64 MB |
+| `GET /api/live/file?id=` | a file on its way onto the unit |
 
 Untimed (no `times`): `covered` is the share of the sung lines that are timed by what was heard (or spread between two
 such lines); the car shows the timing from 70 % and stops listening at 90 %. Timed: `times` are the given ones and
@@ -176,6 +202,7 @@ tests\test_align.py --key KEY [--file]        the listening, end to end, with sp
 tests\test_words.py --key KEY [--mic 10] [--clock 0.8] [--untimed] [--file] [--half] [--wrong]
                                               the word times by listening, end to end, against every word's true time
 tests\test_units.py                           the word-time parts that need no server, sound or card
+tests\test_live.py                            the live link's server side, against a pretend unit (starts its own server)
 ```
 
 `test_words.py` makes its test songs with `tests/songmaker.py` (spoken lines made more like singing: held last
