@@ -189,7 +189,7 @@ def viterbi(lp, ids, first_by=None):
     path = np.empty(T, dtype=np.int64)
     for t in range(T - 1, -1, -1):
         path[t] = s
-        s -= back[t, s]
+        s -= int(back[t, s])  # (as an int8 the place itself would be one, and there is none past 127: a line of 64 letters)
     return np.where(path % 2 == 1, (path - 1) // 2, -1), total
 
 

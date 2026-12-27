@@ -25,23 +25,24 @@ import com.abdllh.aura.ui.IconButton
 import com.abdllh.aura.ui.Look
 import com.abdllh.aura.ui.Motion
 import com.abdllh.aura.ui.Palette
-import com.abdllh.aura.ui.Segmented
 import com.abdllh.aura.ui.Snack
 import com.abdllh.aura.ui.Spinner
 import com.abdllh.aura.ui.Surface
 import com.abdllh.aura.ui.SurfaceCard
 import com.abdllh.aura.ui.Tokens2
 import com.abdllh.aura.ui.Tones
+import com.abdllh.aura.ui.Type
 import com.abdllh.aura.ui.at
 import com.abdllh.aura.ui.enter
 import com.abdllh.aura.ui.exit
 import com.abdllh.aura.ui.fadeEnds
 import com.abdllh.aura.ui.fadeTo
+import com.abdllh.aura.ui.label
 import com.abdllh.aura.ui.surfaceImage
 
 /**
- * The phone: on the driver's side the pad, on the other a card with the phone's names and its missed, received and dialled calls. A tap on somebody calls. What is typed on the pad narrows the names
- * to those whose number has it. The people called most stand over the names, and the letters along the card's edge take the list to a name.
+ * The phone: on the driver's side the pad, on the other a card with the phone's names. A tap on somebody calls. What is typed on the pad narrows the names to those whose number has it, and the letters
+ * along the card's edge take the list to a name.
  *
  * What it shows is [PhoneBook]'s, and the call is [Calls]': in a call the keys send tones, the green button is the red one that ends it, and [CallHead] over the card says who it is.
  * Nothing here depends on the names: with none, for whatever reason, the pad still calls; and the firmware's own phone app stays in Apps, offered here where a call did not come about.
@@ -63,7 +64,7 @@ class PhonePanel(shell: HomeActivity) : Panel(shell, Screens.PHONE) {
     // ---- the card
     private val card = SurfaceCard(this, Surface.CARD)
     private val callHead = CallHead(this) { Tones.tick(this); Calls.setMicMuted(!Calls.micMuted) }
-    private val tabs = Segmented(this, listOf(R.string.phone_names, R.string.phone_missed, R.string.phone_received, R.string.phone_dialled).map { getString(it) }, equal = true, maxW = TABS_W) { tabPicked() }
+    private val title = label(Type.pageTitle, { Palette.ink })
     private val again = IconButton(this, R.drawable.ic_refresh, 26, LetterIndex.WIDTH, HEAD_H, token = { Palette.ink2 })
     private val againTurns = Spinner(this)
     private val list = ListView(this)
@@ -71,7 +72,6 @@ class PhonePanel(shell: HomeActivity) : Panel(shell, Screens.PHONE) {
     private val bubble = LetterBubble(this)
     private val note = StateNote(this)
     private val rowCircle = Initials(this, PersonRow.CIRCLE)
-    private val mostCircle = Initials(this, MostRow.CIRCLE)
 
     // ---- what is on it
     /** The digits typed for a call. */
@@ -81,10 +81,7 @@ class PhonePanel(shell: HomeActivity) : Panel(shell, Screens.PHONE) {
     /** Who is being called, until the car says there is a call. */
     private var calling = ""
     private var people = People.NONE
-    private var most: List<Person> = emptyList()
     private var names: List<Person> = emptyList()
-    private var calls: List<CallLine> = emptyList()
-    private var tab = NAMES
     private var narrowedBy = ""
 
     private enum class Mode { CALL, CALLING, ANSWER, ANSWERING, HANG }
@@ -95,42 +92,24 @@ class PhonePanel(shell: HomeActivity) : Panel(shell, Screens.PHONE) {
     private enum class Word(@JvmField val icon: Int, @JvmField val title: Int, @JvmField val how: Int = 0, @JvmField val act: Int = 0) {
         NO_PHONE(R.drawable.ic_iphone_off, R.string.phone_none, R.string.phone_none_how, R.string.phone_pair),
         NAMES_COME(0, R.string.phone_loading),
-        CALLS_COME(0, R.string.phone_loading_calls),
         NO_NAMES(R.drawable.ic_person, R.string.phone_nothing, R.string.phone_nothing_how, R.string.browse_retry),
-        /** Neither names nor calls: the phone allows neither, and the way is the same. */
-        NO_CALLS_EITHER(R.drawable.ic_phone, R.string.phone_nothing_calls, R.string.phone_nothing_how, R.string.browse_retry),
-        NO_CALLS(R.drawable.ic_phone, R.string.phone_nothing_calls, 0, R.string.browse_retry),
-        NO_MATCH(R.drawable.ic_person, R.string.phone_no_match),
-        NO_MISSED(R.drawable.ic_phone, R.string.phone_no_missed),
-        NO_RECEIVED(R.drawable.ic_phone, R.string.phone_no_received),
-        NO_DIALLED(R.drawable.ic_phone, R.string.phone_no_dialled)
+        NO_MATCH(R.drawable.ic_person, R.string.phone_no_match)
     }
     private var word: Word? = null
 
     private val adapter = object : BaseAdapter() {
-        override fun getCount() = (if (tab == NAMES) names.size else calls.size) + head
+        override fun getCount() = names.size
         override fun getItem(i: Int): Any? = null
         override fun getItemId(i: Int) = i.toLong()
-        override fun getViewTypeCount() = 2
-        override fun getItemViewType(i: Int) = if (i < head) 1 else 0
 
         override fun getView(i: Int, old: View?, parent: ViewGroup): View {
-            if (i < head) return (old as? MostRow ?: MostRow(this@PhonePanel, rtl, mostCircle) { call(it.number, it.name) }).apply { bind(most, end) }
-            val row = old as? PersonRow ?: PersonRow(this@PhonePanel, rtl, rowCircle).apply { setOnClickListener { if (number.isNotEmpty()) call(number, name) } }
-            if (tab == NAMES) {
-                val p = names[i - head]
-                val s = PhoneBook.pretty(p.number)
-                row.bind(p.name, p.number, s, if (typed.isEmpty()) null else PhoneDigits.mark(s, typed), 1, end)
-            } else {
-                val l = calls[i - head]
-                row.bind(l.name, l.number, PhoneBook.pretty(l.number), null, l.times, end)
-            }
+            val row = old as? PersonRow ?: PersonRow(this@PhonePanel, rtl, rowCircle).apply { setOnClickListener { call(number, name) } }
+            val p = names[i]
+            val s = PhoneBook.pretty(p.number)
+            row.bind(p.name, p.number, s, if (typed.isEmpty()) null else PhoneDigits.mark(s, typed), end)
             return row
         }
     }
-
-    /** The row of circles over the names. */
-    private val head: Int get() = if (tab == NAMES && most.isNotEmpty()) 1 else 0
 
     /** The room at the rows' far side: for the index, or only an edge. */
     private val end: Int get() = if (index.visibility == View.VISIBLE) LetterIndex.WIDTH else ROW_END
@@ -162,7 +141,8 @@ class PhonePanel(shell: HomeActivity) : Panel(shell, Screens.PHONE) {
         root.addView(callHead, Surface.CARD.at(CARD_X, TOP, CARD_W, CallHead.HEIGHT))
         callHead.visibility = View.INVISIBLE
         root.addView(card, Surface.CARD.at(CARD_X, TOP, CARD_W, CARD_H))
-        card.addView(tabs, at(fromStart(INSET, TABS_W), INSET, TABS_W, HEAD_H))
+        title.setText(R.string.phone_names)
+        card.addView(title, at(fromStart(TITLE_X, TITLE_W), INSET + (HEAD_H - Type.pageTitle.viewH) / 2, TITLE_W, Type.pageTitle.viewH))
         // (it stands over the index, in one line with the letters)
         card.addView(again, at(fromStart(CARD_W - LetterIndex.WIDTH, LetterIndex.WIDTH), INSET, LetterIndex.WIDTH, HEAD_H))
         card.addView(againTurns, at(fromStart(CARD_W - (LetterIndex.WIDTH + SPINNER) / 2, SPINNER), INSET + (HEAD_H - SPINNER) / 2, SPINNER, SPINNER))
@@ -214,7 +194,6 @@ class PhonePanel(shell: HomeActivity) : Panel(shell, Screens.PHONE) {
     override fun onOff() {
         typed = ""
         tones = ""
-        tabs.select(NAMES, false)
         sync()
         list.setSelection(0)
     }
@@ -278,7 +257,7 @@ class PhonePanel(shell: HomeActivity) : Panel(shell, Screens.PHONE) {
     /** The names from the phone again. What came of it is said at the end: the list may look the same. */
     private fun refresh() {
         refreshed = people
-        if (!PhoneBook.refresh()) { refreshed = null; Snack.show(this, R.string.phone_refresh_later) }
+        PhoneBook.refresh()
     }
 
     private var refreshed: People? = null
@@ -286,20 +265,13 @@ class PhonePanel(shell: HomeActivity) : Panel(shell, Screens.PHONE) {
     /** It stands there: from now on what changes may be seen to change. */
     private var arrived = false
 
-    private fun tabPicked() {
-        Tones.tick(this)
-        // (another list: what was typed belonged to the names)
-        if (tabs.selected != NAMES) typed = ""
-        sync()
-    }
-
     private fun toLetter(i: Int, y: Float) {
         val letter = people.letters.getOrNull(i) ?: return
         bubble.show(letter, (LIST_Y + y - LetterBubble.SIZE / 2f).coerceIn(INSET.toFloat(), (LIST_Y + index.height - LetterBubble.SIZE).toFloat()))
         if (i == letterAt) return
         letterAt = i
         list.smoothScrollBy(0, 0) // (a fling still running)
-        list.setSelectionFromTop(people.starts[i] + head, LETTER_DOWN)
+        list.setSelectionFromTop(people.starts[i], LETTER_DOWN)
     }
 
     private var letterAt = -1
@@ -314,8 +286,8 @@ class PhonePanel(shell: HomeActivity) : Panel(shell, Screens.PHONE) {
         list(s)
         words(s)
         val some = s.state != PhoneKeeper.State.NO_PHONE
-        tabs.visibility = if (some) View.VISIBLE else View.INVISIBLE
-        // (without the tabs the words stand in the middle of the whole card)
+        title.visibility = if (some) View.VISIBLE else View.INVISIBLE
+        // (without the title the words stand in the middle of the whole card)
         noteUp = if (some) 0f else (LIST_Y - INSET) / 2f
         note.translationY = (cardTo - cardY) / 2f - noteUp
         val turning = s.refreshing
@@ -349,7 +321,7 @@ class PhonePanel(shell: HomeActivity) : Panel(shell, Screens.PHONE) {
         else callHead.exit(dur = Tokens2.MS_bannerOut) { callHead.visibility = View.INVISIBLE }
     }
 
-    /** While there is a call the card stands under it, so that its tabs can be reached, and comes back after it. */
+    /** While there is a call the card stands under it, and comes back after it. */
     private fun makeRoom() {
         val low = Calls.state != Calls.State.IDLE
         if (low == lowered) return
@@ -456,46 +428,24 @@ class PhonePanel(shell: HomeActivity) : Panel(shell, Screens.PHONE) {
     }
 
     private fun list(s: PhoneBook.Shown) {
-        if (typed.isNotEmpty() && tabs.selected != NAMES) tabs.select(NAMES)
-        val t = tabs.selected
-        val other = t != tab
-        val nextMost = if (t == NAMES && typed.isEmpty() && s.most.size >= LEAST_MOST) s.most else emptyList()
-        val nextCalls = when (t) { MISSED -> s.missed; RECEIVED -> s.received; DIALLED -> s.dialled; else -> emptyList() }
         val narrowed = typed != narrowedBy
-        if (!other && !narrowed && s.people === people && nextMost === most && nextCalls === calls) return
-        if (narrowed || s.people !== people) names = if (typed.isEmpty()) s.people.all else s.people.narrow(typed)
-        tab = t
+        if (!narrowed && s.people === people) return
+        names = if (typed.isEmpty()) s.people.all else s.people.narrow(typed)
         people = s.people
-        most = nextMost
-        calls = nextCalls
         narrowedBy = typed
         index.set(people.letters)
-        index.visibility = if (t == NAMES && typed.isEmpty() && people.letters.length >= LEAST_LETTERS && people.all.size >= LEAST_INDEXED) View.VISIBLE else View.INVISIBLE
+        index.visibility = if (typed.isEmpty() && people.letters.length >= LEAST_LETTERS && people.all.size >= LEAST_INDEXED) View.VISIBLE else View.INVISIBLE
         adapter.notifyDataSetChanged()
-        if (other || narrowed) list.setSelection(0)
-        if (other && isTop) {
-            list.alpha = 0f
-            list.fadeTo(1f, Tokens2.MS_pageSwap)
-        }
+        if (narrowed) list.setSelection(0)
     }
 
     private fun words(s: PhoneBook.Shown) {
-        val none = if (tab == NAMES) names.isEmpty() else calls.isEmpty()
         val w = when {
             s.state == PhoneKeeper.State.NO_PHONE -> Word.NO_PHONE
-            !none -> null
-            tab == NAMES -> when (s.state) {
-                PhoneKeeper.State.LOADING -> Word.NAMES_COME
-                PhoneKeeper.State.NOTHING -> Word.NO_NAMES
-                else -> Word.NO_MATCH
-            }
-            // (they are asked for after the names)
-            s.state == PhoneKeeper.State.LOADING || !s.callsKnown -> Word.CALLS_COME
-            s.state == PhoneKeeper.State.NOTHING && s.missed.isEmpty() && s.received.isEmpty() && s.dialled.isEmpty() -> Word.NO_CALLS_EITHER
-            s.callsLost -> Word.NO_CALLS
-            tab == MISSED -> Word.NO_MISSED
-            tab == RECEIVED -> Word.NO_RECEIVED
-            else -> Word.NO_DIALLED
+            names.isNotEmpty() -> null
+            s.state == PhoneKeeper.State.LOADING -> Word.NAMES_COME
+            s.state == PhoneKeeper.State.NOTHING -> Word.NO_NAMES
+            else -> Word.NO_MATCH
         }
         if (w == Word.NAMES_COME) came(s.came)
         if (w == word) return
@@ -511,11 +461,7 @@ class PhonePanel(shell: HomeActivity) : Panel(shell, Screens.PHONE) {
         val w = word
         if (w == null) { note.visibility = View.INVISIBLE; return@Runnable }
         note.set(w.icon, getString(w.title), if (w.how == 0) "" else getString(w.how), if (w.act == 0) null else getString(w.act)) {
-            when (w) {
-                Word.NO_PHONE -> stock()
-                Word.NO_CALLS -> PhoneBook.callsAgain()
-                else -> refresh()
-            }
+            if (w == Word.NO_PHONE) stock() else refresh()
         }
         if (w == Word.NAMES_COME) came(PhoneBook.shown.came)
         if (note.visibility != View.VISIBLE) {
@@ -526,11 +472,6 @@ class PhonePanel(shell: HomeActivity) : Panel(shell, Screens.PHONE) {
     }
 
     private companion object {
-        const val NAMES = 0
-        const val MISSED = 1
-        const val RECEIVED = 2
-        const val DIALLED = 3
-
         const val KEYS = "123456789*0#"
         const val MOST_DIGITS = 20
         const val GAP = 8
@@ -551,15 +492,16 @@ class PhonePanel(shell: HomeActivity) : Panel(shell, Screens.PHONE) {
         const val INSET = 12
         const val HEAD_H = 60
         const val SPINNER = 24
-        const val TABS_W = CARD_W - INSET - GAP - LetterIndex.WIDTH
+        /** It begins where the circles under it do. */
+        const val TITLE_X = PersonRow.START.toInt()
+        const val TITLE_W = CARD_W - TITLE_X - GAP - LetterIndex.WIDTH
         const val LIST_Y = INSET + HEAD_H + GAP
         const val LIST_FOOT = 12
         const val BUBBLE_GAP = 20
 
         const val ROW_END = 18
 
-        /** Fewer circles than this look like a mistake, and a list this short needs no index. */
-        const val LEAST_MOST = 3
+        /** A list this short needs no index. */
         const val LEAST_LETTERS = 4
         const val LEAST_INDEXED = 15
         const val WAIT_MS = 400L

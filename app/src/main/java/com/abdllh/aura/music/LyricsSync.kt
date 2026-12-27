@@ -580,7 +580,7 @@ object LyricsSync {
             else -> "source+heard" // (some lines' words came with the lyrics, a word-timed source's)
         }
         val r = Lyrics.Result(true, lines, durationSec = shown.durationSec, source = shown.source, covered = shown.covered,
-            words = words, offsetMs = j.song.offsetMs)
+            words = words, offsetMs = j.song.offsetMs, site = shown.site, vid = shown.vid)
         Lyrics.onTimed?.invoke(j.song.title, j.song.artist, j.song.durationSec, r)
     }
 

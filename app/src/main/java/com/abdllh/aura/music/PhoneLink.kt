@@ -110,10 +110,18 @@ object PhoneLink {
     private var pingSentAt = 0L
     /**
      * 1.19 / 2.0-beta.9: the exact lyrics Naghm displays on the iPhone for [lyricsId] (titled [lyricsTitle]); null
-     * while none came, or when Naghm confirmed it has none ([lyricsReceivedId] == [id]).
+     * while none came, or when Naghm confirmed it has none ([lyricsReceivedId] == [id]). beta 19: a song the owner's
+     * analysis site has is shown with the site's own times, which Naghm's copy may be behind ([LyricsSite], [LyricsEngine.over]).
      */
     var lyrics: Lyrics.Result? = null
         private set
+    /** What Naghm itself sent for the song [id], and what the site has on it: [lyrics] is made of the two. */
+    private var naghms: Lyrics.Result? = null
+    private var naghmSaid = false
+    private var naghmsTranslations: Map<Int, String>? = null
+    private var site: LyricsEngine.SiteSong? = null
+    /** Naghm changed the song's lyrics while it plays: what the site had said till then ([Lyrics.Site.at]) is not to take their place. */
+    private var siteAfter = -1L
     var lyricsId = ""
         private set
     var lyricsTitle = ""
@@ -121,7 +129,7 @@ object PhoneLink {
     /** Track id for which Naghm most recently answered a `lyrics` packet (even if empty). */
     var lyricsReceivedId = ""
         private set
-    /** Optional Arabic translations sent alongside Naghm's lyrics. */
+    /** Optional Arabic translations sent alongside Naghm's lyrics, by the lines of [lyrics]. */
     var lyricsTranslations: Map<Int, String>? = null
         private set
     /** For the Screen check's report: the link's last news (kept across restarts, for reports from the unit). */
@@ -274,7 +282,7 @@ object PhoneLink {
                 connected = false
                 id = ""; title = ""; artist = ""; artUrl = ""; art = null; durationMs = 0L; playing = false
                 outputLatencyMs = 0L; lyricsOffsetMs = 0L; sent.clear(); rttMs = 0L; pingSentAt = 0L
-                lyrics = null; lyricsId = ""; lyricsTitle = ""; lyricsReceivedId = ""; lyricsTranslations = null
+                forgetLyrics()
                 if (was) { note("lost $host"); changed() }
             }
         }
@@ -310,12 +318,9 @@ object PhoneLink {
                 if (newId != id) {
                     sent.clear()
                     lyricsOffsetMs = 0L
-                    lyrics = null
-                    lyricsId = ""
-                    lyricsTitle = ""
-                    lyricsReceivedId = ""
-                    lyricsTranslations = null
+                    forgetLyrics()
                 }
+                val another = newId != id
                 id = newId
                 title = text(message, "title")
                 artist = text(message, "artist")
@@ -329,22 +334,58 @@ object PhoneLink {
                     if (!lat.isNaN() && lat >= 0.0) outputLatencyMs = (lat * 1000.0).toLong().coerceIn(0L, 1500L)
                 }
                 offsetSaid(message, "lyricsOffset")
+                if (another) askSite()
                 if (newArt != artUrl) { artUrl = newArt; art = null; loadArt(newArt) }
                 changed()
                 if (askedId.isNotEmpty() && newId == askedId) asked(true)
             }
             "lyrics" -> {
-                val rawJson = message.toString()
-                val msgId = text(message, "id")
-                lyricsReceivedId = msgId
-                lyricsId = msgId
+                // (a late word of the song before: that one's lyrics are not this one's)
+                if (text(message, "id") != id) return
+                val now = lyricsOf(message)
+                val was = naghms
+                naghms = now
+                naghmSaid = true
+                naghmsTranslations = LyricsEngine.parsePhoneTranslationsJson(message.toString())
+                if (was != null && now != null && !Lyrics.sameLight(was.lines, now.lines)) {
+                    // other lyrics than it sent for this very song before: he had it analysed just now, or chose others there
+                    site?.takeIf { !LyricsEngine.agree(now.lines, it.lines) }?.let { siteAfter = it.site.at; site = null }
+                    askSite(again = true)
+                }
                 lyricsTitle = text(message, "title")
-                lyrics = lyricsOf(message)
-                lyricsTranslations = LyricsEngine.parsePhoneTranslationsJson(rawJson)
-                if (msgId == id) offsetSaid(message, "offset")
+                offsetSaid(message, "offset")
+                join()
                 changed()
             }
         }
+    }
+
+    private fun forgetLyrics() {
+        lyrics = null; lyricsId = ""; lyricsTitle = ""; lyricsReceivedId = ""; lyricsTranslations = null
+        naghms = null; naghmSaid = false; naghmsTranslations = null; site = null; siteAfter = -1L
+    }
+
+    /** What the owner's analysis site has on the song that plays: its word may come before Naghm's, or after. */
+    private fun askSite(again: Boolean = false) {
+        val c = app ?: return
+        val vid = id
+        LyricsSite.of(c, vid, title, artist, (durationMs / 1000).toInt(), again) { s ->
+            if (vid != id || s != null && s.site.at <= siteAfter && naghms?.let { LyricsEngine.agree(it.lines, s.lines) } != true) return@of
+            site = s
+            join()
+            changed()
+        }
+    }
+
+    private fun join() {
+        val n = naghms
+        val r = LyricsEngine.over(n, site, id)
+        // (the site's, known before Naghm said its own: they need not be waited for)
+        lyricsReceivedId = if (naghmSaid || r != null) id else ""
+        lyricsId = lyricsReceivedId
+        if (lyricsTitle.isEmpty()) lyricsTitle = title
+        lyrics = r
+        lyricsTranslations = if (n == null || r == null) naghmsTranslations else LyricsEngine.under(naghmsTranslations, n.lines, r.lines)
     }
 
     /** Naghm's `lyrics` message as the screen's lyrics: each line at its time (seconds there, ms here), including optional word/syllable timings. */

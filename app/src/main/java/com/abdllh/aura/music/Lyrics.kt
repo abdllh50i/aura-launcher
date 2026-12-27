@@ -12,8 +12,11 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.security.MessageDigest
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import kotlin.math.abs
+import kotlin.math.min
 
 /**
  * A song's lyrics, timed line by line when they can be, from LRCLIB (lrclib.net: a free, open lyrics database, no key,
@@ -24,7 +27,7 @@ import kotlin.math.abs
  * here, LRCLIB, then the server (timed lyrics first, else plain), then nothing. LRCLIB's plain lyrics show at once and
  * the server is asked meanwhile for timed ones; when they come (found somewhere else, or made by listening:
  * [LyricsSync]) they are kept in the song's place here and handed to the screen ([onTimed]), which then times the
- * lines it already shows.
+ * lines it already shows. Since 2.0-beta.19 a song his analysis site has ([LyricsSite]) is his before anybody else's.
  */
 object Lyrics {
     private const val TAG = "AuraLyrics"
@@ -38,9 +41,11 @@ object Lyrics {
      * A line and the time it is sung at (0 for all of them when the lyrics are not timed). [words] (1.15): when each of
      * its words starts, and where the last one ends (-1: not given), as a real word-timed source or the owner's server
      * gave them; null when none were given. Since 1.16 these are only ever real times: a line without them is lit whole,
-     * never word by word on a guess. [ends] (1.16): where each word's singing ends when a pause follows it (-1: it runs
-     * on to the next word), so the light waits through the pause. [endMs] and [syllables] (2.0-beta.6): explicit line end
-     * and per-word syllable timings from Apple Music TTML / LyricsPlus so held notes stretch without drifting ahead.
+     * never word by word on a guess. [ends] (1.16): where each word's singing ends: before a pause, so the light waits
+     * through it, or (beta 19) where the next word begins, when it is known to run on to that; -1: nobody said. [endMs] and
+     * [syllables] (2.0-beta.6): explicit line end and per-word syllable timings from Apple Music TTML / LyricsPlus so held
+     * notes stretch without drifting ahead. [steps] (beta 19): when 1/n, 2/n, ... of a word has been sung, as the owner's
+     * analysis site heard its letters ([LyricsSite]); null for a word that is lit at an even speed.
      */
     class Line(
         val ms: Long,
@@ -48,8 +53,30 @@ object Lyrics {
         val words: LongArray? = null,
         val ends: LongArray? = null,
         val endMs: Long = -1L,
-        val syllables: Array<Array<Syllable>?>? = null
+        val syllables: Array<Array<Syllable>?>? = null,
+        val steps: Array<LongArray?>? = null
     )
+
+    /**
+     * Lines that are the owner's analysis site's own ([LyricsSite], beta 19), analysed [at] (s since 1970; 0: not known).
+     * [letters]: they came with the times of the letters inside the words, where the site has them. [later]: how much later
+     * their words are than those of the lyrics they took the place of, Naghm's or the unit's own (ms, [OTHER]: other words;
+     * null: there was nothing to compare them with yet). [from], [moved]: the site's analysis that was kept here before this
+     * one, and how much later these words are than its.
+     */
+    data class Site(val at: Long, val letters: Boolean = false, val later: Long? = null, val from: Long = 0L, val moved: Long? = null) {
+        /** Naghm's number for the song's timing is good for these times too. */
+        val asNaghms: Boolean get() = later != null && abs(later) <= HOLDS_MS
+
+        /** How much later these are than the times a correction was made on: the analysis of [on], or the lyrics of before there was one (0). Null: not to be told yet. */
+        fun since(on: Long): Long? = if (on == at) 0L else if (on == 0L) later else if (on == from) moved ?: OTHER else OTHER
+
+        companion object {
+            const val OTHER = Long.MAX_VALUE
+            /** Times this near to each other are one timing: what was corrected by ear for the one holds for the other. */
+            const val HOLDS_MS = 100L
+        }
+    }
 
     /**
      * [synced]: the lines carry times. [instrumental]: a song without words. [durationSec]: the length of the recording
@@ -57,10 +84,12 @@ object Lyrics {
      * (timed by listening), whose [covered] says how much of the song was heard (1 for any other source).
      * [words] (1.15): "heard" or "estimated" when the server gave word times, else "". [offsetMs]: the owner's own
      * correction of this timing (a Bluetooth song's line tapped while its clock was known), kept with these lines only.
+     * [site] (beta 19): the lines are the owner's analysis site's own; [vid]: of its catalogue, the video they were timed on.
      */
     class Result(
         val synced: Boolean, val lines: List<Line>, val instrumental: Boolean = false, val durationSec: Int = 0,
-        val source: String = SOURCE_LRCLIB, val covered: Float = 1f, val words: String = "", val offsetMs: Long = 0L
+        val source: String = SOURCE_LRCLIB, val covered: Float = 1f, val words: String = "", val offsetMs: Long = 0L,
+        val site: Site? = null, val vid: String = ""
     ) {
         /** Worth asking the owner's server about: untimed lines, or a timing by listening that is not complete yet. */
         val improvable: Boolean get() = !instrumental && lines.isNotEmpty() && (!synced || (source == SOURCE_ALIGNED && covered < LyricsSync.DONE_AT))
@@ -91,9 +120,7 @@ object Lyrics {
     const val SOURCE_LYRICSPLUS = "lyricsplus"
     const val SOURCE_TTML = "ttml"
 
-    /** Public 24/7 GitHub CDN catalog of word-by-word analyzed lyrics (works even when owner's PC is off). */
-    private const val CLOUD_CATALOG_BASE = "https://raw.githubusercontent.com/abdllh50i/naghm-lyrics/main"
-    private const val CLOUD_UPGRADE_RETRY_MS = 10 * 60_000L // re-check GitHub CDN for line-only cache after 10 min
+    private const val CLOUD_UPGRADE_RETRY_MS = 10 * 60_000L // somebody else's lyrics kept for a song: the owner's site is asked for its own again after 10 min
 
     private val LYRICSPLUS_HOSTS = arrayOf(
         "https://lyricsplus.binimum.org"
@@ -106,6 +133,10 @@ object Lyrics {
     private val io = Executors.newSingleThreadExecutor()
     /** The owner's server's later questions, apart: a slow or absent server must not hold the next song's lookup. */
     private val serverIo = Executors.newSingleThreadExecutor()
+    /** His analysis site's word on kept lyrics, before the server's: neither waits for the other's song. */
+    private val siteIo = Executors.newSingleThreadExecutor()
+    /** What is asked beside another question. */
+    private val beside = Executors.newCachedThreadPool()
     private val main by lazy { Handler(Looper.getMainLooper()) }
 
     /**
@@ -133,11 +164,13 @@ object Lyrics {
                 // what was found is kept (and GitHub Cloud or the owner's server may now have real word timings)
                 val r = kept.result
                 main.post { done(r, false) }
-                val shouldCheckCloud = r.wantsWords && System.currentTimeMillis() - f.lastModified() >= CLOUD_UPGRADE_RETRY_MS
-                if (shouldCheckCloud) {
-                    serverIo.execute { upgradeFromCloud(f, title, artist, durationSec, r) }
-                } else if (server && asks(r)) {
-                    serverIo.execute { better(f, title, artist, durationSec, album, r) }
+                // (beta 19: his site's own songs are asked about at every play, it may have analysed them again since; others
+                // too, a little later: he may have analysed the song by now)
+                val own = r.source == SOURCE_CLOUD
+                val askSite = own || System.currentTimeMillis() - f.lastModified() >= CLOUD_UPGRADE_RETRY_MS
+                siteIo.execute {
+                    if (askSite && wanted == key && betterFromSite(f, title, artist, durationSec, r)) return@execute
+                    if (!own && server && asks(r)) serverIo.execute { better(f, title, artist, durationSec, album, r) }
                 }
                 return@execute
             }
@@ -203,16 +236,20 @@ object Lyrics {
         main.post { onTimed?.invoke(title, artist, durationSec, r) }
     }
 
-    /** Quietly checks the 24/7 GitHub Cloud word-synced catalog to upgrade a cached line-only entry. */
-    private fun upgradeFromCloud(f: File, title: String, artist: String, durationSec: Int, shown: Result) {
-        val (cleanTitle, cleanArtist) = LyricsEngine.splitArtistTitle(title, artist)
-        val cloud = fetchCloudLyrics(cleanTitle, title, cleanArtist, durationSec) ?: return
-        if (!cloud.wordSynced) return
-        val record = richJson(cloud, durationSec)
-        val r = parse(record) ?: return
-        if (r.wordsCovered <= shown.wordsCovered + 0.05f) return
+    /** The owner's analysis site, about lyrics already handed out: its own for somebody else's, or a newer analysis of a song that is its own. True: they take their place. */
+    private fun betterFromSite(f: File, title: String, artist: String, durationSec: Int, shown: Result): Boolean {
+        val a = LyricsSite.newest(shown.vid, title, artist, durationSec) ?: return false
+        val s = a.song ?: return false
+        val its = shown.source == SOURCE_CLOUD
+        val next = if (its) LyricsEngine.newer(s, LyricsEngine.SiteSong(shown.vid, shown.lines, shown.durationSec, shown.site ?: Site(0L)), a.server) ?: return false
+            else LyricsEngine.SiteSong(s.vid, s.lines, s.durationSec, s.site.copy(later = if (shown.synced) LyricsEngine.laterBy(shown.lines, s.lines) else null))
+        val record = siteRecord(next, durationSec)
+        val r = parse(record) ?: return false
+        // (one with next to no words' times is no better than what is there; nor is one of the same title only, unless it has more)
+        if (!its && r.wordsCovered < (shown.wordsCovered + 0.05f).let { if (a.sure) min(it, 0.5f) else it }) return false
         write(f, record)
         main.post { onTimed?.invoke(title, artist, durationSec, r) }
+        return true
     }
 
     /**
@@ -225,8 +262,19 @@ object Lyrics {
     fun sameLines(a: List<Line>, b: List<Line>) =
         a.size == b.size && a.indices.all { Words.sameText(a[it].text, b[it].text) && abs(a[it].ms - b[it].ms) <= 2000L }
 
-    /** Every line at the very time the other has it (beta 16): what was heard of the one's timing holds for the other's. */
-    fun sameTiming(a: List<Line>, b: List<Line>) = a === b || (a.size == b.size && a.indices.all { a[it].ms == b[it].ms })
+    /**
+     * Every line at the time the other has it (beta 16): what was heard of the one's timing holds for the other's. (To what a
+     * hundredth of a second rounds away: the site's times are whole ms, and Naghm has the same ones from what it publishes.)
+     */
+    fun sameTiming(a: List<Line>, b: List<Line>) = a === b || (a.size == b.size && a.indices.all { abs(a[it].ms - b[it].ms) <= 15L })
+
+    /** The light goes through both in the very same way: nothing to do anew on the screen (beta 19). */
+    fun sameLight(a: List<Line>, b: List<Line>) = a === b || (a.size == b.size && a.indices.all { i ->
+        val x = a[i]
+        val y = b[i]
+        x.ms == y.ms && x.endMs == y.endMs && x.words.contentEquals(y.words) && x.ends.contentEquals(y.ends) && x.steps.contentDeepEquals(y.steps) &&
+            (x.syllables === y.syllables || x.syllables?.map { it?.map { s -> s.startMs } } == y.syllables?.map { it?.map { s -> s.startMs } })
+    })
 
     /**
      * A timing made by listening ([LyricsSync]) kept as the song's lyrics: the next play is timed at once. [lines] are
@@ -273,6 +321,12 @@ object Lyrics {
     /** Saved per-song timing correction (survives Naghm PhoneLink lyrics that have no local cache file). */
     fun savedOffset(c: Context, title: String, artist: String): Long =
         offsetFile(c).getLong(offsetKey(title, artist), 0L)
+
+    /** The same, set for lyrics that take the place of those it was made on ([LyricsSite.settle]). */
+    fun setSavedOffset(c: Context, title: String, artist: String, offsetMs: Long) {
+        val k = offsetKey(title, artist)
+        offsetFile(c).edit().apply { if (offsetMs == 0L) remove(k) else putLong(k, offsetMs) }.apply()
+    }
 
     private fun offsetFile(c: Context) = c.applicationContext.getSharedPreferences("aura_lyrics_offset", Context.MODE_PRIVATE)
 
@@ -323,6 +377,8 @@ object Lyrics {
 
     /**
      * Strict best-to-worst lyrics waterfall:
+     * 0. The owner's own analysis of the song (beta 19): he made it for this screen, and Naghm has it first too. One that has
+     *    only the title in common (another upload, an artist spelt otherwise, or another song) stays behind Apple's words.
      * 1. Apple Music FIRST (word/syllable-synced, then line-synced) via LyricsPlus (`source=apple`) & BetterLyrics TTML.
      * 2. Secondary word/syllable-synced providers (LyricsPlus Musixmatch/Spotify).
      * 3. LRCLIB synced (Enhanced LRC word-synced, then line-synced with Arabic/Latin normalization).
@@ -335,8 +391,13 @@ object Lyrics {
         var appleLine: LyricsEngine.ParsedLyrics? = null
         var applePlain: LyricsEngine.ParsedLyrics? = null
 
+        // 0. his own (what his site publishes is there with his PC off too). Apple is asked meanwhile: a song his site has not waits no longer for that
+        val apple = beside.submit(Callable { fetchLyricsPlus(cleanTitle, cleanArtist, durationSec, source = "apple", preferAppleLabel = true) })
+        val his = LyricsSite.newest("", title, artist, durationSec)
+        if (his?.song != null && his.sure) return siteRecord(his.song, durationSec)
+
         // 1. Apple Music FIRST: LyricsPlus (`source=apple`)
-        val lpApple = fetchLyricsPlus(cleanTitle, cleanArtist, durationSec, source = "apple", preferAppleLabel = true)
+        val lpApple = try { apple.get() } catch (t: ExecutionException) { throw t.cause ?: t }
         if (lpApple != null) {
             if (lpApple.synced && lpApple.wordSynced) return richJson(lpApple, durationSec)
             if (lpApple.synced) appleLine = lpApple else applePlain = lpApple
@@ -350,11 +411,8 @@ object Lyrics {
             if (applePlain == null && !blApple.synced) applePlain = blApple
         }
 
-        // 2.5. Naghm Cloud Word-Synced Catalog (GitHub 24/7 CDN — beats line-only Apple/LRCLIB and works with PC off!)
-        val cloudWord = fetchCloudLyrics(cleanTitle, title, cleanArtist, durationSec)
-        if (cloudWord != null && cloudWord.synced && cloudWord.wordSynced) {
-            return richJson(cloudWord, durationSec)
-        }
+        // 2.5. his, by the title alone (beats line-only Apple and LRCLIB)
+        his?.song?.let { return siteRecord(it, durationSec) }
 
         // Apple Music line-synced wins strictly over all remaining non-word sources
         if (appleLine != null) return richJson(appleLine, durationSec)
@@ -451,28 +509,6 @@ object Lyrics {
         return null
     }
 
-    /** Queries the public 24/7 GitHub CDN catalog (`abdllh50i/naghm-lyrics`) for real word-by-word Enhanced LRC. */
-    private fun fetchCloudLyrics(cleanTitle: String, rawTitle: String, artist: String, durationSec: Int): LyricsEngine.ParsedLyrics? {
-        val hashes = LinkedHashSet<String>()
-        LyricsEngine.cloudTitleHash(cleanTitle).takeIf { it.isNotEmpty() }?.let { hashes.add(it) }
-        LyricsEngine.cloudTitleHash(rawTitle).takeIf { it.isNotEmpty() }?.let { hashes.add(it) }
-        for (h in hashes) {
-            val url = "$CLOUD_CATALOG_BASE/by-title/$h.json"
-            try {
-                val r = http(url, connectMs = 4500, readMs = 6000)
-                if (r.first == 200 && r.second.isNotBlank()) {
-                    LyricsEngine.parseCloudCatalogJson(r.second, artist, durationSec)?.let {
-                        Log.d(TAG, "Naghm Cloud GitHub CDN (words=${it.wordSynced}) for '$cleanTitle'")
-                        return it
-                    }
-                }
-            } catch (t: Throwable) {
-                Log.d(TAG, "Naghm Cloud $h for '$cleanTitle': $t")
-            }
-        }
-        return null
-    }
-
     /** Queries BetterLyrics TTML endpoints for Apple Music word-/syllable-synced TTML lyrics. */
     private fun fetchBetterLyrics(title: String, artist: String, durationSec: Int): LyricsEngine.ParsedLyrics? {
         if (title.isBlank() || artist.isBlank()) return null
@@ -508,7 +544,21 @@ object Lyrics {
                 put("covered", 0.0)
             }
         }
-        val lines = LyricsEngine.toLines(parsed)
+        return linesRecord(LyricsEngine.toLines(parsed), parsed.source, parsed.wordSynced, durationSec)
+    }
+
+    /** A song of the owner's analysis site in the same shape ([LyricsSite]). */
+    internal fun siteRecord(s: LyricsEngine.SiteSong, durationSec: Int): JSONObject =
+        linesRecord(s.lines, SOURCE_CLOUD, true, if (durationSec > 0) durationSec else s.durationSec).apply {
+            put("vid", s.vid)
+            put("at", s.site.at)
+            if (s.site.letters) put("letters", true)
+            s.site.later?.let { put("later", it) }
+            if (s.site.from > 0L) put("from", s.site.from)
+            s.site.moved?.let { put("moved", it) }
+        }
+
+    private fun linesRecord(lines: List<Line>, source: String, wordSynced: Boolean, durationSec: Int): JSONObject {
         val arr = JSONArray()
         val lrc = StringBuilder()
         val plain = StringBuilder()
@@ -535,6 +585,11 @@ object Lyrics {
                 }
                 item.put("syllables", sa)
             }
+            l.steps?.let { all ->
+                val sa = JSONArray()
+                for (word in all) sa.put(if (word == null) JSONObject.NULL else JSONArray().apply { for (t in word) put(t) })
+                item.put("steps", sa)
+            }
             arr.put(item)
             if (lrc.isNotEmpty()) lrc.append('\n')
             lrc.append("[%02d:%05.2f]%s".format(java.util.Locale.ROOT, l.ms / 60_000, (l.ms % 60_000) / 1000.0, l.text))
@@ -546,8 +601,8 @@ object Lyrics {
             put("syncedLyrics", lrc.toString())
             put("plainLyrics", plain.toString())
             if (durationSec > 0) put("duration", durationSec)
-            put("source", parsed.source)
-            if (parsed.wordSynced) put("words", parsed.source)
+            put("source", source)
+            if (wordSynced) put("words", source)
             put("covered", 1.0)
         }
     }
@@ -601,7 +656,7 @@ object Lyrics {
     private fun hasWords(o: JSONObject) =
         o.optBoolean("instrumental") || o.has("richLines") || o.optString("syncedLyrics").isNotBlank() || o.optString("plainLyrics").isNotBlank()
 
-    private fun parse(o: JSONObject): Result? {
+    internal fun parse(o: JSONObject): Result? {
         if (o.optBoolean("none")) return null
         val sec = o.optDouble("duration", 0.0).let { if (it.isNaN()) 0 else it.toInt() }
         // (kept before 1.13: LRCLIB's record as it came, no source)
@@ -612,8 +667,10 @@ object Lyrics {
         if (rich != null && rich.length() > 0) {
             val lines = parseRichLines(rich)
             if (lines.isNotEmpty()) {
+                fun ms(name: String): Long? = if (o.has(name)) o.optLong(name) else null
                 return Result(true, lines, durationSec = sec, source = source, covered = covered,
-                    words = o.optString("words"), offsetMs = o.optLong("offsetMs", 0L))
+                    words = o.optString("words"), offsetMs = o.optLong("offsetMs", 0L), vid = o.optString("vid"),
+                    site = if (o.has("at")) Site(o.optLong("at"), o.optBoolean("letters"), ms("later"), o.optLong("from", 0L), ms("moved")) else null)
             }
         }
         val synced = o.optString("syncedLyrics").takeIf { it.isNotBlank() && it != "null" }
@@ -650,7 +707,10 @@ object Lyrics {
                     }
                 }
             }
-            out.add(Line(ms, text, words, ends, endMs, syllables))
+            val steps = item.optJSONArray("steps")?.let { a ->
+                Array(a.length()) { idx -> a.optJSONArray(idx)?.let { w -> LongArray(w.length()) { k -> w.optLong(k) } } }
+            }
+            out.add(Line(ms, text, words, ends, endMs, syllables, steps))
         }
         return out
     }
@@ -669,7 +729,7 @@ object Lyrics {
         null
     }
 
-    private fun http(url: String, connectMs: Int = 8000, readMs: Int = 12000): Pair<Int, String> {
+    internal fun http(url: String, connectMs: Int = 8000, readMs: Int = 12000): Pair<Int, String> {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = connectMs
         c.readTimeout = readMs

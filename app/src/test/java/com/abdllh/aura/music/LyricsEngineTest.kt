@@ -247,6 +247,22 @@ class LyricsEngineTest {
         assertEquals("سأتأرجح من الثريا\nمن الثريا", parsed)
     }
 
+    /** beta 19: his site's songs come before anybody's, so another song of the same title must not pass for this one. */
+    @Test fun aPublishedSongIsSureByItsArtistAndLengthToo() {
+        fun of(artist: String, sec: Double) = """{"video_id": "vid-made-up-1", "artist": "$artist", "duration": $sec, "word_coverage": 0.9, "updated_at": 7,
+            "enhanced_lrc": "[00:01.00] <00:01.00> one <00:01.50> two"}"""
+        fun sure(by: String, sec: Double, artist: String, length: Int) = LyricsEngine.parseCloudCatalogJson(of(by, sec), artist, length)?.sure
+        assertEquals(true, sure("Some Singer", 200.4, "some singer", 200))
+        assertEquals(true, sure("Some Singer", 200.4, "Some Singer, Another One", 202))
+        assertEquals(true, sure("Some Singer", 200.4, "Some Singer", 0))
+        assertEquals("his name in the other alphabet, the same length", true, sure("Some Singer", 200.4, "مغني ما", 201))
+        assertEquals("another singer's song of that title", false, sure("Some Singer", 200.4, "Nobody Else", 200))
+        assertEquals("nothing to tell them apart by", false, sure("Some Singer", 200.4, "مغني ما", 0))
+        assertEquals("a longer recording", false, sure("Some Singer", 208.0, "Some Singer", 200))
+        assertEquals("no artist said", false, sure("Some Singer", 200.4, "", 200))
+        assertNull("far too long to be it", sure("Some Singer", 230.0, "Some Singer", 200))
+    }
+
     @Test fun githubCloudCatalogHashingParsingAndPriority() {
         // Must match Python cloud_sync.title_hash() and Swift MusicAPI.cloudTitleHash() byte-for-byte
         assertEquals("9d13ca1860267399", LyricsEngine.cloudTitleHash("Tawal Gheyabah"))

@@ -45,8 +45,7 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /*
- * The parts of the Phone screen (PhonePanel): the pad's keys and its field, a person's row and circle, the row of those called most, the index of letters and its bubble, and the words for a list that
- * is not there. Rows and keys draw themselves, one view each, so a list of a thousand names lays nothing out as it goes by.
+ * The parts of the Phone screen (PhonePanel): the pad's keys and its field, a person's row and circle, the index of letters and its bubble, and the words for a list that is not there. Rows and keys draw themselves, one view each, so a list of a thousand names lays nothing out as it goes by.
  */
 
 /** A role's text for a view that draws it itself: size, weight, and its real outlines. */
@@ -316,7 +315,6 @@ internal class PersonRow(ctx: Context, private val rtl: Boolean, private val ini
         private set
     private var shown = ""
     private var mark: IntRange? = null
-    private var times = 1
     private var end = -1
     private var cut = ""
     private var cutRoom = -1f
@@ -328,20 +326,18 @@ internal class PersonRow(ctx: Context, private val rtl: Boolean, private val ini
     }
 
     /** [shown]: the number in its groups, [mark] what was typed of it. [end]: the room left free at the far side, where the index lies. */
-    fun bind(name: String, number: String, shown: String, mark: IntRange?, times: Int, end: Int) {
+    fun bind(name: String, number: String, shown: String, mark: IntRange?, end: Int) {
         if (seenDark != Palette.dark) onLook()
         this.name = name
         this.number = number
         this.shown = shown
         this.mark = mark
-        this.times = times
         if (end != this.end) {
             this.end = end
             val far = (end - 4).coerceAtLeast(EDGE)
             foreground = PressGesture.plate(InsetDrawable(press.drawable, if (rtl) far else EDGE, 2, if (rtl) EDGE else far, 2))
         }
         cutRoom = -1f
-        isClickable = number.isNotEmpty() // (a hidden number cannot be called)
         contentDescription = if (name.isEmpty()) shown else "$name $shown"
         invalidate()
     }
@@ -361,38 +357,29 @@ internal class PersonRow(ctx: Context, private val rtl: Boolean, private val ini
         val mid = height / 2f
         initials.draw(c, if (rtl) w - START - initials.size else START, mid - initials.size / 2f, name)
 
-        val callable = number.isNotEmpty()
         val far = end.toFloat()
-        if (callable) {
-            val left = (if (rtl) far else w - far - PLATE).roundToInt()
-            val top = (mid - PLATE / 2f).roundToInt()
-            plate.drawable.setBounds(left, top, left + PLATE, top + PLATE)
-            plate.drawable.draw(c)
-            val in_ = (PLATE - HANDSET) / 2
-            handset.drawable.setBounds(left + in_, top + in_, left + in_ + HANDSET, top + in_ + HANDSET)
-            handset.drawable.draw(c)
-        }
+        val left = (if (rtl) far else w - far - PLATE).roundToInt()
+        val up = (mid - PLATE / 2f).roundToInt()
+        plate.drawable.setBounds(left, up, left + PLATE, up + PLATE)
+        plate.drawable.draw(c)
+        val in_ = (PLATE - HANDSET) / 2
+        handset.drawable.setBounds(left + in_, up + in_, left + in_ + HANDSET, up + in_ + HANDSET)
+        handset.drawable.draw(c)
 
         val from = START + initials.size + GAP
         val x = if (rtl) w - from else from
-        val many = if (times > 1) "($times)" else ""
-        val manyW = if (many.isEmpty()) 0f else numberInk.measureText(many) + MANY_GAP
-        val room = w - from - far - PLATE - GAP - manyW
+        val room = w - from - far - PLATE - GAP
         if (room != cutRoom) {
             cutRoom = room
-            cut = TextUtils.ellipsize(name.ifEmpty { shown.ifEmpty { context.getString(R.string.phone_hidden) } }, nameInk, room, TextUtils.TruncateAt.END).toString()
+            cut = TextUtils.ellipsize(name.ifEmpty { shown }, nameInk, room, TextUtils.TruncateAt.END).toString()
         }
-        val two = name.isNotEmpty() && shown.isNotEmpty()
+        val two = name.isNotEmpty()
         val top = (height - Type.resultTitle.line - Type.rowHint.line + LINES_IN) / 2f
         val y = if (two) top + Type.resultTitle.baseline else mid + 0.335f * nameInk.textSize
         nameInk.color = Palette.ink
         nameInk.textAlign = if (rtl) Paint.Align.RIGHT else Paint.Align.LEFT
         c.drawText(cut, x, y, nameInk)
         numberInk.color = Palette.ink2
-        if (many.isNotEmpty()) {
-            val nameW = nameInk.measureText(cut) + MANY_GAP
-            c.drawText(many, if (rtl) x - nameW - (manyW - MANY_GAP) else x + nameW, y, numberInk)
-        }
         if (two) drawNumber(c, x, top + Type.resultTitle.line - LINES_IN + Type.rowHint.baseline)
     }
 
@@ -412,103 +399,13 @@ internal class PersonRow(ctx: Context, private val rtl: Boolean, private val ini
     companion object {
         const val HEIGHT = 68
         const val CIRCLE = 48
-        private const val START = 18f
+        const val START = 18f
         private const val GAP = 14f
         private const val EDGE = 8
         private const val PLATE = 48
         private const val HANDSET = 26
-        private const val MANY_GAP = 8f
         /** The two line boxes lie into each other by this much: the number belongs to the name over it. */
         private const val LINES_IN = 2
-    }
-}
-
-/** The people called most, as circles over the list: a tap calls. They come from the call lists by themselves, there is nothing to set up. */
-internal class MostRow(ctx: Context, private val rtl: Boolean, initials: Initials, pick: (Person) -> Unit) : ViewGroup(ctx) {
-    private inner class Cell(ctx: Context, private val initials: Initials) : View(ctx), Recolours {
-        private val ink = textPaint(Type.gridLabel).apply { textAlign = Paint.Align.CENTER }
-        private val gesture = PressGesture(this, PressGesture.ICON)
-        private var word = ""
-        var person: Person? = null
-            set(v) {
-                field = v
-                visibility = if (v == null) INVISIBLE else VISIBLE
-                contentDescription = v?.name
-                cutWord()
-                invalidate()
-            }
-
-        init { isClickable = true }
-
-        override fun onSizeChanged(w: Int, h: Int, oldW: Int, oldH: Int) = cutWord()
-
-        private fun cutWord() {
-            val name = person?.name ?: return
-            val room = width - 8f
-            if (room <= 0) return
-            word = if (ink.measureText(name) <= room) name else TextUtils.ellipsize(Names.short(name), ink, room, TextUtils.TruncateAt.END).toString()
-        }
-
-        override fun onLook() = invalidate()
-
-        override fun hasOverlappingRendering() = false
-
-        override fun onDraw(c: Canvas) {
-            val p = person ?: return
-            initials.draw(c, (width - initials.size) / 2f, TOP, p.name)
-            ink.color = Palette.ink
-            c.drawText(word, width / 2f, TOP + initials.size + WORD_GAP + Type.gridLabel.baseline, ink)
-        }
-
-        override fun dispatchTouchEvent(e: MotionEvent): Boolean {
-            gesture.onTouch(e)
-            return super.dispatchTouchEvent(e)
-        }
-
-        override fun onDetachedFromWindow() {
-            gesture.reset()
-            super.onDetachedFromWindow()
-        }
-    }
-
-    private val cells = List(People.MOST) { Cell(ctx, initials).apply { setOnClickListener { person?.let(pick) } } }
-
-    /** The room left free at the far side, as the rows have it. */
-    private var end = 0
-    private var seenDark = Palette.dark
-
-    init {
-        layoutParams = AbsListView.LayoutParams(MATCH, HEIGHT)
-        for (c in cells) addView(c)
-    }
-
-    fun bind(people: List<Person>, end: Int) {
-        if (seenDark != Palette.dark) { seenDark = Palette.dark; for (c in cells) c.invalidate() } // (scrolled away while the theme changed)
-        for ((i, c) in cells.withIndex()) if (c.person !== people.getOrNull(i)) c.person = people.getOrNull(i)
-        if (end != this.end) { this.end = end; requestLayout() }
-    }
-
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) = setMeasuredDimension(MeasureSpec.getSize(widthMeasureSpec), HEIGHT)
-
-    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        val room = r - l - SIDE - end
-        val w = room / cells.size
-        for ((i, c) in cells.withIndex()) {
-            val x = SIDE + i * w
-            val left = if (rtl) r - l - x - w else x
-            c.measure(MeasureSpec.makeMeasureSpec(w, MeasureSpec.EXACTLY), MeasureSpec.makeMeasureSpec(HEIGHT, MeasureSpec.EXACTLY))
-            c.layout(left, 0, left + w, HEIGHT)
-        }
-    }
-
-    override fun hasOverlappingRendering() = false
-
-    companion object {
-        const val HEIGHT = 112
-        const val CIRCLE = 60
-        private const val SIDE = 4
-        private const val TOP = 8f
-        private const val WORD_GAP = 4f
     }
 }
 

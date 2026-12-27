@@ -409,7 +409,7 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         try { setText(text) } catch (_: IllegalArgumentException) { setText(text.toString()) }
         note = row.isInterlude
         if (!row.isInterlude) {
-            words(wordTimes, row.line.ends, row.line.syllables)
+            words(wordTimes, row.line)
             if (row.sourceIndex >= 0) setTranslationText(translations[row.sourceIndex])
         }
         if (synced) takeTaps(this)
@@ -460,13 +460,13 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
             if (moved) {
                 val n = fresh[k]
                 updatedRows.add(n)
-                if (!n.isInterlude) v.words(Words.times(r.lines, n.sourceIndex), n.line.ends, n.line.syllables)
+                if (!n.isInterlude) v.words(Words.times(r.lines, n.sourceIndex), n.line)
             } else if (!row.isInterlude && row.sourceIndex in r.lines.indices) {
                 val srcLine = r.lines[row.sourceIndex]
                 val nextMs = r.lines.getOrNull(row.sourceIndex + 1)?.ms ?: (srcLine.ms + 4500L)
                 val endMs = if (srcLine.endMs > srcLine.ms) srcLine.endMs else nextMs
                 updatedRows.add(LyricsEngine.DisplayRow(row.sourceIndex, srcLine.ms, endMs, srcLine, false))
-                v.words(Words.times(r.lines, row.sourceIndex), srcLine.ends, srcLine.syllables)
+                v.words(Words.times(r.lines, row.sourceIndex), srcLine)
             } else {
                 updatedRows.add(row)
             }
@@ -923,7 +923,8 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
             if (extra > 0) setMeasuredDimension(measuredWidth, measuredHeight + extra)
         }
 
-        fun words(t: LongArray?, p: LongArray? = null, s: Array<Array<Lyrics.Syllable>?>? = null) {
+        /** The times of its words: [t] of [from]'s ([Words.times]), and where they end and what is known inside them. */
+        fun words(t: LongArray?, from: Lyrics.Line) {
             val text = text
             val cnt = if (t == null) 0 else Words.count(text)
             if (t == null || cnt == 0 || t.size != cnt + 1) {
@@ -936,7 +937,7 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
             Words.bounds(text, starts, ends)
             n = cnt
             plain = text.toString()
-            light = WordLight(t, p?.takeIf { it.size == cnt }, s?.takeIf { it.size == cnt })
+            light = WordLight(t, from.ends?.takeIf { it.size == cnt }, from.syllables?.takeIf { it.size == cnt }, from.steps?.takeIf { it.size == cnt })
             boxesOf = null
             if (karaoke) syncFrame() else invalidate()
         }

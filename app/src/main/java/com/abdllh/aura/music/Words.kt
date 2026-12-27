@@ -118,7 +118,7 @@ internal object Words {
         val out = LongArray(times.size + 1)
         for (j in times.indices) out[j] = times[j]
         out[times.size] = end
-        val ends = if (pauses.isEmpty()) null else LongArray(times.size) { j -> pauses[j]?.takeIf { it > out[j] } ?: -1L }
+        val ends = if (pauses.isEmpty()) null else LongArray(times.size) { j -> pauses[j]?.takeIf { it >= out[j] } ?: -1L }
         return Tagged(text, out, ends)
     }
 
@@ -175,7 +175,7 @@ internal object Words {
                 any = true
                 val first = found.words!![0]
                 val ms = if (first < l.ms) maxOf(first, l.ms - EARLIER_MS, prevMs + 1) else l.ms
-                Lyrics.Line(ms, l.text, found.words, found.ends, if (found.endMs > 0L) found.endMs else l.endMs, found.syllables)
+                Lyrics.Line(ms, l.text, found.words, found.ends, if (found.endMs > 0L) found.endMs else l.endMs, found.syllables, found.steps)
             } else l
             prevMs = line.ms
             out.add(line)

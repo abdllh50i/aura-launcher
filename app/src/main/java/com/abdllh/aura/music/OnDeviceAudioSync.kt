@@ -757,6 +757,8 @@ object OnDeviceAudioSync {
         val arr = try { file(c).takeIf { it.isFile }?.let { JSONArray(it.readText()) } } catch (_: Throwable) { null } ?: JSONArray()
         return JSONObject()
             .put("sessions", arr)
+            // (beta 19: the owner's analysis site, whose times are shown where it has the song)
+            .put("site", try { LyricsSite.report(c) } catch (t: Throwable) { JSONObject().put("error", t.toString()) })
             .put("songs", try { SyncOrigin.count(c) } catch (t: Throwable) { JSONObject().put("error", t.toString()) })
             .put("systemAudio", try { SystemAudio.status(c) } catch (t: Throwable) { JSONObject().put("error", t.toString()) })
             // (beta 13: the Bluetooth delay heard from the songs, apart from each song's own lyrics)

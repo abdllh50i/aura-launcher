@@ -122,6 +122,19 @@ object SyncOrigin {
     /** The offset is the lyrics' own error alone, and vouched for (his on the phone, or set on the unit while the Bluetooth delay was known). */
     fun lyricsOnly(o: Origin): Boolean = o.kind == Kind.PHONE || ((o.kind == Kind.AUTO || o.kind == Kind.MANUAL) && o.btD == BTD_FOLLOW)
 
+    /**
+     * A song's offset [o] for lyrics whose words are [laterMs] later than those it was set on (beta 19: the owner's analysis site
+     * timed the song again, [LyricsSite]). The same one while that is a tenth of a second at most. The owner's own goes with the
+     * words he set it by, unless that is next to nothing or the words are others; any other goes, with its record: it was found
+     * for times that were off.
+     */
+    fun onOtherTimes(o: Origin, laterMs: Long): Origin {
+        if (o.kind == Kind.NONE || kotlin.math.abs(laterMs) <= Lyrics.Site.HOLDS_MS) return o
+        val his = (o.kind == Kind.MANUAL || o.kind == Kind.PHONE) && o.offsetMs != 0L && laterMs != Lyrics.Site.OTHER
+        val next = if (his) grid(o.offsetMs + laterMs) else 0L
+        return if (kotlin.math.abs(next) <= Lyrics.Site.HOLDS_MS) Origin(Kind.NONE, 0L) else o.at(next)
+    }
+
     /** Offsets are kept, and told to Naghm, to 10 ms, as Naghm keeps them: what comes back is then what was sent (beta 16). */
     const val GRID_MS = 10L
     fun grid(ms: Long): Long = Math.round(ms / GRID_MS.toDouble()) * GRID_MS
@@ -174,6 +187,7 @@ object SyncOrigin {
     /** A tap on Naghm's timing buttons. */
     private const val TAP_MS = 250L
     private fun same(a: Long, b: Long) = kotlin.math.abs(a - b) <= GRID_MS
+    fun isTap(byMs: Long) = same(kotlin.math.abs(byMs), TAP_MS)
 
     /**
      * What Naghm's offset [p] says of a song whose offset here is [own]. [seen]: what Naghm's was when last looked at while

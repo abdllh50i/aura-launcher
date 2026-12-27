@@ -98,6 +98,15 @@ class Path(unittest.TestCase):
         first, last = wt.label_spans(tgt, len(ids))
         self.assertEqual(list(first[1:5]), [20, 22, 60, 62])
 
+    def test_a_long_line(self):
+        # (from 64 letters on the way back through them went wrong until 1.4: a place past 127 does not fit in a byte)
+        word = "thequickbrownfoxjumpsoverthelazydog" * 3
+        lp = emissions(400, spell(word, 30))
+        ids = [wt.STAR] + [wt.INDEX[c] for c in word] + [wt.STAR]
+        tgt, _ = wt.viterbi(lp, ids)
+        first, _ = wt.label_spans(tgt, len(ids))
+        self.assertEqual(list(first[1:-1]), [30 + 2 * i for i in range(len(word))])
+
     def test_too_few_frames(self):
         self.assertIsNone(wt.viterbi(emissions(3, {}), [wt.STAR, 1, 2, 3, wt.STAR]))
 

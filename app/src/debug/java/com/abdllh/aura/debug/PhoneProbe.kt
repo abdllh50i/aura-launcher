@@ -6,16 +6,15 @@ import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
-import com.abdllh.aura.phone.LogCall
 import com.abdllh.aura.phone.PhoneBook
 import com.abdllh.aura.phone.PhoneDigits
 
 /**
- * Debug builds: a phone for the Phone screen with no phone and no car. Names and calls are invented, and go the way the car's service would send them, so what is looked at is the whole of
+ * Debug builds: a phone for the Phone screen with no phone and no car. Names are invented, and go the way the car's service would send them, so what is looked at is the whole of
  * phone/PhoneBook.kt and not only the panel:
  *   am broadcast -n com.abdllh.aura/.debug.PhoneProbe --es state ready
- * ready: the service keeps 140 names, and there are calls. first: it keeps none, they come from the phone one after the other. nothing: the phone does not allow it. none: no phone is linked.
- * empty: names, and no calls. silent: the service says nothing any more. [--ez dials false]: a call given to the phone does not come about. [--ei many 2000]: as many names, all told at once.
+ * ready: the service keeps 140 names. first: it keeps none, they come from the phone one after the other. nothing: the phone does not allow it. none: no phone is linked.
+ * silent: the service says nothing any more. [--ez dials false]: a call given to the phone does not come about. [--ei many 2000]: as many names, all told at once.
  * report: what the Screen check would say of it, into the log.
  */
 class PhoneProbe : BroadcastReceiver() {
@@ -33,7 +32,7 @@ class PhoneProbe : BroadcastReceiver() {
 
         override fun link(): PhoneBook.Link = PhoneBook.Link(state != "none", if (state == "none") null else "00:00:00:00:00:01")
 
-        override fun store(c: Context, mac: String): List<Pair<String, String>> = if (many == 0 && (state == "ready" || state == "empty")) people() else emptyList()
+        override fun store(c: Context, mac: String): List<Pair<String, String>> = if (many == 0 && state == "ready") people() else emptyList()
 
         override fun names(fresh: Boolean): Boolean {
             if (state == "silent") return true
@@ -47,14 +46,6 @@ class PhoneProbe : BroadcastReceiver() {
             val all = if (state == "nothing" && !fresh) emptyList() else people() + if (fresh) listOf("آخر اسم انضاف" to "0550009999") else emptyList()
             for ((n, p) in all.withIndex()) main.postDelayed({ PhoneBook.onContact(p.first, p.second) }, 900L + n * 25L)
             main.postDelayed({ done(1) }, 1200L + all.size * 25L)
-            return true
-        }
-
-        override fun calls(): Boolean {
-            if (state != "silent") {
-                if (state == "ready" || state == "first") for (l in log()) PhoneBook.onCall(l.type, l.name, l.number)
-                done(3)
-            }
             return true
         }
 
@@ -91,14 +82,6 @@ class PhoneProbe : BroadcastReceiver() {
                     else -> HEADS[i % HEADS.size] + "000" + ((i * 37) % 10000).toString().padStart(4, '0')
                 }
             }
-        }
-
-        fun log(): List<LogCall> {
-            val p = people()
-            fun of(type: Int, vararg who: Any) = who.map { w -> if (w is Int) LogCall(type, "", p[w].second) else LogCall(type, w as String, w) }
-            return of(LogCall.RECEIVED, 2, 0, 0, 1, 20, "0550009001", 3, 41, 2, 77, 0, 12, 131) +
-                of(LogCall.DIALLED, 0, 2, 2, 6, 1, 0, 0, 3, 7, 20, 14, 9) +
-                of(LogCall.MISSED, 3, 3, 3, "0550009001", 2, 55, "", 1, "0550009002", 90)
         }
     }
 }

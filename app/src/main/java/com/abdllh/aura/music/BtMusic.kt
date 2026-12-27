@@ -509,9 +509,6 @@ object BtMusic {
     /** getContact_CB, or loadContactFromPhone, which lets go of the names the service keeps and has them from the phone again. They come through the callback. */
     fun askContacts(fresh: Boolean): Boolean = transact(if (fresh) 62 else 25) { }
 
-    /** getCallLog_CB, through the callback too. False: nothing comes, the service is loading something else. Null: it could not be asked. It answers when it has told all: not on the main thread. */
-    fun askCallLog(): Boolean? = query(26)
-
     /** isConnectHFP: a phone is linked for calls. */
     fun phoneLinked(): Boolean? = query(35)
 
@@ -541,7 +538,7 @@ object BtMusic {
                 data.enforceInterface(CALLBACK)
                 when (code) {
                     1 -> com.abdllh.aura.phone.PhoneBook.onContact(data.readString(), data.readString()) // onGetContact(name, number)
-                    2 -> com.abdllh.aura.phone.PhoneBook.onCall(data.readInt(), data.readString(), data.readString()) // onGetCallLog(type, name, number, "")
+                    // (2, onGetCallLog, is not listened to: the log is never asked for, and must not be, see phone/PhoneKeeper)
                     3 -> { // onGetSMS(String sender, String content, int type)
                         val sender = data.readString()
                         val content = data.readString()

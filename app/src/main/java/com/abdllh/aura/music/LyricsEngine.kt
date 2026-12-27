@@ -15,6 +15,7 @@ import kotlin.math.roundToLong
  * exercise the exact production code.
  */
 internal object LyricsEngine {
+    /** A word, from where to where it is sung. [endMs] -1: nobody said where it ends. */
     class WordTiming(
         val startMs: Long,
         val endMs: Long,
@@ -29,11 +30,16 @@ internal object LyricsEngine {
         val words: List<WordTiming> = emptyList()
     )
 
+    /** [vid] and [at]: of the owner's own catalogue, the video the lyrics were timed on and when (s since 1970). */
     class ParsedLyrics(
         val synced: Boolean,
         val lines: List<ParsedLine>,
         val source: String,
-        val wordSynced: Boolean
+        val wordSynced: Boolean,
+        val vid: String = "",
+        val at: Long = 0L,
+        /** Of the catalogue's by-title lists: this very recording by its artist and length too, not only one of that title. */
+        val sure: Boolean = false
     )
 
     /** One row displayed in [LyricsView]: either a real [Lyrics.Line] ([sourceIndex] >= 0) or a synthesized interlude (-1). */
@@ -156,7 +162,8 @@ internal object LyricsEngine {
         val wantArtist = normText(cleanArtist(artist))
         val wantRtl = isRtlText(artist)
         var bestScore = Double.NEGATIVE_INFINITY
-        var bestElrc: String? = null
+        var best: Map<*, *>? = null
+        var bestSure = false
 
         for (item in entries) {
             val elrc = (item["enhanced_lrc"] as? String)?.trim().orEmpty()
@@ -168,8 +175,13 @@ internal object LyricsEngine {
             val candArtistRaw = (item["artist"] as? String).orEmpty()
             val candArtist = normText(cleanArtist(candArtistRaw))
             var score = 10.0
+            var sure = false
             if (wantArtist.isNotEmpty() && candArtist.isNotEmpty()) {
                 val crossScript = wantRtl != isRtlText(candArtistRaw)
+                // (beta 19: his site's come before anybody's, so a title alone is not enough: another singer's song may have it too)
+                val sameArtist = candArtist == wantArtist ||
+                    min(candArtist.length, wantArtist.length) >= 4 && (candArtist.contains(wantArtist) || wantArtist.contains(candArtist))
+                sure = if (durDiff == null) sameArtist else durDiff <= SURE_LENGTH_SEC && (sameArtist || crossScript)
                 when {
                     candArtist == wantArtist -> score += 50.0
                     candArtist.contains(wantArtist) || wantArtist.contains(candArtist) -> score += 35.0
@@ -182,11 +194,25 @@ internal object LyricsEngine {
             score += asDouble(item["word_coverage"], 0.5) * 10.0
             if (score > bestScore) {
                 bestScore = score
-                bestElrc = elrc
+                best = item
+                bestSure = sure
             }
         }
-        val chosen = bestElrc ?: return null
-        val lines = parseLrc(chosen)
+        val chosen = best ?: return null
+        val lines = cloudLines((chosen["enhanced_lrc"] as String).trim()) ?: return null
+        return ParsedLyrics(synced = true, lines = lines, source = Lyrics.SOURCE_CLOUD, wordSynced = true,
+            vid = (chosen["video_id"] as? String).orEmpty(), at = asLong(chosen["updated_at"], 0L), sure = bestSure)
+    }
+
+    /** By its names, a recording this much longer or shorter is another one (s; as the owner's server has it). */
+    private const val SURE_LENGTH_SEC = 3.0
+
+    /**
+     * The lines of one of the catalogue's songs. Its text marks where a word ends only where a pause of more than 0.14 s
+     * follows, so any other word is known to be sung until the next one begins. Null: none of its words has a time.
+     */
+    private fun cloudLines(elrc: String): List<ParsedLine>? {
+        val lines = parseLrc(elrc)
         if (lines.none { !isInterludeText(it.text) }) return null
         val parsedLines = ArrayList<ParsedLine>(lines.size)
         var anyWords = false
@@ -201,9 +227,9 @@ internal object LyricsEngine {
                 val wList = ArrayList<WordTiming>(toks.size)
                 for (j in toks.indices) {
                     val s = wArr[j]
-                    val explicitEnd = if (eArr != null && j < eArr.size && eArr[j] > s) eArr[j] else -1L
-                    val nextStart = if (j + 1 < wArr.size && wArr[j + 1] > s) wArr[j + 1] else nextMs
-                    val e = if (explicitEnd > s) explicitEnd else max(s + 50L, nextStart)
+                    val explicitEnd = if (eArr != null && j < eArr.size && eArr[j] >= s) eArr[j] else -1L
+                    val nextStart = if (j + 1 < wArr.size && wArr[j + 1] >= s) wArr[j + 1] else nextMs
+                    val e = if (explicitEnd >= 0L) explicitEnd else max(s + 50L, nextStart)
                     wList.add(WordTiming(s, e, toks[j]))
                 }
                 val lineEnd = wList.last().endMs
@@ -212,8 +238,139 @@ internal object LyricsEngine {
                 parsedLines.add(ParsedLine(l.ms, max(l.ms + 500L, nextMs), l.text))
             }
         }
-        if (!anyWords) return null
-        return ParsedLyrics(synced = true, lines = parsedLines, source = Lyrics.SOURCE_CLOUD, wordSynced = true)
+        return if (anyWords) parsedLines else null
+    }
+
+    // ------------------------------------------------------------------------------------------ the owner's analysis site
+
+    /** What the owner's analysis site has on the song of the video [vid] ([LyricsSite]). */
+    class SiteSong(val vid: String, val lines: List<Lyrics.Line>, val durationSec: Int, val site: Lyrics.Site)
+
+    /**
+     * A [SiteSong] as the server answers it, times in ms: `{"vid", "at", "duration", "lines": [[start, end, text, [[start,
+     * end, when 1/n of the word is sung, 2/n, ...], ...]], ...]}`; or as the site publishes it (`by-vid/<id>.json`).
+     */
+    fun parseSite(json: String): SiteSong? {
+        val o = JsonReader.parse(json) as? Map<*, *> ?: return null
+        val sec = asDouble(o["duration"], 0.0).toInt()
+        val elrc = (o["enhanced_lrc"] as? String)?.trim()
+        if (elrc != null) {
+            val lines = cloudLines(elrc) ?: return null
+            return SiteSong((o["video_id"] as? String).orEmpty(), toLines(ParsedLyrics(true, lines, Lyrics.SOURCE_CLOUD, true)), sec,
+                Lyrics.Site(asLong(o["updated_at"], 0L)))
+        }
+        val arr = o["lines"] as? List<*> ?: return null
+        val lines = ArrayList<Lyrics.Line>(arr.size)
+        for (e in arr) {
+            val l = e as? List<*> ?: continue
+            val start = asLong(l.getOrNull(0), -1L)
+            val end = asLong(l.getOrNull(1), -1L)
+            val text = (l.getOrNull(2) as? String)?.trim() ?: continue
+            if (start >= 0L) lines.add(siteLine(start, end, text, l.getOrNull(3) as? List<*>) ?: Lyrics.Line(start, text, endMs = end))
+        }
+        if (lines.none { it.words != null }) return null
+        return SiteSong((o["vid"] as? String).orEmpty(), lines, sec, Lyrics.Site(asLong(o["at"], 0L), letters = true))
+    }
+
+    private fun siteLine(start: Long, end: Long, text: String, words: List<*>?): Lyrics.Line? {
+        val n = words?.size ?: 0
+        if (n == 0 || Words.count(text) != n) return null
+        val t = LongArray(n + 1)
+        val ends = LongArray(n)
+        val steps = arrayOfNulls<LongArray>(n)
+        for (j in 0 until n) {
+            val w = words!![j] as? List<*> ?: return null
+            val s = asLong(w.getOrNull(0), -1L)
+            if (s < 0L) return null
+            t[j] = if (j > 0) max(s, t[j - 1]) else s
+            ends[j] = max(t[j], asLong(w.getOrNull(1), -1L))
+            if (w.size > 2) steps[j] = LongArray(w.size - 2) { asLong(w[it + 2], 0L) }
+        }
+        t[n] = max(t[n - 1] + 80L, ends[n - 1])
+        return Lyrics.Line(start, text, t, ends, end, steps = if (steps.any { it != null }) steps else null)
+    }
+
+    /** For each line of [from] the line of [to] with the same words, in their order; -1 where there is none near. */
+    private fun pairs(from: List<Lyrics.Line>, to: List<Lyrics.Line>): IntArray {
+        val out = IntArray(from.size) { -1 }
+        var next = 0
+        for ((i, l) in from.withIndex()) {
+            if (isInterludeText(l.text)) continue
+            val k = (next until min(to.size, next + PAIR_WITHIN)).firstOrNull { Words.sameText(to[it].text, l.text) } ?: continue
+            out[i] = k
+            next = k + 1
+        }
+        return out
+    }
+
+    private const val PAIR_WITHIN = 8
+
+    /** The share of the lines of [a] that [b] has too. */
+    private fun shared(a: List<Lyrics.Line>, pair: IntArray): Double =
+        pair.count { it >= 0 } / a.count { !isInterludeText(it.text) }.coerceAtLeast(1).toDouble()
+
+    /**
+     * How much later the words of [to] are than the same ones of [from] (ms: the middle one of them all, so a few lines that
+     * were put right elsewhere say nothing). [Lyrics.Site.OTHER]: fewer than half of the lines are the same, and nobody can tell.
+     */
+    fun laterBy(from: List<Lyrics.Line>, to: List<Lyrics.Line>): Long {
+        val pair = pairs(from, to)
+        if (shared(from, pair) < 0.5) return Lyrics.Site.OTHER
+        val d = ArrayList<Long>()
+        for ((i, l) in from.withIndex()) {
+            val o = if (pair[i] >= 0) to[pair[i]] else continue
+            val a = l.words
+            val b = o.words
+            if (a != null && b != null && a.size == b.size) for (j in 0 until a.size - 1) d.add(b[j] - a[j]) else d.add(o.ms - l.ms)
+        }
+        d.sort()
+        return d[d.size / 2]
+    }
+
+    /** The two have the same lines, and their words begin together (within what a hundredth of a second rounds away): one analysis. */
+    fun agree(a: List<Lyrics.Line>, b: List<Lyrics.Line>): Boolean = a.size == b.size && a.indices.all { i ->
+        val x = a[i].words
+        val y = b[i].words
+        Words.sameText(a[i].text, b[i].text) && kotlin.math.abs(a[i].ms - b[i].ms) <= AGREE_MS &&
+            (x == null || y == null || x.size == y.size && (0 until x.size - 1).all { kotlin.math.abs(x[it] - y[it]) <= AGREE_MS })
+    }
+
+    private const val AGREE_MS = 20L
+
+    /**
+     * Naghm's lyrics [n] for the song of the video [vid], with the site's own word on it ([s], null: it has none): the site's
+     * lines and times in place of Naghm's, which it got from there once and has kept since, or from somewhere else before the
+     * song was analysed. The site's word on another video of the song counts only where Naghm has that one's lyrics too.
+     */
+    fun over(n: Lyrics.Result?, s: SiteSong?, vid: String): Lyrics.Result? {
+        if (s == null || (s.vid != vid && (n == null || !(agree(n.lines, s.lines) ||
+                n.source == Lyrics.SOURCE_CLOUD && shared(n.lines, pairs(n.lines, s.lines)) >= 0.8)))) return n
+        return Lyrics.Result(true, s.lines, durationSec = n?.durationSec?.takeIf { it > 0 } ?: s.durationSec, source = Lyrics.SOURCE_CLOUD,
+            words = Lyrics.SOURCE_CLOUD, site = s.site.copy(later = if (n != null && n.synced) laterBy(n.lines, s.lines) else null), vid = s.vid)
+    }
+
+    /**
+     * What the site says of a song now ([s]), to be kept and shown in place of what was kept of it here ([old]); null: that is as
+     * good. [server]: the owner's server said it, which reads the site's own songs and knows their letters; what is published
+     * may be a little behind.
+     */
+    fun newer(s: SiteSong, old: SiteSong?, server: Boolean): SiteSong? {
+        val was = old?.site ?: return s
+        if (s.site.at == was.at) return if (s.site.letters && !was.letters) SiteSong(s.vid, s.lines, s.durationSec, was.copy(letters = true)) else null
+        if (!server && s.site.at < was.at) return null
+        val moved = laterBy(old.lines, s.lines)
+        // (what was kept without a date came from there too, before beta 19: which analysis it was nobody knows)
+        val later = if (was.at == 0L) moved else was.later?.let { if (it == Lyrics.Site.OTHER || moved == Lyrics.Site.OTHER) Lyrics.Site.OTHER else it + moved }
+        return SiteSong(s.vid, s.lines, s.durationSec, s.site.copy(later = later, from = was.at, moved = moved))
+    }
+
+    /** What Naghm sent to be written under its own lines ([from]), under the same lines of [to]; null when that leaves many of them bare. */
+    fun under(tr: Map<Int, String>?, from: List<Lyrics.Line>, to: List<Lyrics.Line>): Map<Int, String>? {
+        if (tr == null || from === to) return tr
+        val pair = pairs(from, to)
+        val out = LinkedHashMap<Int, String>(tr.size)
+        for ((i, t) in tr) pair.getOrNull(i)?.takeIf { it >= 0 }?.let { out[it] = t }
+        return out.takeIf { it.size >= 0.9 * tr.size }
     }
 
     /** Parses the public Google Translate `translate_a/single` JSON array into translated text, or null on invalid input. */
@@ -433,18 +590,18 @@ internal object LyricsEngine {
                 val w = pl.words[j]
                 val s = if (j > 0 && w.startMs < starts[j - 1]) starts[j - 1] else w.startMs
                 starts[j] = s
-                val e = max(s + 40L, w.endMs)
-                ends[j] = e
+                ends[j] = if (w.endMs < 0L) -1L else max(s + 40L, w.endMs)
                 if (w.syllables.size >= 2) {
                     hasSyl = true
                     syls[j] = w.syllables.toTypedArray()
                 }
             }
-            starts[tokenCount] = max(starts[tokenCount - 1] + 50L, ends[tokenCount - 1])
-            // Mark pause ends strictly when a word finishes before the next word (or is the final word)
-            for (j in 0 until tokenCount - 1) {
-                if (ends[j] >= starts[j + 1] - 15L) ends[j] = -1L
-            }
+            val last = tokenCount - 1
+            // (a last word without an end of its own ends with its line; where nobody gave that either, [Words.times] gives it a moment)
+            starts[tokenCount] = if (ends[last] >= 0L) max(starts[last] + 80L, ends[last]) else if (pl.endMs > starts[last]) pl.endMs else -1L
+            // A word that runs on is sung until the next one begins, however long that is, and that is known (beta 19: up to
+            // then it was kept like a word nobody gave an end, and the light let go of a long note after 3.5 s)
+            for (j in 0 until last) if (ends[j] >= starts[j + 1] - 15L) ends[j] = starts[j + 1]
             val hasEnds = ends.any { it > 0L }
             val lineEnd = if (pl.endMs > pl.ms) pl.endMs else starts[tokenCount]
             out.add(Lyrics.Line(pl.ms, pl.text, starts, if (hasEnds) ends else null, lineEnd, if (hasSyl) syls else null))
@@ -858,6 +1015,17 @@ internal object LyricsEngine {
         val root = JsonReader.parse(json) as? Map<*, *> ?: return null
         val arr = root["lines"] as? List<*> ?: return null
         val lines = ArrayList<Lyrics.Line>(arr.size)
+        val rawSource = (root["source"] as? String)?.trim().orEmpty()
+        val resolvedSource = when {
+            rawSource.contains("apple", ignoreCase = true) -> Lyrics.SOURCE_APPLE
+            rawSource.contains("cloud", ignoreCase = true) -> Lyrics.SOURCE_CLOUD
+            else -> Lyrics.SOURCE_NAGHM
+        }
+        // Naghm says where a word ends only where a pause comes after it. In the owner's own catalogue, and at Apple, any other
+        // word runs on to the next one; elsewhere it may as well be that nobody said. (Up to beta 18 each of them was given a
+        // quarter of a second: on the owner's songs more than half of the words, and every long note, went out long before
+        // they were sung.)
+        val runsOn = resolvedSource != Lyrics.SOURCE_NAGHM
         var timed = false
         var anyWords = false
         for (entry in arr) {
@@ -878,7 +1046,7 @@ internal object LyricsEngine {
                     val weSec = asDouble(wm["e"] ?: wm["end"], -1.0)
                     val wText = (wm["w"] ?: wm["text"]) as? String ?: continue
                     val wStart = (wt * 1000.0).roundToLong()
-                    val wEnd = if (weSec > wt) (weSec * 1000.0).roundToLong() else wStart + 250L
+                    val wEnd = if (weSec >= wt) (weSec * 1000.0).roundToLong() else -1L
                     val rawSyls = wm["s"] as? List<*>
                     val syls = ArrayList<Lyrics.Syllable>()
                     if (rawSyls != null) {
@@ -895,6 +1063,10 @@ internal object LyricsEngine {
                 }
                 if (parsedWords.isNotEmpty() && Words.count(text) == parsedWords.size) {
                     anyWords = true
+                    if (runsOn) for (k in 0 until parsedWords.size - 1) {
+                        val w = parsedWords[k]
+                        if (w.endMs < 0L) parsedWords[k] = WordTiming(w.startMs, max(w.startMs, parsedWords[k + 1].startMs), w.text, w.syllables)
+                    }
                     val built = toLines(ParsedLyrics(true, listOf(ParsedLine(ms, endMs, text, parsedWords)), Lyrics.SOURCE_NAGHM, true))
                     lines.add(built[0])
                     continue
@@ -904,12 +1076,6 @@ internal object LyricsEngine {
         }
         if (lines.none { it.text.isNotBlank() }) return null
         val syncedFlag = (root["synced"] as? Boolean) ?: timed
-        val rawSource = (root["source"] as? String)?.trim().orEmpty()
-        val resolvedSource = when {
-            rawSource.contains("apple", ignoreCase = true) -> Lyrics.SOURCE_APPLE
-            rawSource.contains("cloud", ignoreCase = true) -> Lyrics.SOURCE_CLOUD
-            else -> Lyrics.SOURCE_NAGHM
-        }
         val offsetSec = asDouble(root["offset"], 0.0)
         val offsetMs = (offsetSec * 1000.0).roundToLong().coerceIn(-15_000L, 15_000L)
         return Lyrics.Result(

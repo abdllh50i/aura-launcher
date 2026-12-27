@@ -12,18 +12,6 @@ internal class Person(@JvmField val name: String, @JvmField val number: String) 
     @JvmField val tail: String = PhoneDigits.tail(number)
 }
 
-/** One entry of the phone's call log. It has no time: the car's Bluetooth service is not told one. */
-internal class LogCall(@JvmField val type: Int, @JvmField val name: String, @JvmField val number: String) {
-    companion object {
-        const val RECEIVED = 0
-        const val DIALLED = 1
-        const val MISSED = 2
-    }
-}
-
-/** A line of a call list: [times] calls of one number, one after the other. [name] is "" for a number nobody is known by. */
-internal class CallLine(@JvmField val name: String, @JvmField val number: String, @JvmField val times: Int)
-
 /**
  * The people of the phone in the order a phone has them, with the letters of the index and what the digits on the keypad leave. No Android in it (PhonePeopleTest).
  */
@@ -48,38 +36,6 @@ internal class People private constructor(
         return first
     }
 
-    /** A call list as it is shown: calls that follow each other from one number are one line. A name of ours is better than the log's, which is from the day of the call. */
-    fun lines(calls: List<LogCall>): List<CallLine> {
-        val out = ArrayList<CallLine>()
-        var i = 0
-        while (i < calls.size) {
-            val c = calls[i]
-            val tail = PhoneDigits.tail(c.number)
-            var n = i + 1
-            while (n < calls.size && PhoneDigits.tail(calls[n].number) == tail) n++
-            out.add(CallLine(nameOf(c), c.number, n - i))
-            i = n
-        }
-        return out
-    }
-
-    /** The people called and calling most, at most [n], counted over every list there is; of two as often, the one heard of later. */
-    fun most(lists: List<List<LogCall>>, n: Int = MOST): List<Person> {
-        class Seen(val person: Person, var times: Int, var place: Int)
-        val seen = LinkedHashMap<String, Seen>()
-        for (l in lists) for ((i, c) in l.withIndex()) {
-            val tail = PhoneDigits.tail(c.number)
-            if (tail.isEmpty()) continue
-            val s = seen[tail]
-            if (s != null) { s.times++; s.place = minOf(s.place, i); continue }
-            val name = nameOf(c)
-            if (name.isNotEmpty()) seen[tail] = Seen(who(c.number) ?: Person(name, c.number), 1, i)
-        }
-        return seen.values.sortedWith(compareByDescending<Seen> { it.times }.thenBy { it.place }).take(n).map { it.person }
-    }
-
-    private fun nameOf(c: LogCall): String = nameOf(c.name, c.number)
-
     /** The name of [number]: ours, else the one it was [told] with. "" for one with no name: the service puts the number, or a word for it, in its place. */
     fun nameOf(told: String, number: String): String {
         who(number)?.let { if (it.name.isNotEmpty()) return it.name }
@@ -88,7 +44,6 @@ internal class People private constructor(
     }
 
     companion object {
-        const val MOST = 5
         val NONE = People(emptyList(), "", IntArray(0))
 
         /** [arabic]: the UI's language, whose letters come first. Not on the main thread: a phone has a thousand names. */
@@ -191,17 +146,6 @@ internal object Names {
             b.append(fold(ch))
         }
         return b.toString().trim()
-    }
-
-    /**
-     * The name in the room under a circle: its first word, and the second one too after a word that is not a name by itself (أبو فهد, أم عبدالله, عبد الرحمن).
-     */
-    fun short(name: String): String {
-        val words = name.split(' ').filter { it.isNotEmpty() }
-        if (words.size < 2) return name
-        var n = 1
-        while (n < words.size - 1 && !stands(words[n - 1])) n++
-        return words.take(if (stands(words[n - 1])) n else n + 1).joinToString(" ")
     }
 
     private fun stands(word: String): Boolean = word.trimEnd('.', '/', '،').map { fold(it) }.joinToString("").lowercase(Locale.ROOT) !in PARTS

@@ -16,6 +16,9 @@ start.
        {"synced": LRC or null, "plain": text or null, "source", "id", "covered", "tried": [...], "cached"}
        with words=1 also "enhanced": the LRC with <mm:ss.xx> before each word of the lines whose REAL word times are
        known (1.16: a word-timed source, or heard; the other lines plain) and "words": source | heard | source+heard
+  GET  /api/analysis?vid=&title=&artist=&duration=
+       {"vid", "at", "duration", "engine", "lines": [[start, end, text, [[start, end, inside...], ...]], ...]}: the song
+       as the owner's own analysis site has it (analysis.py), its words and their letters; without "lines": it has none
   POST /api/sync/start      {title, artist, duration, lines: [...]}        the song's timing so far
   POST /api/sync/chunk?id=&pos=&rate=16000     body: 16-bit mono PCM the car heard from song position pos (ms)
   POST /api/sync/file?id=&name=                body: the song's file from the unit (deleted once decoded)
@@ -62,13 +65,14 @@ os.environ.setdefault("HF_HOME", os.path.join(CACHE, "hf"))
 os.environ.setdefault("TORCH_HOME", os.path.join(CACHE, "torch"))
 
 import align  # noqa: E402
+import analysis  # noqa: E402
 import gpu  # noqa: E402
 import listen  # noqa: E402
 import live  # noqa: E402
 import sources  # noqa: E402
 import words  # noqa: E402
 
-VERSION = "1.3"
+VERSION = "1.4"
 KEY_ALPHABET = "abcdefghjkmnpqrstuvwxyz23456789"  # no 0/o, 1/l/i: read off a screen and typed on the car's
 MAX_JSON = 512 * 1024
 MAX_CHUNK = 6 * 1024 * 1024    # PCM: about three minutes at 16 kHz
@@ -269,6 +273,9 @@ class Handler(BaseHTTPRequestHandler):
             if method == "GET" and path == "/api/lyrics":
                 body, note = lyrics(q)
                 return self.send(200, body)
+            if method == "GET" and path == "/api/analysis":
+                body, note = analysed(q)
+                return self.send(200, body)
             if method == "POST" and path == "/api/sync/start":
                 try:
                     d = json.loads(self.body(MAX_JSON).decode("utf-8"))
@@ -374,6 +381,21 @@ class Handler(BaseHTTPRequestHandler):
 def arg(q, name, default=""):
     v = (q.get(name) or [default])[0]
     return v.strip() if isinstance(v, str) else v
+
+
+def analysed(q):
+    vid = arg(q, "vid")
+    title = arg(q, "title")
+    if not vid and not title:
+        raise Bad(400, "vid or title")
+    try:
+        duration = float(arg(q, "duration", "0") or 0)
+    except ValueError:
+        duration = 0.0
+    found = analysis.ask(analysis.where(CACHE), vid, title, arg(q, "artist"), duration if 0 < duration < 36000 else 0.0)
+    if found is None:
+        return {"ok": True}, "%s: the site has none" % (vid or "'%s'" % title)
+    return dict(found, ok=True), "%s: %d lines%s" % (vid or "'%s'" % title, len(found["lines"]), "" if found["vid"] == vid else " (of %s)" % found["vid"])
 
 
 def lyrics(q):

@@ -149,6 +149,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
     private var lyricsSong: LyricSong? = null
     /** The lyrics shown for [lyricsSong] (a correction is kept with exactly these lines). */
     private var lyricsResult: Lyrics.Result? = null
+        set(v) { field = v; LyricsSite.shown = v }
     /** Optional Arabic translation for [lyricsSong], opted into from the More (`...`) menu. */
     private var translatedKey: String? = null
     private var translatedLines: Map<Int, String>? = null
@@ -487,6 +488,14 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         val says = PhoneLink.lyricsOffsetMs
         val seen = naghmOffsetSeen
         if (says == seen) return false
+        if (r.site != null && !r.site.asNaghms) {
+            // beta 19: the site's times, and Naghm's number is for the ones Naghm has (or has not sent yet: then it waits). His
+            // tap on its buttons moves what he sees here all the same
+            if (r.site.later == null) return false
+            naghmOffsetSeen = says
+            if (seen != null && SyncOrigin.isTap(says - seen)) applySongOffset(s, r, lyricsOffset + says - seen, notifyPhone = false, showSnack = false)
+            return false
+        }
         naghmOffsetSeen = says
         val kind = when (SyncOrigin.phoneWord(says, seen, SyncOrigin.of(this, s.title, s.artist, lyricsOffset))) {
             SyncOrigin.Word.NOTHING -> return false
@@ -902,10 +911,12 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
                 lyricsResult = r
                 // the owner's correction kept with these lyrics (a Bluetooth song's: see onLineTap; the very lyrics that
                 // show go on with the one they have, which may be newer than what they were read with)
+                // (beta 19: the site's times may be others than those his correction of the song was made on)
+                val settled = r !== old && lyricsSong?.let { LyricsSite.settle(this, it.title, it.artist, r.site) } == true
                 if (r !== old) {
                     // (Naghm's lyrics come with Naghm's offset: what it says, not the unit's own — [hearNaghm] below)
                     val carried = if (r === PhoneLink.lyrics) 0L else r.offsetMs
-                    val keepPrev = same && lyricsOffset != 0L && carried == 0L
+                    val keepPrev = same && lyricsOffset != 0L && carried == 0L && !settled
                     if (!keepPrev) {
                         val s0 = lyricsSong
                         lyricsOffset = if (s0 == null) 0L else if (carried != 0L) carried else Lyrics.savedOffset(this, s0.title, s0.artist)
@@ -918,7 +929,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
                 if (!same) {
                     translatedKey = null; translatedLines = null; translationOn = false; translating = false
                     lyrics { it.show(r) }
-                } else if (gainedWords || anew) {
+                } else if (gainedWords || anew || !Lyrics.sameLight(old!!.lines, r.lines)) {
                     lyrics { it.timeLines(r) }
                 }
                 lyricsShown = key
@@ -982,8 +993,10 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
             // listens for that begins again. The very times that show, with their words: all stays as it is — beta 16)
             val anew = lyricsResult?.let { !Lyrics.sameTiming(it.lines, r.lines) } ?: true
             lyricsResult = r
+            LyricsSite.settle(this, title, artist, r.site)
             if (anew) {
-                lyricsOffset = r.offsetMs
+                // (another analysis of the song by the owner's site: his correction of it, as far as it holds for that)
+                lyricsOffset = if (r.site != null && r.offsetMs == 0L) Lyrics.savedOffset(this, title, artist) else r.offsetMs
                 lyricsBtD = btRefOf(s, lyricsOffset)
                 quiet = null
                 OnDeviceAudioSync.end("other lines", close = false)
@@ -1087,6 +1100,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         lyricsBtD = if (s.bt) SyncOrigin.refOf(o, BtCalibration.legacyD(this)) else SyncOrigin.BTD_FOLLOW
         tapLitUntil = 0L
         Lyrics.keepOffset(this, s.title, s.artist, s.sec, off, r.lines)
+        LyricsSite.corrected(this, s.title, s.artist, r.site)
         // (Naghm on the phone is told only the lyrics' own timing: the Bluetooth delay is the car's, not the phone's)
         if (notifyPhone && (off == 0L || lyricsBtD == SyncOrigin.BTD_FOLLOW)) tellNaghm(s, off)
         lyrics { it.needSync = false; it.at(positionNow() + lyricsShift) }
@@ -1101,7 +1115,8 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
 
     /** Naghm keeps [off] for song [s] while it plays it: as set by hand there, so its own estimate leaves the song alone. */
     private fun tellNaghm(s: LyricSong, off: Long) {
-        if (!isNaghmSong(s)) return
+        // (nor for the site's times where Naghm's own are others: beta 19)
+        if (!isNaghmSong(s) || lyricsResult?.site?.asNaghms == false) return
         naghmOffsetSeen = off
         PhoneLink.sendLyricsOffset(PhoneLink.id, off)
     }

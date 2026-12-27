@@ -85,25 +85,30 @@ internal class SongClock {
 }
 
 /**
- * The light through the words of one line, made once when its times are known. [t]: when each word begins, and where the last one ends (song ms). [pauses]: where a word stops before a pause (-1: it runs on
- * to the next). [syllables]: a word's parts, where its lyrics have them.
+ * The light through the words of one line, made once when its times are known. [t]: when each word begins, and where the last one ends (song ms). [ends]: where a word ends, before a pause or at the next
+ * one (-1: nobody said). [syllables]: a word's parts, where its lyrics have them. [steps]: when 1/n, 2/n, ... of a word is sung, as the owner's analysis site heard its letters.
  */
-internal class WordLight(t: LongArray, pauses: LongArray?, syllables: Array<Array<Lyrics.Syllable>?>?) {
+internal class WordLight(t: LongArray, ends: LongArray?, syllables: Array<Array<Lyrics.Syllable>?>?, steps: Array<LongArray?>? = null) {
     val size = t.size - 1
     private val from = LongArray(size) { t[it] }
     private val to = LongArray(size)
+    /** As long as it is sung, also where that runs a little into the next word (the light does not). */
+    private val sung = LongArray(size)
     private val ways: Array<Way?>?
 
     init {
         for (j in 0 until size) {
             val next = t[j + 1]
-            val p = pauses?.getOrNull(j) ?: -1L
-            val real = p > t[j] && p <= next || syllables?.getOrNull(j) != null || j == size - 1
-            val end = min(if (p > t[j] && p < next) p else next, t[j] + if (real) MAX_HELD_MS else MAX_IMPLICIT_MS)
+            val given = ends?.getOrNull(j)?.takeIf { it >= t[j] }
+            val real = given != null || syllables?.getOrNull(j) != null || j == size - 1
+            val end = min(if (given != null) min(given, next) else next, t[j] + if (real) MAX_HELD_MS else MAX_IMPLICIT_MS)
             // (never over the beginning of the next word, whatever the lyrics say; only where both begin at once does it get a moment of its own)
             to[j] = if (next > t[j]) max(end, min(t[j] + SHORTEST_MS, next)) else t[j] + SHORTEST_MS
+            sung[j] = max(to[j], if (given != null) min(given, t[j] + MAX_HELD_MS) else 0L) - t[j]
         }
-        ways = if (syllables == null) null else Array(size) { j -> syllables.getOrNull(j)?.let { Way.of(it, from[j], to[j]) } }
+        ways = if (syllables == null && steps == null) null else Array(size) { j ->
+            steps?.getOrNull(j)?.let { Way.through(it, from[j], to[j]) } ?: syllables?.getOrNull(j)?.let { Way.of(it, from[j], to[j]) }
+        }
     }
 
     /** The light is through with the last word. */
@@ -113,9 +118,9 @@ internal class WordLight(t: LongArray, pauses: LongArray?, syllables: Array<Arra
     fun to(j: Int) = to[j]
 
     /** A long note: it swells and glows. */
-    fun held(j: Int) = to[j] - from[j] >= HELD_MS
+    fun held(j: Int) = sung[j] >= HELD_MS
 
-    /** How much of word [j] is lit at [ms], 0 to 1: at an even speed, or along its syllables. */
+    /** How much of word [j] is lit at [ms], 0 to 1: at an even speed, or as its letters or syllables are sung. */
     fun lit(j: Int, ms: Double): Float {
         if (ms <= from[j]) return 0f
         if (ms >= to[j]) return 1f
@@ -181,6 +186,22 @@ internal class WordLight(t: LongArray, pauses: LongArray?, syllables: Array<Arra
         }
 
         companion object {
+            /** Through the [at]s, each when so many of their count and one is sung: as the site draws them, so all of them or, when two are too near to be told apart, none (null). */
+            fun through(at: LongArray, from: Long, to: Long): Way? {
+                val n = at.size
+                if (n == 0) return null
+                // (reckoned in seconds, as the site does: a letter just at the limit falls on the same side of it)
+                val s = from / 1000.0
+                val e = s + max(.08, to / 1000.0 - s)
+                for (i in 0 until n) (at[i] / 1000.0).let { if (it <= s + .02 || it >= e - .02 || i > 0 && it <= at[i - 1] / 1000.0 + .01) return null }
+                val t = FloatArray(n + 2)
+                val y = FloatArray(n + 2)
+                for (i in 0 until n) { t[i + 1] = (at[i] - from).toFloat(); y[i + 1] = (i + 1f) / (n + 1) }
+                t[n + 1] = (to - from).toFloat()
+                y[n + 1] = 1f
+                return Way(t, y)
+            }
+
             /** Null: nothing of its syllables can be used, and the word is lit at an even speed. */
             fun of(s: Array<Lyrics.Syllable>, from: Long, to: Long): Way? {
                 if (s.size < 2) return null
@@ -216,7 +237,7 @@ internal class WordLight(t: LongArray, pauses: LongArray?, syllables: Array<Arra
         /** The longest a word is lit for whose end is known, and one whose end nobody gave before a long gap. */
         private const val MAX_HELD_MS = 12_000L
         private const val MAX_IMPLICIT_MS = 3500L
-        private const val SHORTEST_MS = 40L
+        private const val SHORTEST_MS = 80L
         private const val APART_MS = 20f
         private const val BEFORE_MS = 30
         private const val AFTER_MS = 40f

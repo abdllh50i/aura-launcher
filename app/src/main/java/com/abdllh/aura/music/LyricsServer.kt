@@ -138,6 +138,19 @@ object LyricsServer {
             enhanced(o), o.optString("words"))
     }
 
+    /**
+     * What the owner's own analysis site has on a song, by its video or else its names and length: the server reads the site's
+     * songs on the same PC (beta 19; [LyricsEngine.parseSite] reads the answer). Blocking. Null: no server is set, or it is
+     * one from before this question.
+     */
+    fun analysis(vid: String, title: String, artist: String, durationSec: Int): String? {
+        if (!configured) return null
+        val (code, body) = request("GET", "${base()}/api/analysis?vid=${enc(vid)}&title=${enc(title)}&artist=${enc(artist)}&duration=$durationSec", readMs = 10_000)
+        if (code == 404) return null
+        if (code != 200) throw IllegalStateException("lyrics server: HTTP $code")
+        return body
+    }
+
     /** The "enhanced" field (word times), when there is one. */
     private fun enhanced(o: JSONObject): String? = o.optString("enhanced").takeIf { !o.isNull("enhanced") && it.isNotBlank() }
 

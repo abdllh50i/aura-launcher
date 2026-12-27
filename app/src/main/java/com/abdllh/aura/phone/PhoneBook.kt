@@ -22,8 +22,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * The linked phone's people and its three call lists, for [PhonePanel]. They are the car's Bluetooth service's (com.bt.bc03): the names it keeps are read from its provider, and what it does not keep
- * it is asked for through [BtMusic], which owns the binding and the callback. Which question comes when is [PhoneKeeper]'s; this carries them, and sorts what comes.
+ * The linked phone's people, for [PhonePanel]. They are the car's Bluetooth service's (com.bt.bc03): the names it keeps are read from its provider, and what it does not keep it is asked for through
+ * [BtMusic], which owns the binding and the callback. Which question comes when is [PhoneKeeper]'s; this carries them, and sorts what comes. The call log is never asked for, see there.
  *
  * In memory only: nothing is written anywhere, no name and no number goes into a log line, and [report] is counts and times. Another phone, or none, and all of it is gone.
  */
@@ -37,30 +37,19 @@ object PhoneBook {
     internal class Shown(
         @JvmField val state: PhoneKeeper.State,
         @JvmField val people: People,
-        @JvmField val most: List<Person>,
-        @JvmField val missed: List<CallLine>,
-        @JvmField val received: List<CallLine>,
-        @JvmField val dialled: List<CallLine>,
-        /** The call lists have been told, be they empty. */
-        @JvmField val callsKnown: Boolean,
-        /** They were asked for, and did not come, or not all of them. */
-        @JvmField val callsLost: Boolean,
         /** Names that have come so far, while they come. */
         @JvmField val came: Int,
         @JvmField val refreshing: Boolean
     )
 
-    /** Who is asked: the car's service, or what a debug build puts in its place ([com.abdllh.aura.debug] on an emulator). The names and calls themselves come to [onContact] and [onCall]. */
+    /** Who is asked: the car's service, or what a debug build puts in its place ([com.abdllh.aura.debug] on an emulator). The names themselves come to [onContact]. */
     internal interface Source {
         val there: Boolean
 
-        /** Null: it cannot be asked now. Off the main thread, as [store] and [calls] are. */
+        /** Null: it cannot be asked now. Off the main thread, as [store] is. */
         fun link(): Link?
         fun store(c: Context, mac: String): List<Pair<String, String>>?
         fun names(fresh: Boolean): Boolean
-
-        /** False: not now, and nothing comes. Null: it could not be asked. */
-        fun calls(): Boolean?
         fun dial(c: Context, number: String): Boolean
         fun tone(key: Char)
     }
@@ -95,7 +84,7 @@ object PhoneBook {
         Calls.addListener { callChanged() }
         try {
             c.registerReceiver(receiver, IntentFilter().apply {
-                for (a in listOf("PIM_SYNC_FINISH", "CALLLOG_CHANGE", "HFP_ESTABLISHED", "HFP_RELEASE", "CONNECTION_CHANGE")) addAction(BT + a)
+                for (a in listOf("PIM_SYNC_FINISH", "HFP_ESTABLISHED", "HFP_RELEASE", "CONNECTION_CHANGE")) addAction(BT + a)
             })
         } catch (t: Throwable) {
             Log.w(TAG, "receiver: ${t.javaClass.simpleName}")
@@ -117,16 +106,9 @@ object PhoneBook {
     /** Who is on the phone: the name in the book, else what the car's service calls them, "" where that is only the number or a word for it. */
     internal fun nameOf(number: String, told: String): String = shown.people.nameOf(told, number)
 
-    /** The names again, from the phone. False: the car's service gives none before the phone is linked anew. */
-    fun refresh(): Boolean {
-        val ok = keeper.refresh()
-        pump()
-        return ok
-    }
-
-    /** The call lists again. */
-    fun callsAgain() {
-        keeper.callsAgain()
+    /** The names again, from the phone. */
+    fun refresh() {
+        keeper.refresh()
         pump()
     }
 
@@ -136,13 +118,15 @@ object PhoneBook {
         private set
     private var dialledAt = 0L
     private var nothing: (() -> Unit)? = null
-    private var lastDialled = ""
     private var dialsAsked = 0
     private var dialsHeard = 0
     private var dialMs = 0L
 
-    /** The number called last, from here or from the phone: what Call brings back when nothing is typed. "" when there was none. */
-    val last: String get() = lastDialled.ifEmpty { shown.dialled.firstOrNull()?.number.orEmpty() }
+    /** The number called last, from here or from the phone, since AMRI started: what Call brings back when nothing is typed. "" when there was none. */
+    var last = ""
+        private set
+    /** The phone it was called on: another one's owner is not shown it. */
+    private var lastOn: String? = null
 
     /** Calls [number]. When the car has said nothing of a call after [DIAL_MS], [none] is told: then neither the phone nor the service took it. */
     fun dial(number: String, none: () -> Unit) {
@@ -150,7 +134,7 @@ object PhoneBook {
         val n = PhoneDigits.clean(number)
         if (n.isEmpty() || dialing || calling) return
         dialsAsked++
-        lastDialled = n
+        last = n
         dialledAt = SystemClock.elapsedRealtime()
         dialing = true
         nothing = none
@@ -190,24 +174,12 @@ object PhoneBook {
 
     private var wasBusy = false
 
-    /** What the call going on will be in the lists: missed until it is answered. -1: it was going on before this process was, and nobody knows. */
-    private var kind = -1
-
     private fun callChanged() {
-        when (Calls.state) {
-            Calls.State.RINGING -> if (kind < 0) kind = LogCall.MISSED
-            Calls.State.DIALING -> if (kind < 0) kind = LogCall.DIALLED
-            Calls.State.TALKING -> if (kind == LogCall.MISSED) kind = LogCall.RECEIVED
-            else -> {}
-        }
+        if (Calls.state == Calls.State.DIALING && Calls.number.isNotEmpty()) last = PhoneDigits.clean(Calls.number)
         val b = Calls.busy
         if (b == wasBusy) return
         wasBusy = b
-        if (b) { heard(); return }
-        if (kind >= 0 && Calls.number.isNotEmpty()) keeper.happened(LogCall(kind, Calls.name, Calls.number))
-        kind = -1
-        keeper.callEnded()
-        pump()
+        if (b) heard()
     }
 
     // ---------------------------------------------------------------------------------------------- what comes
@@ -221,7 +193,6 @@ object PhoneBook {
                         take() // (what was told before this is ahead of it)
                         keeper.finished(i.getIntExtra("extra_pim_sync_result", PhoneKeeper.DONE_NOTHING))
                     }
-                    BT + "CALLLOG_CHANGE" -> keeper.callEnded(LOG_MS)
                     BT + "HFP_ESTABLISHED" -> later(if (watched) SOON_MS else LINKED_MS)
                     BT + "HFP_RELEASE" -> { main.removeCallbacks(look); keeper.gone() }
                     BT + "CONNECTION_CHANGE" -> later(if (watched || i.getIntExtra("extra_bt_connection_event", 0) != 1) SOON_MS else LINKED_MS)
@@ -240,7 +211,6 @@ object PhoneBook {
 
     private val inbox = Any()
     private var names = ArrayList<Pair<String, String>>()
-    private var log = ArrayList<LogCall>()
     private val posted = AtomicBoolean(false)
     private val drain = Runnable { take(); pump() }
 
@@ -251,24 +221,14 @@ object PhoneBook {
         if (posted.compareAndSet(false, true)) main.postDelayed(drain, DRAIN_MS)
     }
 
-    /** One entry of the call log; [type] is [LogCall]'s. */
-    internal fun onCall(type: Int, name: String?, number: String?) {
-        synchronized(inbox) { log.add(LogCall(type, name.orEmpty(), number.orEmpty())) }
-        if (posted.compareAndSet(false, true)) main.postDelayed(drain, DRAIN_MS)
-    }
-
     private fun take() {
         posted.set(false)
         val n: List<Pair<String, String>>
-        val l: List<LogCall>
         synchronized(inbox) {
             n = names
-            l = log
             if (n.isNotEmpty()) names = ArrayList()
-            if (l.isNotEmpty()) log = ArrayList()
         }
         if (n.isNotEmpty()) keeper.contact(n)
-        if (l.isNotEmpty()) keeper.call(l)
     }
 
     // ---------------------------------------------------------------------------------------------- what is asked
@@ -283,7 +243,10 @@ object PhoneBook {
         when (a) {
             PhoneKeeper.Ask.LINK -> work(asking) {
                 val l = s.link()
-                later { k.link(l != null, l?.on == true, l?.mac) }
+                later {
+                    if (l?.mac != null) { if (lastOn != null && l.mac != lastOn) last = ""; lastOn = l.mac }
+                    k.link(l != null, l?.on == true, l?.mac)
+                }
             }
             PhoneKeeper.Ask.STORE -> {
                 val mac = k.phone.orEmpty()
@@ -294,10 +257,6 @@ object PhoneBook {
             }
             PhoneKeeper.Ask.NAMES, PhoneKeeper.Ask.FRESH -> work(asking) {
                 if (!s.names(a == PhoneKeeper.Ask.FRESH)) later { k.finished(PhoneKeeper.DONE_NOTHING) }
-            }
-            PhoneKeeper.Ask.CALLS -> work(asking) {
-                val ok = s.calls()
-                if (ok != true) later { k.callsRefused() }
             }
         }
     }
@@ -316,59 +275,43 @@ object PhoneBook {
 
     // ---------------------------------------------------------------------------------------------- what shows
     private var builtNames: List<Pair<String, String>>? = null
-    private var builtCalls: List<LogCall>? = null
     private var builtArabic = false
     private var building = false
     private var again = false
     private var sortMs = 0L
 
-    /** The keeper has something new. Names and calls are sorted off the main thread, and shown together with the state they came with. */
+    /** The keeper has something new. Names are sorted off the main thread, and shown together with the state they came with. */
     private fun publish() {
         if (building) { again = true; return }
         val k = keeper
         val n = k.names
-        val c = k.calls
         val arabic = Fonts.arabicUi
-        if (n.isEmpty() && c.isEmpty()) {
+        if (n.isEmpty()) {
             builtNames = null
             foreign.clear()
             shown = empty(k.state)
             tell()
             return
         }
-        val old = shown
-        if (n === builtNames && c === builtCalls && arabic == builtArabic) {
-            shown = Shown(k.state, old.people, old.most, old.missed, old.received, old.dialled, k.callsKnown, k.callsLost, k.came, k.refreshing)
+        if (n === builtNames && arabic == builtArabic) {
+            shown = Shown(k.state, shown.people, k.came, k.refreshing)
             tell()
             return
         }
-        val same = if (n === builtNames && arabic == builtArabic) old.people else null
         building = true
         work(sorting) {
             val t0 = SystemClock.elapsedRealtime()
-            var people = People.NONE
-            var lists = List(3) { emptyList<LogCall>() }
-            var most = emptyList<Person>()
-            try {
-                people = same ?: People.of(n, arabic)
-                lists = listOf(LogCall.MISSED, LogCall.RECEIVED, LogCall.DIALLED).map { t -> c.filter { it.type == t } }
-                most = people.most(lists)
-            } catch (t: Throwable) {
-                Log.w(TAG, "sort: ${t.javaClass.simpleName}")
-            }
-            val lines = lists.map { people.lines(it) }
+            val people = try { People.of(n, arabic) } catch (t: Throwable) { Log.w(TAG, "sort: ${t.javaClass.simpleName}"); People.NONE }
             // (the first number from abroad has the system read its table of the world's numbers)
             for (p in people.all) pretty(p.number)
-            for (l in c) pretty(l.number)
             val took = SystemClock.elapsedRealtime() - t0
             main.post {
                 building = false
                 if (k === keeper) {
-                    if (same == null) sortMs = took
+                    sortMs = took
                     builtNames = n
-                    builtCalls = c
                     builtArabic = arabic
-                    shown = Shown(k.state, people, most, lines[0], lines[1], lines[2], k.callsKnown, k.callsLost, k.came, k.refreshing)
+                    shown = Shown(k.state, people, k.came, k.refreshing)
                     if (!again) tell()
                 }
                 if (again || k !== keeper) { again = false; publish() }
@@ -383,7 +326,7 @@ object PhoneBook {
         foreign.getOrPut(n) { try { PhoneNumberUtils.formatNumber(n, "SA") } catch (_: Throwable) { null } ?: n }
     }
 
-    private fun empty(s: PhoneKeeper.State) = Shown(s, People.NONE, emptyList(), emptyList(), emptyList(), emptyList(), keeper.callsKnown, keeper.callsLost, keeper.came, keeper.refreshing)
+    private fun empty(s: PhoneKeeper.State) = Shown(s, People.NONE, keeper.came, keeper.refreshing)
 
     private fun tell() { for (l in listeners) l() }
 
@@ -426,8 +369,6 @@ object PhoneBook {
 
         override fun names(fresh: Boolean): Boolean = BtMusic.askContacts(fresh)
 
-        override fun calls(): Boolean? = BtMusic.askCallLog()
-
         /** Where the binding is down, the service's own broadcast for other apps does it, as it answers and hangs up ([Calls]). */
         override fun dial(c: Context, number: String): Boolean {
             if (BtMusic.dial(number)) return true
@@ -446,7 +387,7 @@ object PhoneBook {
     internal fun standIn(s: Source) {
         if (!com.abdllh.aura.BuildConfig.DEBUG) return
         source = s
-        synchronized(inbox) { names = ArrayList(); log = ArrayList() }
+        synchronized(inbox) { names = ArrayList() }
         keeper = newKeeper()
         look.run()
     }
@@ -464,18 +405,10 @@ object PhoneBook {
             .put("storeError", storeError)
             .put("names", s.people.all.size)
             .put("nameless", s.people.all.count { it.name.isEmpty() })
-            .put("missed", k.calls.count { it.type == LogCall.MISSED })
-            .put("received", k.calls.count { it.type == LogCall.RECEIVED })
-            .put("dialled", k.calls.count { it.type == LogCall.DIALLED })
-            .put("callsKnown", k.callsKnown)
-            .put("callsLost", k.callsLost)
             .put("loads", k.loads)
             .put("namesMs", k.namesMs)
-            .put("callsMs", k.callsMs)
             .put("sortMs", sortMs)
             .put("silent", k.silent)
-            .put("refused", k.refused)
-            .put("stuck", k.stuck)
             .put("dials", dialsAsked)
             .put("dialsHeard", dialsHeard)
             .put("dialMs", dialMs)
@@ -484,7 +417,6 @@ object PhoneBook {
     private const val START_MS = 15_000L
     private const val LINKED_MS = 8_000L
     private const val SOON_MS = 1_500L
-    private const val LOG_MS = 1_500L
     private const val DRAIN_MS = 200L
     private const val TICK_MS = 1_000L
     private const val DIAL_MS = 4_000L

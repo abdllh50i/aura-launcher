@@ -132,6 +132,7 @@ All answers are JSON (UTF-8). The key goes in the header `X-Lyrics-Key` (or `?ke
 | `GET /health` | no key: `{"ok": true, "service": "amri-lyrics", "version": "1.0"}` |
 | `GET /api/ping` | the key is right (the car's *Test* button) |
 | `GET /api/lyrics?title=&artist=&album=&duration=` | `{"synced": LRC or null, "plain": text or null, "source", "id", "covered", "match", "tried": [...], "cached"}` |
+| `GET /api/analysis?vid=&title=&artist=&duration=` | the song as your own analysis site has it (its database is only read): `{"vid", "at", "duration", "lines": [[start, end, text, [[start, end, inside...], ...]], ...]}`, ms; no `lines` when it has none |
 | `POST /api/sync/start` | `{"title", "artist", "duration", "lines": [...], "times": [ms or null, ...]}`: the lines the car shows (and their times: "timed") |
 | `POST /api/sync/chunk?id=&pos=&rate=16000&src=capture` | body: 16-bit mono PCM heard from song position `pos` (ms); `src` capture or mic |
 | `POST /api/sync/file?id=&name=` | body: the song's file (deleted once decoded) |

@@ -146,7 +146,7 @@ class LyricMotionTest {
         val w = WordLight(longArrayOf(1000, 1500, 1520, 1520, 2400), longArrayOf(1540, -1, -1, -1), null)
         assertEquals(1500L, w.to(0))
         assertEquals(1520L, w.to(1))
-        assertEquals(1560L, w.to(2)) // (both begin at once: a moment of its own)
+        assertEquals(1600L, w.to(2)) // (both begin at once: a moment of its own)
         // a real pause is kept
         assertEquals(1300L, WordLight(longArrayOf(1000, 1500, 2000), longArrayOf(1300, -1), null).to(0))
         // a word nobody gave an end before a long gap is not lit through all of it

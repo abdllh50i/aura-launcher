@@ -126,6 +126,7 @@ ingress:
 | `GET /health` | بدون مفتاح: `{"ok": true, "service": "amri-lyrics", "version": "1.0"}` |
 | `GET /api/ping` | المفتاح صحيح (زر *اختبار* في السيارة) |
 | `GET /api/lyrics?title=&artist=&album=&duration=` | `{"synced": LRC أو null، "plain": نص أو null، "source"، "id"، "covered"، "match"، "tried": [...]، "cached"}` |
+| `GET /api/analysis?vid=&title=&artist=&duration=` | الأغنية مثل ما هي في موقع التحليل حقك (قراءة فقط من قاعدته): كل كلمة متى تبدأ ومتى تنتهي ومتى تُغنّى حروفها، بالمللي ثانية؛ وبدون `lines` إذا ما عنده الأغنية |
 | `POST /api/sync/start` | `{"title"، "artist"، "duration"، "lines": [...]}`: السطور اللي تعرضها السيارة |
 | `POST /api/sync/chunk?id=&pos=&rate=16000` | المحتوى: صوت ⁨PCM⁩ أحادي ١٦ بت انسمع من مكان الأغنية `pos` (ملي ثانية) |
 | `POST /api/sync/file?id=&name=` | المحتوى: ملف الأغنية (ينحذف أول ما يتفكّ) |

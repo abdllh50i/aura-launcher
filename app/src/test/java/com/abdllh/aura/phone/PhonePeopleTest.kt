@@ -57,39 +57,11 @@ class PhonePeopleTest {
         assertTrue(p.narrow("777").isEmpty())
     }
 
-    private fun call(type: Int, number: String, name: String = "") = LogCall(type, name, number)
-
-    @Test fun callsInARowAreOneLine() {
-        val p = People.of(listOf("أبو فهد" to "0550001111"), true)
-        val lines = p.lines(listOf(
-            call(2, "+966550001111", "old name"), call(2, "0550001111"), call(2, "0550002222", "مطعم"), call(2, "0550001111"),
-            call(2, "0550003333", "0550003333"), call(2, "")
-        ))
-        assertEquals(listOf("أبو فهد" to 2, "مطعم" to 1, "أبو فهد" to 1, "" to 1, "" to 1), lines.map { it.name to it.times })
-        assertEquals("the newest call's number is the one called", "+966550001111", lines[0].number)
-    }
-
-    @Test fun whoIsCalledMost() {
-        val p = People.of(listOf("أمي" to "0550000001", "أبو فهد" to "0550000002", "سعد" to "0550000003"), true)
-        val missed = listOf(call(2, "0550000003"), call(2, "0550000009"), call(2, "0550000009"), call(2, "0550000009"))
-        val received = listOf(call(0, "0550000002"), call(0, "0550000001"))
-        val dialled = listOf(call(1, "+966550000001"), call(1, "0550000001"), call(1, "0550000002"), call(1, "0550000004", "الورشة"))
-        val most = p.most(listOf(missed, received, dialled))
-        assertEquals("one nobody is known by is not a person", listOf("أمي", "أبو فهد", "سعد", "الورشة"), most.map { it.name })
-        assertEquals("the number is the book's", "0550000001", most[0].number)
-        assertEquals(2, p.most(listOf(missed, received, dialled), 2).size)
-        assertTrue(p.most(listOf(emptyList(), emptyList())).isEmpty())
-    }
-
-    @Test fun aNameInTheRoomOfACircle() {
-        assertEquals("محمد", Names.short("محمد القحطاني"))
-        assertEquals("أبو فهد", Names.short("أبو فهد الدوسري"))
-        assertEquals("أم عبد الله", Names.short("أم عبد الله الشمري"))
-        assertEquals("د. خالد", Names.short("د. خالد محمد"))
-        assertEquals("عبد الرحمن", Names.short("عبد الرحمن"))
-        assertEquals("أمي", Names.short("أمي"))
-        assertEquals("Abu Saad", Names.short("Abu Saad Office"))
-        assertEquals("John", Names.short("John Smith"))
+    @Test fun whoIsOnThePhone() {
+        val p = People.of(listOf("أبو فهد" to "0550001111", "" to "0550002222"), true)
+        assertEquals("ours, whatever the service calls them", "أبو فهد", p.nameOf("old name", "+966550001111"))
+        assertEquals("مطعم", p.nameOf(" مطعم ", "0550002222"))
+        assertEquals("the number in the name's place is no name", "", p.nameOf("0550003333", "0550003333"))
     }
 
     @Test fun whatStandsInTheCircle() {
