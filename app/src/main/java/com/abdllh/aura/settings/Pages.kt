@@ -9,7 +9,6 @@ import com.abdllh.aura.home.Screens
 import com.abdllh.aura.link.Pairing
 import com.abdllh.aura.link.PhoneServer
 import com.abdllh.aura.diag.LiveLink
-import com.abdllh.aura.music.LyricsServer
 import com.abdllh.aura.music.PhoneLink
 import com.abdllh.aura.nav.CameraMark
 import com.abdllh.aura.nav.MapExtras
@@ -162,7 +161,7 @@ private fun placeWord(c: Context, which: String): String {
 // ---------------------------------------------------------------------------------------------- الموسيقى
 class MusicPage(private val act: SettingsPanel) : Page(R.string.st_music, R.drawable.nav_music) {
     override val scrolls: Boolean get() = true
-    override val keep: Boolean get() = false // (whether the switch can be on follows the microphone's permission, and the server's row what was typed on its page)
+    override val keep: Boolean get() = false // (the delay may have been heard anew meanwhile)
 
     override fun build(ctx: Context): View {
         val btDelay = com.abdllh.aura.music.BtMusic
@@ -192,20 +191,9 @@ class MusicPage(private val act: SettingsPanel) : Page(R.string.st_music, R.draw
         }
         tellDelay()
         return ctx.rows(
-            // (shown on only where it can work: without the microphone's permission it hears nothing)
-            ctx.switchRow(null, ctx.getString(R.string.lyr_srv_listen), ctx.getString(R.string.st_lyrics_listen_sub), LyricsServer.listen && Amri.hasMicPermission(ctx)) { on ->
-                when {
-                    !on -> LyricsServer.listen = false
-                    !LyricsServer.configured -> { Snack.show(ctx, R.string.lyr_srv_listen_needs); act.rebuild() }
-                    else -> act.withMic { LyricsServer.listen = true }
-                }
-            },
             // (the word being sung lights on the lyrics' lit line; off: whole lines)
             ctx.switchRow(null, ctx.getString(R.string.kar_words), null, com.abdllh.aura.music.Words.on) { on -> com.abdllh.aura.music.Words.on = on },
-            ctx.controlRow(ctx.getString(R.string.st_bt_delay), ctx.sliderControl(delaySlider, end = delayReset), DELAY_W, delayNow),
-            ctx.settingRow(null, ctx.getString(R.string.lyr_srv_title), null, ctx.valueChevron(ctx.getString(if (LyricsServer.configured) R.string.st_saved else R.string.st_not_set))) {
-                act.open(LyricsServerPage())
-            }
+            ctx.controlRow(ctx.getString(R.string.st_bt_delay), ctx.sliderControl(delaySlider, end = delayReset), DELAY_W, delayNow)
         )
     }
 
@@ -314,10 +302,14 @@ class CarPage(private val act: SettingsPanel) : Page(R.string.st_car, R.drawable
     private val updateHeard: (UpdateManager.State) -> Unit = { s -> update?.value = updateWord(act, s) }
     private val liveHeard: () -> Unit = { live?.value = liveWord(act) }
 
+    /** His PC is set: the live link has its row; until then the row is his PC's own. */
+    private val pcSet: Boolean get() = LiveLink.possible || LiveLink.state != LiveLink.State.OFF
+
     override fun onShow() {
         UpdateManager.observe(updateHeard)
         LiveLink.addListener(liveHeard)
         liveHeard()
+        if (pcSet != (live != null)) act.rebuild()
     }
 
     override fun onHide() {
@@ -327,8 +319,7 @@ class CarPage(private val act: SettingsPanel) : Page(R.string.st_car, R.drawable
 
     override fun build(ctx: Context): View {
         update = ctx.valueChevron("")
-        // (only where his own server is set: nobody else has a PC at the other end)
-        live = if (LiveLink.possible || LiveLink.state != LiveLink.State.OFF) ctx.valueChevron(liveWord(ctx)) else null
+        live = if (pcSet) ctx.valueChevron(liveWord(ctx)) else null
         return ctx.rows(
             ctx.settingRow(null, ctx.getString(R.string.st_update), null, update) { act.open(UpdatePage()) },
             ctx.switchRow(null, ctx.getString(R.string.set_wifi_on_start), null, WifiOnStart.enabled) { on ->
@@ -345,7 +336,8 @@ class CarPage(private val act: SettingsPanel) : Page(R.string.st_car, R.drawable
             ctx.settingRow(null, ctx.getString(R.string.diag_title), null, ctx.chevron()) {
                 ctx.startActivity(Intent(ctx, ScreenCheckActivity::class.java))
             },
-            live?.let { ctx.settingRow(null, ctx.getString(R.string.live_title), null, it) { act.open(LivePage(act)) } },
+            live?.let { ctx.settingRow(null, ctx.getString(R.string.live_title), null, it) { act.open(LivePage(act)) } }
+                ?: ctx.settingRow(null, ctx.getString(R.string.live_pc), null, ctx.valueChevron(ctx.getString(R.string.st_not_set))) { act.open(PcPage()) },
             ctx.settingRow(null, ctx.getString(R.string.st_about), null, ctx.valueChevron("${BuildConfig.VERSION_NAME} · ${Device.model}")) { act.open(LicencesPage(act)) },
             fill = act.fillH
         )

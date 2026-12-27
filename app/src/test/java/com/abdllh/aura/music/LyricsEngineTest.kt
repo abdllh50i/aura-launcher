@@ -300,19 +300,17 @@ class LyricsEngineTest {
         """.trimIndent()
         val parsed = LyricsEngine.parseCloudCatalogJson(cloudJson, artist = "Bader Al-Ezzi", durationSec = 223)
         assertNotNull(parsed)
-        assertTrue(parsed!!.synced)
-        assertTrue(parsed.wordSynced)
-        assertEquals(Lyrics.SOURCE_CLOUD, parsed.source)
-        assertEquals(1, parsed.lines.size)
-        val line = parsed.lines[0]
-        assertEquals(6, line.words.size)
+        assertEquals("bader123456", parsed!!.song.vid)
+        assertEquals(1, parsed.song.lines.size)
+        val line = parsed.song.lines[0]
+        assertEquals(7, line.words!!.size) // (six words, and where the last one ends)
         // Held word "ويجيني" spans 14060..15350 (1.29s) before pause to "مع" at 15870
-        assertEquals(14060L, line.words[2].startMs)
-        assertEquals(15350L, line.words[2].endMs)
-        assertEquals(15870L, line.words[3].startMs)
+        assertEquals(14060L, line.words!![2])
+        assertEquals(15350L, line.ends!![2])
+        assertEquals(15870L, line.words!![3])
         // Final held word "الحنين" stretches 16910..18350 (1.44s)
-        assertEquals(16910L, line.words[5].startMs)
-        assertEquals(18350L, line.words[5].endMs)
+        assertEquals(16910L, line.words!![5])
+        assertEquals(18350L, line.ends!![5])
     }
 
     @Test fun phoneLyricsPreservesOffsetClampingAndTranslations() {

@@ -580,7 +580,7 @@ class GalleryPanel(shell: HomeActivity) : Panel(shell, "gallery") {
         s.mapPlate("browse")
         val card = Modal.card(ctx)
         val m = Modal(ctx, card).followKeyboard()
-        card.addView(Modal.title(ctx, "عنوان خادم الكلمات"), lp(MATCH, WRAP))
+        card.addView(Modal.title(ctx, "عنوان الكمبيوتر"), lp(MATCH, WRAP))
         val f = TextField(ctx, R.drawable.ic_link, "https://").apply { input.setText("lyric.example") }
         card.addView(f, lp(MATCH, TextField.HEIGHT).apply { topMargin = 14 })
         val yes = ABtn(ctx).apply { kind = ABtn.Kind.PRIMARY; text = "حفظ"; setOnClickListener { m.close() } }

@@ -442,9 +442,6 @@ small views. Short of memory (`onTrimMemory`: RUNNING_LOW, RUNNING_CRITICAL, fro
 **New look.** `onLook` and `onShow` build the views again in place when the theme or accent is not the one they were built in. State stays,
 which `recreate` lost (F7 in `understand/music.md`). A language is the whole window's. Recolouring in place is the new design's.
 
-**Lyrics listening ends with the screen** (the switch's text promises it): `LyricsSync.end()` in `onHide`. Measured with `LYRICS_FEED` and
-the stand-in: pieces every 10 s while it shows, a last short one at the Home key, none for 20 s at Home, a new `sync start` on the way back.
-
 **Keys.** `MusicKeys` asks `Front.panel` and `Front.ownIs(name, ms)`; there is no class to ask any more. "The same source" is `MusicPanel.onBluetooth`, set
 as long as the panel exists. First and second press of 83 and 99, the other source's key, a held key, over another app, the stock screens' signs: walked.
 
@@ -467,7 +464,7 @@ at the minute's tick with no finger. This applies to anything in the window, not
 **Fail-safe.** `setprop debug.aura.musicfail build|show`: the stack drops it, Home goes on, a Snack says so, About keeps the line, and with the property gone it opens. 120 rounds of `PanelStress` over
 Settings, Music and the probe: one frame at rest, the other INVISIBLE, alpha 1, no layer, no warning.
 
-**Stand-ins to try it with** (`scripts/`): `gen_test_songs.py` (silent songs with tags and covers, `small` and `big`), `lyrics_standin.py` (never port 8790; prefs `lyricsServer` `10.0.2.2:<port>`, `lyricsServerKey` any),
+**Stand-ins to try it with** (`scripts/`): `gen_test_songs.py` (silent songs with tags and covers, `small` and `big`), `site_standin.py` (what the owner's analysis site publishes: `setprop debug.aura.site http://10.0.2.2:<port>`),
 `naghm_standin.py`. When a prefs file is edited with the app stopped: the notification listener's rebinding brings the process back at once, so force-stop again after copying. `am broadcast` to `PanelStress` needs `-f 0x01000000`.
 
 Walked before and after, AMRI the real home, the same steps, on the emulator: in and out by the dock, the card, the drawer, voice, Back, the chevron, the Home key; the unit's own songs (play, next, previous, seek, shuffle, repeat, all tabs, a group,
@@ -1530,7 +1527,7 @@ The logic of the old screen stayed line by line (`Player`, `PhoneLink`, `BtMusic
 
 **The language of the window.** Starting any activity updates the process's configuration, and with that Java's default locale goes back to the system's. With an activity per screen the next screen set it again; in the one window an `Entry` (`MusicActivity` by name, as the firmware starts it) left it there for good: the strip's `AM`, and every `TEXT_DIRECTION_LOCALE` label laid out after it reads backwards (`USB والملفات`, `20 أغنية`, the artist after the source). `Entry` wraps its context as Home does. `AuraApp` in the Maps branch answers it at the root too.
 
-**To try it** on the emulator. Lyrics: `lyrics_standin.py`, prefs `lyricsServer` `10.0.2.2:<port>`; with Arabic lines copied into a scratch copy of its `WORDS`, none in the repo. A phone's song: `setprop debug.aura.phonelink 10.0.2.2:<port>`, `naghm_standin.py`, then `am broadcast -a com.bt.ACTION_AVRCP_MUSIC_ID3 --ez sim true --ez sim_first true --es extra_avrcp_id3_title … --es extra_avrcp_id3_artist …` from a script on the device (`adb shell` mangles Arabic from PowerShell). A cover for it: `cache/covers2/<sha1 of norm(artist)|norm(title)>.jpg`, from `src/debug/assets/gallery`. Moving: `ChromeProbe --ef kmh 60`, `--ez nofix true`. A trip: `-a com.abdllh.aura.debug.NAV --es fix lat,lon,0,60`, `--es go lat,lon,test` (OSRM with no pack). Gear: `-a com.abdllh.aura.debug.GEAR --es gear P`.
+**To try it** on the emulator. Lyrics: `site_standin.py <port> [folder]`, `setprop debug.aura.site http://10.0.2.2:<port>`; a song with Arabic lines is a file in that folder, none in the repo. A phone's song: `setprop debug.aura.phonelink 10.0.2.2:<port>`, `naghm_standin.py`, then `am broadcast -a com.bt.ACTION_AVRCP_MUSIC_ID3 --ez sim true --ez sim_first true --es extra_avrcp_id3_title … --es extra_avrcp_id3_artist …` from a script on the device (`adb shell` mangles Arabic from PowerShell). A cover for it: `cache/covers2/<sha1 of norm(artist)|norm(title)>.jpg`, from `src/debug/assets/gallery`. Moving: `ChromeProbe --ef kmh 60`, `--ez nofix true`. A trip: `-a com.abdllh.aura.debug.NAV --es fix lat,lon,0,60`, `--es go lat,lon,test` (OSRM with no pack). Gear: `-a com.abdllh.aura.debug.GEAR --es gear P`.
 
 A cover on a Naghm song needs an `https` URL (`PhoneLink.loadArt`), so on the emulator the song's own cover comes by the plain Bluetooth way. To see the move: `settings put global animator_duration_scale 10`, and back to 1.
 
@@ -1821,6 +1818,8 @@ helpers, `Snack`). Strings added in 1.12 are in `res/values*/strings_music.xml`.
   `MusicService` wraps its context with `LocaleHelper`, and YouTube's "stopped out of sight" toast a wrapped context.
 
 ### Lyrics from the owner's server, timed by listening (1.13: `Lyrics`, `LyricsServer`, `LyricsSync`, `tools/lyrics-server`)
+**Gone since 2.0.0-beta.20.** The owner has dropped the idea: his analysis site times the songs and puts them on GitHub, and the car reads them there ("The site, the cloud, the screen", at the end). Of what follows, here and in the chapters on 1.15 and 1.16, the app has nothing left that asks his PC for lyrics or sends it sound: no `LyricsServer`, no `LyricsSync`, no switch, no lyrics server's page. The program is still there for 1.x, the Screen check's report and the live link.
+
 The owner asked for more places to fetch lyrics from ("find lyrics": read as more lyric search sources), Genius as the
 last resort, and Genius's plain lyrics to be timed against the song by a script on his own PC, published through his
 own domain. Two halves were built. `tools/lyrics-server` is a Python program for his PC (port 8790 on 127.0.0.1, put on
@@ -2089,7 +2088,7 @@ earlier, partly guessed version was about lines the refinement re-times by what 
 refined lines by the same amount again. `keepOffset` writes only when the record still holds exactly the lines the
 correction was made on.
 
-#### Timing by listening on by default (`LyricsServer.listen`, `LyricsCard`)
+#### Timing by listening on by default (`LyricsServer.listen`, `LyricsCard`; gone since 2.0.0-beta.20)
 The owner asked that songs whose lyrics come untimed be timed by his server, so the pref `lyricsListen` now defaults
 to on; the switch still turns it off, and its subtitle says so: only while a song with untimed lyrics plays on the
 music screen does the microphone listen, and the sound goes only to his server. Every microphone rule of 1.13 stands
@@ -2201,7 +2200,7 @@ known, the next word more than 0.25 s later) is an empty tag where the singing s
   it and the word's colour let go over 180 ms, and the light waits for the next word. Nothing is drawn at another size
   (a scaled word costs this GPU a new set of letters every frame). Lyrics that come while a line is being sung light it
   word by word at once.
-* Listening for words (`LyricsSync`, timed mode): timed lyrics that want words, with the word effect on, are listened to
+* Listening for words (`LyricsSync`, timed mode; gone since 2.0.0-beta.20): timed lyrics that want words, with the word effect on, are listened to
   through the car's microphone under the 1.13 rules (only with the switch on, a server set, those lyrics on the music
   screen and the song's position known; never in a call, while the assistant listens or answers, while the wake word is
   recorded, or while reversing). The line times go to the server on the song's clock (shown time minus the owner's
@@ -2612,10 +2611,10 @@ The owner: "too many, confusing, the Workshop especially, remove what is not nee
 |---|---|
 | الشاشة | brightness, theme, language (a control now: no sub-page), 24-hour clock |
 | الخرائط | offline map (`PackPage`), home, work (rows that open the map's pick: no sub-page), the "Saher here" button; a row to delete the cameras marked, only while there are some |
-| الموسيقى | listening (`lyricsListen`; there is no global lyrics switch, only the per-song one in More), word by word, the lyrics server (`LyricsServerPage`: address, key, and whether it answers, asked by itself at each visit and after each change) |
+| الموسيقى | word by word, the Bluetooth sound's delay (there is no global lyrics switch, only the per-song one in More) |
 | عمري | on, teach your voice, try it, sensitivity |
 | الجوال | the Amri app (`LinkPage`), Naghm's state, messages, message text, ring |
-| السيارة والنظام | update (`UpdatePage`), Wi-Fi with the car, full off, the way back (`WaybackPage`: previous version, stock launcher), Screen check, about (version and model; it opens `LicencesPage`, with the map's credit whole) |
+| السيارة والنظام | update (`UpdatePage`), Wi-Fi with the car, full off, the way back (`WaybackPage`: previous version, stock launcher), Screen check, the live link (`LivePage`, and behind it `PcPage`: his PC's address, its key, and whether it answers, asked by itself at each visit and after each change; until those are set the row is his PC's own), about (version and model; it opens `LicencesPage`, with the map's credit whole) |
 
 **Gone from the screen, and what holds instead.** A pref's key and type stay in `aura.xml`, written by nothing (1.19 reads them; `PrefTypes`). "Holds" below means the code no longer reads the key: a stored `false` cannot leave something off with no way back.
 
@@ -3528,9 +3527,9 @@ His words: the tool that sets a song's timing by hearing it "is broken and does 
 
 **What it does with it** (`MusicPanel.startAutoAudioSync`, `autoOutcome`). `SyncOrigin` keeps whose a song's offset is, in its own prefs file `aura_lyrics_offset_src` (value checked against the offset; a stale record counts for nothing): AUTO (listened again to refine; left alone after 2 confirmations on an exact clock, the unit's own file or Naghm; the module's whole seconds differ at every play, so those are always listened to), MANUAL (his nudge, tap, reset, or undo: always wins, nothing automatic touches the song again), PHONE (Naghm's own timing: never fought), CHECKED. An old offset with no record that looks like beta.10's lock (a multiple of 50 ms within +-8 s) is listened to once more (`recheck`); if a whole 60 s of listening decides nothing it is kept for good. A lock is applied, kept as AUTO, sent to Naghm when it is Naghm's song, and said in a Snack with «تراجع» for 7 s (`Snack.show(..., action, onAction)`: only that word takes the touch); the undo puts the old offset back as his own. The More sheet's timing row says «+1.60 ث · بالسمع» for an automatic offset.
 
-**The microphone is never fought.** In order: the system's own sound (below); the assistant's recording (`MicTap`); LyricsSync's own recording, which now lends every buffer (`LyricsSync.shareListener`) and takes the microphone first (`OnDeviceAudioSync.yieldMic` before its own `Recorder`); else a recording of ours (`AudioRecord.getTimestamp` for the clock), which stops at once for the assistant, a call, reverse or another recording. A paused song or a lent microphone ends a stretch; the next one continues the same blocks while the song's clock continues, and starts over when it jumped (a seek, a new reading of the module's clock).
+**The microphone is never fought.** In order: the system's own sound (below); the assistant's recording (`MicTap`); else a recording of ours (`AudioRecord.getTimestamp` for the clock), which stops at once for the assistant, a call, reverse or another recording. A paused song or a lent microphone ends a stretch; the next one continues the same blocks while the song's clock continues, and starts over when it jumped (a seek, a new reading of the module's clock).
 
-**Diagnostics without sound.** Each session leaves a summary in `files/diag/autosync.json` (the last 8): kind, source, clock, lyrics source and word-timed or not, lines, current offset, seconds heard, level, stretches, restarts, how it heard (`mic`: system, tap, shared, own, feed), why the system's sound was not used, the decision and why, the peak, its z, the second peak and where, z at the current offset, the even and odd halves, each block's own peak, the timeline of the estimate, applied and undone. No song name (a hash of its key, to tell sessions apart). The Screen check carries it as `p_autosync`, with `systemAudio` (below) and the detector's numbers.
+**Diagnostics without sound.** Each session leaves a summary in `files/diag/autosync.json` (the last 8): kind, source, clock, lyrics source and word-timed or not, lines, current offset, seconds heard, level, stretches, restarts, how it heard (`mic`: system, tap, own, feed), why the system's sound was not used, the decision and why, the peak, its z, the second peak and where, z at the current offset, the even and odd halves, each block's own peak, the timeline of the estimate, applied and undone. No song name (a hash of its key, to tell sessions apart). The Screen check carries it as `p_autosync`, with `systemAudio` (below) and the detector's numbers.
 
 **The system's own sound** (`SystemAudio`, the owner's wish of 2026-12-11: "like a screen recording hears the system"). A privileged `AudioPolicy` (system API, by reflection) with one `AudioMix`: rule USAGE_MEDIA, GAME, UNKNOWN; route flags LOOP_BACK | RENDER (the music keeps its output, a copy comes to us; LOOP_BACK alone, which would take it off the speakers, is never built); `allowPrivilegedPlaybackCapture(true)`; 16 kHz mono 16-bit, the most Android allows for privileged capture. Needs CAPTURE_AUDIO_OUTPUT and MODIFY_AUDIO_ROUTING (now in the manifest). Used first when granted; when it hears only digital silence for 8 s while the song plays, the session restarts on the microphone and that source is not tried again in this run (`systemDeaf`); the reason goes into the summary. The copy is taken at the mixer, ahead of the speakers: a sample is placed at its capture time plus the output latency the audio system tells (`AudioManager.getOutputLatency`, hidden, by reflection). `SystemAudio.status` (in `p_autosync.systemAudio`): sdk, `ro.control_privapp_permissions`, system app, updated system app, privileged, both grants, the system partition copy's version and whether it asks for the two permissions (`MATCH_FACTORY_ONLY`), the API's presence, and the last capture (started, error, seconds heard, output latency, timestamps).
 
@@ -3568,7 +3567,7 @@ What the emulator showed (CarUnit3, android-29 x86_64, `-writable-system`, AMRI 
 
 **B, held out before the LRC rule** (microphone / system's sound): beta.10 as shipped 75 / 72 locks, 55 / 55 wrong (18.3 %), 17 / 18 right songs changed; beta.11 85 / 78 locks (52 % / 46 %), median 51 / 38 ms, p90 120 / 120 ms, 1 / 2 wrong (0.3 % / 0.7 %), 0 / 1 right songs changed (moved by 306 ms, an LRC; hence the rule). The clean sound is not easier for this detector than the cabin: the band, not the road, is what hides the voice; its gain on his car would come from what the harness does not model (people talking, the windows down, a low volume, the microphone lent to the assistant).
 
-Not proven by any of this: real singing (the voice here is speech made song-like), real Gulf songs' arrangements, his cabin and microphone, the Bluetooth position's real behaviour, how often LyricsSync or the assistant take the microphone, and everything about the system's sound on his unit (whether it is granted, whether `gocsdk_8800`'s track is captured there, its lead). The next Screen check's `p_autosync` will tell the first real numbers.
+Not proven by any of this: real singing (the voice here is speech made song-like), real Gulf songs' arrangements, his cabin and microphone, the Bluetooth position's real behaviour, how often the assistant takes the microphone, and everything about the system's sound on his unit (whether it is granted, whether `gocsdk_8800`'s track is captured there, its lead). The next Screen check's `p_autosync` will tell the first real numbers.
 
 ## The music cut out while the lyrics were listened to (2.0.0-beta.12: `music/OnDeviceAudioSync.kt`)
 
@@ -3577,9 +3576,9 @@ His words on beta.11: on the music screen with the lyrics up the sound went and 
 Now:
 * Our own recording is opened once and kept: a pause, a jump of the clock or a decision only ends a stretch (`Listener.gap`), and at the end of a session the recording is kept for the next song, whose listening takes it over (`end(why, close = false)`). It closes only when it must: the screen left, the switch off, the assistant, a call or reverse, a song that is not listened to (`release`, near that song's start), a long pause (60 polls without a place, when the place was known before), or 10 minutes with no listening.
 * A new recording is opened only within a song's first 20 s (`OPEN_LATEST_MS`), and one that failed is not opened again in that session (`micNote` / `failed:` in the summary).
-* Nothing on the main thread waits for the audio system: `Recorder.quit()` only asks; the thread stops after its current 40 ms read and lets go; the next recording (ours or LyricsSync's, `yieldMic()` returns the thread) waits for it on its own thread. The detector works at background priority.
+* Nothing on the main thread waits for the audio system: `Recorder.quit()` only asks; the thread stops after its current 40 ms read and lets go; the next recording waits for it on its own thread. The detector works at background priority.
 * The clock of a stretch lives in the `Listener`, under its lock (`feedAt(pcm, n, atNs)`, `sampleAt(atNs)`): each buffer comes with the time its last sample was taken, from `AudioRecord.getTimestamp(TIMEBASE_BOOTTIME)` when that is within 250 ms before its arrival, else the arrival. beta.11 mixed `TIMEBASE_MONOTONIC` timestamps with `elapsedRealtimeNanos()`, which differ by every second the unit has slept: the offset of every own-recording stretch was off by that much.
-* No note under the lyrics while a song is listened to (his wish), neither the on-device one nor the server's.
+* No note under the lyrics while a song is listened to (his wish).
 * The system's own sound (`SystemAudio`) is not used on its own (`USE_SYSTEM_AUDIO = false`): registering a LOOP_BACK|RENDER policy moves the music's tracks, the same kind of disturbance. Its status still goes to `p_autosync.systemAudio`.
 * The summary adds `opens` (recordings of ours opened for the session), `reused` (the one kept from the song before), `jumps`, `micNote`; `now.ownOpen` in the report.
 
@@ -4062,8 +4061,8 @@ His words after beta.17: "لفيت النور طفيتها شغلتها باقي
 ## The live link (2.0.0-beta.18: `diag/LiveLink.kt`, `diag/LiveCard.kt`, `settings/LivePage.kt`, `chrome/Strip.kt`, `tools/lyrics-server/live.py`)
 His words: "تسوي شي عشان تقعد تجرب واقرى وتشوف الشاشه حقتي على طول". A Screen check answers what it was built to ask, a day later. While this is on, his own PC sees the unit's screen, reads what the car and AMRI say, and tries things on it.
 
-* **His switch** (Settings › Car and system › Live link; the row is there only where his own lyrics server and its key are set). Off until he turns it on, off by itself after 3 h, and it lives through a restart of AMRI or the unit until then (`until`, the clock's time). While it is on there is a sign in the strip on every screen, blue while the PC answers; a tap leads to the switch.
-* **The unit asks, nothing listens.** The car is behind a phone's network. `POST /api/live/poll` with the server's key and a few words of its own (version, panel, speed, moving, lamps, doors; no place, no name) is held for 22 s and answered with something to do or with nothing; what came of it goes to `/api/live/result`, a file for the unit comes from `/api/live/file`.
+* **His switch** (Settings › Car and system › Live link; the row is there once his PC's address and key are set; until then it is «كمبيوترك» itself, `PcPage`). Off until he turns it on, off by itself after 3 h, and it lives through a restart of AMRI or the unit until then (`until`, the clock's time). While it is on there is a sign in the strip on every screen, blue while the PC answers; a tap leads to the switch.
+* **The unit asks, nothing listens.** The car is behind a phone's network. `POST /api/live/poll` with his PC's key (`diag/OwnerPc.kt`) and a few words of its own (version, panel, speed, moving, lamps, doors; no place, no name) is held for 22 s and answered with something to do or with nothing; what came of it goes to `/api/live/result`, a file for the unit comes from `/api/live/file`.
 * **What there is to do comes from that PC's disk and from nowhere else**: files in `<cache>/live/in`, put there by `live.py`. The server has no route for it, and must never get one: what is asked for runs in the unit's root shell (`LocalAdb`). Whoever has the key can at most pretend to be a unit.
 * **Not while he drives.** `live.py` marks what touches the screen or changes something (`tap`, `swipe`, `key`, `say`, `push`, `install`, and a `run` with `input` in it), and the unit refuses that while the car moves, by its own knowledge at that moment. Looking goes on.
 * **`live.py`** (its head has every command): `state`, `wait`, `shot`, `film`, `run`, `report [parts]` (parts of the Screen check as they are now, `ScreenCheck.now`), `pull`, `push`, `tap`, `swipe`, `key`, `say` (a card with one button over everything), `install`. The key is never in what it prints. `AMRI_LYRICS_CACHE` says where the cache is.
@@ -4073,7 +4072,7 @@ His words: "تسوي شي عشان تقعد تجرب واقرى وتشوف ال�
 * **Without a car:** a stand-in server on another port with a key of its own, `scripts/fake_adbd.py` as the unit's shell, and `setprop debug.aura.adb 10.0.2.2:<port>`, `debug.aura.unit 1`. `tests/test_live.py` tries the server's side against a pretend unit.
 * **Not known:** how long a picture takes to come from the car over the phone's network.
 
-## A word as long as it is sung (2.0.0-beta.19: `music/LyricsSite.kt`, `LyricsEngine.kt`, `Lyrics.kt`, `PhoneLink.kt`, `LyricMotion.kt`, `tools/lyrics-server/analysis.py`)
+## A word as long as it is sung (2.0.0-beta.19: `music/LyricsSite.kt`, `LyricsEngine.kt`, `Lyrics.kt`, `PhoneLink.kt`, `LyricMotion.kt`)
 His words after beta.18: "كلمه طويله طول فيها المغني ضاهره في الموقع طويله و الشاشه تخلص بسرعه". He was right, and beta.18's "as on his analysis site" was true of the drawing only.
 
 **What it was.** Naghm says where a word ends only before a pause of more than .14 s; a word that runs on into the next has no end in its message. The unit's reader gave such a word 250 ms. Of the site's 23,478 words 58 % last longer than .3 s (the median is .58 s), and 47 % of the held ones were cut so. And the times of the letters inside a word, by which the site moves its light, were in nothing that reached the car.
@@ -4081,18 +4080,32 @@ His words after beta.18: "كلمه طويله طول فيها المغني ضا�
 **How a song's words come now**
 
 * **A word with no end told** (`WordTiming.endMs` -1) lasts until the next one begins, 3.5 s at most where nobody said more and 12 s where an end was given. An end equal to the beginning is an end; a word lasts 80 ms at least, as on the site. A word is held (swells and glows) from 1.05 s of singing, also where that runs a little into the next word; the light still ends where the next word begins.
-* **The site first** (`LyricsSite`). A song his site has is shown with the site's own times, whoever plays it: from his server (`GET /api/analysis`, with the letters' times), else, his PC off, from what the site publishes (where words begin, and the pauses: the light is then even inside a word). In the unit's own lookup that is before Apple, which is asked at the same time so that a song the site has not waits no longer; a kept song of somebody else's is asked about again at the first play 10 min later. Without a video's id it must be this very recording (`Answer.sure`): the same title, the same artist (or one written in the other alphabet) and at most 3 s longer or shorter. One of the same title only, which may be another singer's song, stays where it was before: after Apple's words, before Apple's lines.
+* **The site first** (`LyricsSite`). A song his site has is shown with the site's own times, whoever plays it, from what the site publishes on GitHub (next chapter). In the unit's own lookup that is before Apple, which is asked at the same time so that a song the site has not waits no longer; a kept song of somebody else's is asked about again at the first play 10 min later. Without a video's id it must be this very recording (`Answer.sure`): the same title, the same artist (or one written in the other alphabet) and at most 3 s longer or shorter. One of the same title only, which may be another singer's song, stays where it was before: after Apple's words, before Apple's lines.
 * **Over Naghm's** (`LyricsEngine.over`, `PhoneLink.join`). Naghm keeps a song for 90 days, and he analyses songs again: 49 of his 110 were, half of their words more than .15 s elsewhere since. So a song of Naghm's is asked about by its video at every play. What the site said last is kept in `cacheDir/lyrics-site/<video>.json` (500 at most) and shows at once, also without internet. Lyrics changed in Naghm while the song plays are not covered with an older word of the site's (`siteAfter`). Naghm's translations follow the lines (`under`).
 * **The letters** (`Line.steps` → `WordLight`, `Way.through`). When 1/n, 2/n, ... of a word is sung: a monotone cubic through equal heights at those times, all of them or none (20 ms from the word's ends, 10 ms between two), reckoned in seconds as the site's script does: in whole ms two songs fell on the other side of a limit.
 
 **A correction belongs to the times it was made on** (`LyricsSite.settle`, `SyncOrigin.onOtherTimes`). The prefs file `aura_lyrics_site` has, by song, the date of the analysis a correction was made on. When another one shows, up to .1 s apart is the same timing and nothing changes; else what he set by hand moves with the words, and what was found by listening or guessed goes, as it was for times that were off. Naghm's own number for a song counts only while its words are the site's (`Site.asNaghms`); his tap on Naghm's buttons still moves what he sees.
 
-**The server** (1.4). `analysis.py` opens the site's database read only: `AMRI_ANALYZER_DB`, else `lyrics-analyzer/data/analyzer.db` beside the cache's folder. By video, else by names and a length within 3 s or so. Without that file the answer is "none" and all is as before. `tests/test_analysis.py` has a made-up one. In the same go a line of 64 letters or more no longer breaks `wordtimes.py` (a number that had to be a whole one).
-
-**Held against the site, word by word** (2026-12-27, 106 songs with words, read only and outside the repo: real lyrics never come in here). From the server: every end as on the site, 4,830 of 4,830 held words held, the light nowhere more than .000005 of a word away at 100 places in each. From what is published, and from Naghm's message: ends up to .14 s later (a pause that short is not told), 4,635 of the 4,830 held, the light even inside words. 17 "words" of more than 12 s are slips of the analysis and are let go of after 12 s.
+**Held against the site, word by word** (2026-12-27, 106 songs with words, read only and outside the repo: real lyrics never come in here). With the letters' times: every end as on the site, 4,830 of 4,830 held words held, the light nowhere more than .000005 of a word away at 100 places in each. From an LRC, and from Naghm's message: ends up to .14 s later (a pause that short is not told), 4,635 of the 4,830 held, the light even inside words. 17 "words" of more than 12 s are slips of the analysis and are let go of after 12 s.
 
 **On the emulator:** a made-up word of 6 s, Arabic and English, stays lit as long as it is sung and moves as the letters' times say, although Naghm's copy was .7 s late and without ends; the same from what is kept, without internet; a song of Apple's lyrics kept here gives way to the site's; nothing is made in `onDraw`.
 
-**In the Screen check** `p_autosync.site`: who answered how often (`server: letters`, `published: words`, `nobody`, ...), how long it took, and of the lyrics on the screen how many words have an end and letters' times. No song's name.
+**In the Screen check** `p_autosync.site`: what the site had, how often (`letters`, `words`, `none`, `no answer`), how long it took, and of the lyrics on the screen how many words have an end and letters' times. No song's name.
 
-**Not known:** how it looks on his screen; how long the server takes over the car's own internet. What the site publishes has no letters' times (`cloud_sync.py` there leaves `k` out): with his PC off they are there only for songs played once with it on.
+**Not known:** how it looks on his screen.
+
+## The site, the cloud, the screen (2.0.0-beta.20: `music/LyricsSite.kt`, `LyricsEngine.siteSong`, `diag/OwnerPc.kt`, `settings/PcPage.kt`)
+His words on beta.19, which took the letters' times from the program on his PC: "هذا الخادم قديم وانا الغيت فكرته صرت حلل الكلمات من موقي ... وتنرفع على قت هب في السحابه يعني الخادم ماله دور بس الموقع هو الي يحلل". So there is one way: his site analyses a song and puts it on GitHub, and the car reads it there, his PC on or off.
+
+* **The file** (`by-vid/<video>.json`; `by-title/<hash>.json` is a list of such): the site's names for the song, `enhanced_lrc`, `offset_ms`, `updated_at` and, once the site uploads them, `lines`, in ms: `[[start, end, text, [[start, end, when 1/n of the word has been sung, 2/n, ...], ...]], ...]`. `lines` is taken where it is there, else the LRC: where words begin and end, the light even inside a word. Naghm and beta.19 pass over the field.
+* **The same analysis with the letters** counts as newer than the one kept without them (`newer`), though its date is the same. An older one never replaces a newer. "None" from the site (404) drops what was kept from it.
+* **"Nobody has it"** is still kept for days, but the site is asked again at every play: he may have analysed the song since.
+* **Gone:** the PC's place among the sources, `LyricsServer`, `LyricsSync` and its listening through the car's microphone, the switch, the lyrics server's page, the quiet note under the lyrics, `/api/analysis`. The unit's own timing by listening (`OnDeviceAudioSync`) never needed a server and stays. The prefs keep their names (`lyricsServer`, `lyricsServerKey`, `lyricsListen`, `lyricsHeard` in `PrefTypes`): 1.19.1 reads them after the way back.
+* **His PC** (`OwnerPc`) takes the Screen check's report and is the other end of the live link, nothing else.
+* **Lines cut in half** after the language was changed with a song up: the list got its room above and below while it was being laid out, too late for lines that were there already. It gets it before it is measured (`LyricsView.onMeasure`).
+
+**Held against the site** (2026-12-27, outside the repo): files made by the site's own code with `lines` added, read by the app's: as in the chapter above, "with the letters' times". A file grows from 5 to 11 KB, 4 KB on the way.
+
+**On the emulator**, with `site_standin.py`: words with and without the letters' times, found by video and by title, an answer that fails; the settings in both languages; the live link and his PC's page against a stand-in; the unit's own listening.
+
+**Not known:** whether his site uploads the letters' times yet: that is his program, not in this repo.

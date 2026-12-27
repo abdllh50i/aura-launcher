@@ -13,7 +13,7 @@ import android.widget.ScrollView
 import com.abdllh.aura.R
 import com.abdllh.aura.diag.ScreenCheck
 import com.abdllh.aura.diag.TripRecorder
-import com.abdllh.aura.music.LyricsServer
+import com.abdllh.aura.diag.OwnerPc
 import com.abdllh.aura.ui.ABtn
 import com.abdllh.aura.ui.AText
 import com.abdllh.aura.ui.Fonts
@@ -141,7 +141,7 @@ class ScreenCheckActivity : Activity() {
         wheelTitle = null
         keysView = null
         action.removeAllViews()
-        val hasServer = LyricsServer.configured
+        val hasServer = OwnerPc.configured
         val start = ABtn(this).apply {
             kind = ABtn.Kind.PRIMARY
             size = ABtn.Size.L
@@ -299,8 +299,8 @@ class ScreenCheckActivity : Activity() {
             s == null -> getString(R.string.diag_not_sent)
             result == "ok" -> getString(R.string.diag_sent_ok, at)
             result == "no_server" -> getString(R.string.diag_send_no_server)
-            result == "cleartext" -> getString(R.string.lyr_srv_cleartext)
-            result == "wrong_key" -> getString(R.string.lyr_srv_wrong_key)
+            result == "cleartext" -> getString(R.string.pc_cleartext)
+            result == "wrong_key" -> getString(R.string.pc_wrong_key)
             result == "old_server" -> getString(R.string.diag_send_old_server)
             result == "http" -> getString(R.string.diag_send_http, s.optInt("code").toString())
             else -> getString(R.string.diag_send_unreachable)

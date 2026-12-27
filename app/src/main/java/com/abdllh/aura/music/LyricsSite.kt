@@ -5,26 +5,27 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import com.abdllh.aura.BuildConfig
+import com.abdllh.aura.system.SystemProps
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
 
 /**
- * The owner's own analysis site (beta 19): his PC listens to a song there and finds when each word, and each letter in it, is
- * sung. He wants the car's screen to light the words as the site does, so a song it has is shown with the site's own times:
+ * The owner's own analysis site (beta 19): it listens to a song and finds when each word, and each letter in it, is sung. He wants
+ * the car's screen to light the words as the site does, so a song it has is shown with the site's own times, from the file the
+ * site publishes for it on GitHub. That is the only way there (beta 20): nothing here asks for his PC to be on.
  *
- * - from his server ([LyricsServer.analysis]), which reads the site's songs on the same PC: the letters' times are only there;
- * - else, his PC off, from what the site publishes (a file per song on GitHub): where each word begins, and the pauses.
- *
- * Naghm has the same songs from the published files, but keeps a song for three months, and one analysed again meanwhile is
+ * Naghm has the same songs from the same files, but keeps a song for three months, and one analysed again meanwhile is
  * timed otherwise by now (49 of his 110 songs were, half of their words more than 0.15 s elsewhere). So a song of Naghm's is
  * asked about here at every play, by its own video, and what the site says is kept on the unit: it shows at once the next time,
  * also without internet. How it takes the place of what Naghm sends is [LyricsEngine.over].
  */
 internal object LyricsSite {
     private const val TAG = "AuraLyricsSite"
-    /** What the site publishes, song by song. */
+    /** What the site publishes, song by song. (Debug builds: scripts/site_standin.py instead, setprop debug.aura.site http://10.0.2.2:<port>.) */
     private const val PUBLISHED = "https://raw.githubusercontent.com/abdllh50i/naghm-lyrics/main"
+    private val published by lazy { if (BuildConfig.DEBUG) SystemProps.get("debug.aura.site").ifEmpty { PUBLISHED } else PUBLISHED }
     private val VIDEO = Regex("[A-Za-z0-9_-]{6,20}")
     /** A song is not asked about again sooner than this (songs skipped to and fro). */
     private const val AGAIN_MS = 60_000L
@@ -42,10 +43,10 @@ internal object LyricsSite {
     private val asked = HashMap<String, Long>() // (on [net] alone)
 
     /**
-     * [song] null: the site has none. [server]: the owner's server says so, which knows the site's songs as they are now.
-     * [sure]: it is this very recording; else only one of its title, no better than words somebody has for the recording itself.
+     * [song] null: the site has none. [sure]: it is this very recording; else only one of its title, no better than words
+     * somebody has for the recording itself.
      */
-    class Answer(val song: LyricsEngine.SiteSong?, val server: Boolean, val sure: Boolean = true)
+    class Answer(val song: LyricsEngine.SiteSong?, val sure: Boolean = true)
 
     /**
      * What the site has on the song of the video [vid], which plays now: [got] on the main thread with what is kept here, then
@@ -67,10 +68,10 @@ internal object LyricsSite {
                 asked[vid] = now
                 val s = a.song
                 if (s == null) {
-                    if (kept != null && a.server) { f.delete(); main.post { got(null) } }
+                    if (kept != null) { f.delete(); main.post { got(null) } }
                     return@execute
                 }
-                val n = LyricsEngine.newer(s, kept, a.server) ?: return@execute
+                val n = LyricsEngine.newer(s, kept) ?: return@execute
                 Log.i(TAG, "$vid: ${n.lines.size} lines of ${n.site.at}${if (n.site.letters) ", with letters" else ""}" +
                     if (n.site.from > 0L) ", ${n.site.moved} ms after those of ${n.site.from}" else "")
                 write(f, n)
@@ -87,40 +88,32 @@ internal object LyricsSite {
         val from = SystemClock.elapsedRealtime()
         val a = ask(vid, title, artist, durationSec)
         tookMs = SystemClock.elapsedRealtime() - from
-        val by = if (a == null) "nobody" else (if (a.server) "server" else "published") + if (a.song == null) ": none" else if (a.song.site.letters) ": letters" else ": words"
+        val by = if (a == null) "no answer" else if (a.song == null) "none" else if (a.song.site.letters) "letters" else "words"
         answers.merge(by, 1, Int::plus)
         return a
     }
 
-    private fun ask(vid: String, title: String, artist: String, durationSec: Int): Answer? {
-        try {
-            LyricsServer.analysis(vid, title, artist, durationSec)?.let { body ->
-                val s = LyricsEngine.parseSite(body)
-                if (s != null || vid.isNotEmpty()) return Answer(s, server = true)
-            }
-        } catch (t: Throwable) {
-            Log.d(TAG, "server: $t")
-        }
-        return try {
-            if (vid.isNotEmpty()) Answer(published("by-vid/$vid")?.let { LyricsEngine.parseSite(it) }, server = false) else byTitle(title, artist, durationSec)
-        } catch (t: Throwable) {
-            Log.d(TAG, "published: $t")
-            null
-        }
+    /** Its very video, else (another upload of the song) its names, as Naghm looks for it. */
+    private fun ask(vid: String, title: String, artist: String, durationSec: Int): Answer? = try {
+        val s = if (vid.isNotEmpty()) published("by-vid/$vid")?.let { LyricsEngine.parseSite(it) } else null
+        if (s != null) Answer(s) else byTitle(title, artist, durationSec)
+    } catch (t: Throwable) {
+        Log.d(TAG, "$t")
+        null
     }
 
     private fun byTitle(title: String, artist: String, durationSec: Int): Answer {
         val (cleanTitle, cleanArtist) = LyricsEngine.splitArtistTitle(title, artist)
         for (h in listOf(cleanTitle, title).map { LyricsEngine.cloudTitleHash(it) }.filter { it.isNotEmpty() }.distinct()) {
             val p = published("by-title/$h")?.let { LyricsEngine.parseCloudCatalogJson(it, cleanArtist, durationSec) } ?: continue
-            return Answer(LyricsEngine.SiteSong(p.vid, LyricsEngine.toLines(p), durationSec, Lyrics.Site(p.at)), server = false, sure = p.sure)
+            return Answer(p.song, p.sure)
         }
-        return Answer(null, server = false)
+        return Answer(null)
     }
 
     /** Null: there is no such file. */
     private fun published(name: String): String? {
-        val (code, body) = Lyrics.http("$PUBLISHED/$name.json", connectMs = 4500, readMs = 6000)
+        val (code, body) = Lyrics.http("$published/$name.json", connectMs = 4500, readMs = 6000)
         if (code == 404) return null
         if (code != 200) throw IllegalStateException("HTTP $code")
         return body

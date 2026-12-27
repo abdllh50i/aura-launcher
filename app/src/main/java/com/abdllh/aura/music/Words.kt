@@ -7,8 +7,8 @@ import com.abdllh.aura.util.Prefs
  * tokens in order; their times are an array one longer than the words: word j starts at [j], the last word's singing
  * ends at the last entry (song time, ms).
  *
- * Since 1.16 these are only ever REAL times: from a source timed word by word by hand (NetEase, found by the owner's
- * server) or heard by the server in the song itself. 1.15 spread a line's words over its time by their length
+ * Since 1.16 these are only ever REAL times: from a source timed word by word, or heard in the song itself (by the
+ * owner's analysis site, [LyricsSite]). 1.15 spread a line's words over its time by their length
  * when nothing better was known, and the light ran on through a singer's pause as if there had been none (the owner:
  * "made up"); a line without real times is now lit whole, as before 1.15. A word followed by a pause also knows where
  * its singing ends ([Lyrics.Line.ends]): the light stops there and waits for the next word.
@@ -88,7 +88,7 @@ internal object Words {
      * The words of an LRC line's text with `<mm:ss.xx>` tags before its words ([shift]: added to every time, for a
      * line listed at several times): the text without the tags (tokens joined by single spaces), the times (null when
      * the tags do not give exactly one start per word), and where a word's singing ends before a pause (an empty tag
-     * in the middle of the line: the server writes one where the gap to the next word is long).
+     * in the middle of the line, where the gap to the next word is long).
      */
     fun parseTagged(raw: String, shift: Long): Tagged {
         val tags = WORD_TAG.findAll(raw).toList()
@@ -144,13 +144,13 @@ internal object Words {
         return skip(a, i) >= a.length && skip(b, j) >= b.length
     }
 
-    /** How far a line's own time may be from its words' line in the server's answer (the same line, timed alike). */
+    /** How far a line's own time may be from its words' line (the same line, timed alike). */
     private const val ATTACH_MS = 1500L
     /** A line is lit from its first word on when that comes earlier than the line's own time, by this much at most. */
     private const val EARLIER_MS = 2000L
 
     /**
-     * The server's word times ([enhanced], an LRC with word tags) given to the matching [lines] (same words, start
+     * Word times ([enhanced], an LRC with word tags, as the owner's server gave them up to beta 19) given to the matching [lines] (same words, start
      * within [ATTACH_MS]). The words are real song times and are not moved with the line (1.15 moved them by the
      * difference of the two lines' times; both are now the same clock's). A line whose first word is sung before the
      * line's own time (a source's line times are coarser than its words) is lit from that word on, never before the

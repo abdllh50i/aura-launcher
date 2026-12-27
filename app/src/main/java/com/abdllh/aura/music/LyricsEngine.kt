@@ -35,11 +35,7 @@ internal object LyricsEngine {
         val synced: Boolean,
         val lines: List<ParsedLine>,
         val source: String,
-        val wordSynced: Boolean,
-        val vid: String = "",
-        val at: Long = 0L,
-        /** Of the catalogue's by-title lists: this very recording by its artist and length too, not only one of that title. */
-        val sure: Boolean = false
+        val wordSynced: Boolean
     )
 
     /** One row displayed in [LyricsView]: either a real [Lyrics.Line] ([sourceIndex] >= 0) or a synthesized interlude (-1). */
@@ -146,11 +142,14 @@ internal object LyricsEngine {
         return digest.joinToString("") { "%02x".format(it) }.take(16)
     }
 
+    /** A song found by its title. [sure]: it is this very recording by its artist and length too, not only one of that title. */
+    class Titled(val song: SiteSong, val sure: Boolean)
+
     /**
      * Parses a GitHub Cloud Lyrics (`abdllh50i/naghm-lyrics`) JSON response (either an array from `by-title/<hash>.json`
      * or a single object from `by-vid/<id>.json`), picking the best artist/duration match with real word timings.
      */
-    fun parseCloudCatalogJson(json: String, artist: String, durationSec: Int): ParsedLyrics? {
+    fun parseCloudCatalogJson(json: String, artist: String, durationSec: Int): Titled? {
         val parsed = JsonReader.parse(json) ?: return null
         val entries: List<Map<*, *>> = when (parsed) {
             is Map<*, *> -> listOf(parsed)
@@ -198,13 +197,10 @@ internal object LyricsEngine {
                 bestSure = sure
             }
         }
-        val chosen = best ?: return null
-        val lines = cloudLines((chosen["enhanced_lrc"] as String).trim()) ?: return null
-        return ParsedLyrics(synced = true, lines = lines, source = Lyrics.SOURCE_CLOUD, wordSynced = true,
-            vid = (chosen["video_id"] as? String).orEmpty(), at = asLong(chosen["updated_at"], 0L), sure = bestSure)
+        return siteSong(best ?: return null)?.let { Titled(it, bestSure) }
     }
 
-    /** By its names, a recording this much longer or shorter is another one (s; as the owner's server has it). */
+    /** By its names, a recording this much longer or shorter is another one (s). */
     private const val SURE_LENGTH_SEC = 3.0
 
     /**
@@ -247,19 +243,20 @@ internal object LyricsEngine {
     class SiteSong(val vid: String, val lines: List<Lyrics.Line>, val durationSec: Int, val site: Lyrics.Site)
 
     /**
-     * A [SiteSong] as the server answers it, times in ms: `{"vid", "at", "duration", "lines": [[start, end, text, [[start,
-     * end, when 1/n of the word is sung, 2/n, ...], ...]], ...]}`; or as the site publishes it (`by-vid/<id>.json`).
+     * A [SiteSong] as the site publishes it (`by-vid/<id>.json`): `"enhanced_lrc"`, which is all that Naghm reads of it, has where
+     * each word begins, and the longer pauses. `"lines"` (beta 20) has all of it, in ms: `[[start, end, text, [[start, end, when
+     * 1/n of the word is sung, 2/n, ...], ...]], ...]`. A song published before that is there without its letters.
      */
-    fun parseSite(json: String): SiteSong? {
-        val o = JsonReader.parse(json) as? Map<*, *> ?: return null
-        val sec = asDouble(o["duration"], 0.0).toInt()
-        val elrc = (o["enhanced_lrc"] as? String)?.trim()
-        if (elrc != null) {
-            val lines = cloudLines(elrc) ?: return null
-            return SiteSong((o["video_id"] as? String).orEmpty(), toLines(ParsedLyrics(true, lines, Lyrics.SOURCE_CLOUD, true)), sec,
-                Lyrics.Site(asLong(o["updated_at"], 0L)))
-        }
-        val arr = o["lines"] as? List<*> ?: return null
+    fun parseSite(json: String): SiteSong? = (JsonReader.parse(json) as? Map<*, *>)?.let { siteSong(it) }
+
+    private fun siteSong(o: Map<*, *>): SiteSong? {
+        val whole = (o["lines"] as? List<*>)?.let { siteLines(it) }
+        val lines = whole ?: toLines(ParsedLyrics(true, cloudLines((o["enhanced_lrc"] as? String)?.trim() ?: return null) ?: return null, Lyrics.SOURCE_CLOUD, true))
+        return SiteSong((o["video_id"] as? String).orEmpty(), lines, asDouble(o["duration"], 0.0).toInt(), Lyrics.Site(asLong(o["updated_at"], 0L), letters = whole != null))
+    }
+
+    /** Null: none of its words has a time. */
+    private fun siteLines(arr: List<*>): List<Lyrics.Line>? {
         val lines = ArrayList<Lyrics.Line>(arr.size)
         for (e in arr) {
             val l = e as? List<*> ?: continue
@@ -268,8 +265,7 @@ internal object LyricsEngine {
             val text = (l.getOrNull(2) as? String)?.trim() ?: continue
             if (start >= 0L) lines.add(siteLine(start, end, text, l.getOrNull(3) as? List<*>) ?: Lyrics.Line(start, text, endMs = end))
         }
-        if (lines.none { it.words != null }) return null
-        return SiteSong((o["vid"] as? String).orEmpty(), lines, sec, Lyrics.Site(asLong(o["at"], 0L), letters = true))
+        return lines.takeIf { l -> l.any { it.words != null } }
     }
 
     private fun siteLine(start: Long, end: Long, text: String, words: List<*>?): Lyrics.Line? {
@@ -351,13 +347,12 @@ internal object LyricsEngine {
 
     /**
      * What the site says of a song now ([s]), to be kept and shown in place of what was kept of it here ([old]); null: that is as
-     * good. [server]: the owner's server said it, which reads the site's own songs and knows their letters; what is published
-     * may be a little behind.
+     * good, or newer (GitHub hands out a file as it was for some minutes yet).
      */
-    fun newer(s: SiteSong, old: SiteSong?, server: Boolean): SiteSong? {
+    fun newer(s: SiteSong, old: SiteSong?): SiteSong? {
         val was = old?.site ?: return s
         if (s.site.at == was.at) return if (s.site.letters && !was.letters) SiteSong(s.vid, s.lines, s.durationSec, was.copy(letters = true)) else null
-        if (!server && s.site.at < was.at) return null
+        if (s.site.at < was.at) return null
         val moved = laterBy(old.lines, s.lines)
         // (what was kept without a date came from there too, before beta 19: which analysis it was nobody knows)
         val later = if (was.at == 0L) moved else was.later?.let { if (it == Lyrics.Site.OTHER || moved == Lyrics.Site.OTHER) Lyrics.Site.OTHER else it + moved }

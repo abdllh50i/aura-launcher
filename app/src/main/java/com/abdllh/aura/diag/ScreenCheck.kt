@@ -11,7 +11,6 @@ import android.os.SystemClock
 import android.util.Log
 import com.abdllh.aura.BuildConfig
 import com.abdllh.aura.R
-import com.abdllh.aura.music.LyricsServer
 import com.abdllh.aura.nav.CarLocation
 import com.abdllh.aura.nav.NavSession
 import com.abdllh.aura.nav.offline.PackTiles
@@ -575,7 +574,7 @@ object ScreenCheck {
     private const val MAX_REPORT = 1_950_000
 
     private fun clean(text: String): String {
-        val key = try { LyricsServer.key } catch (_: Throwable) { "" }
+        val key = try { OwnerPc.key } catch (_: Throwable) { "" }
         return if (key.length >= 4) text.replace(key, "***") else text
     }
 
@@ -610,10 +609,10 @@ object ScreenCheck {
             try {
                 val body = DiagFiles.report(app).readBytes()
                 when {
-                    LyricsServer.base() == null || LyricsServer.key.isBlank() -> out.put("result", "no_server")
-                    LyricsServer.cleartextBlocked() -> out.put("result", "cleartext")
+                    OwnerPc.base() == null || OwnerPc.key.isBlank() -> out.put("result", "no_server")
+                    OwnerPc.cleartextBlocked() -> out.put("result", "cleartext")
                     else -> {
-                        val code = LyricsServer.sendReport(body)
+                        val code = OwnerPc.sendReport(body)
                         out.put("code", code)
                         out.put("result", when (code) { in 200..299 -> "ok"; 401 -> "wrong_key"; 404 -> "old_server"; else -> "http" })
                     }

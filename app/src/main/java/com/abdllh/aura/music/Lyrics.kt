@@ -23,11 +23,9 @@ import kotlin.math.min
  * many Arabic songs among them): looked up by title, artist and length, kept on the unit (what was found, and for a
  * while that nothing was). A busy or unreachable server is not "nothing": the next play asks again.
  *
- * Since 1.13 the owner's own server ([LyricsServer], when one is set) comes after LRCLIB: the order is what is kept
- * here, LRCLIB, then the server (timed lyrics first, else plain), then nothing. LRCLIB's plain lyrics show at once and
- * the server is asked meanwhile for timed ones; when they come (found somewhere else, or made by listening:
- * [LyricsSync]) they are kept in the song's place here and handed to the screen ([onTimed]), which then times the
- * lines it already shows. Since 2.0-beta.19 a song his analysis site has ([LyricsSite]) is his before anybody else's.
+ * Since 2.0-beta.19 a song the owner's analysis site has ([LyricsSite]) is his before anybody else's, and one that shows with
+ * somebody else's lyrics takes his when they come ([onTimed]). From 1.13 to beta.19 a server on his PC was asked as well, and
+ * timed songs by listening to them: he dropped it, the site does that. What it timed and is kept here is still read.
  */
 object Lyrics {
     private const val TAG = "AuraLyrics"
@@ -39,8 +37,8 @@ object Lyrics {
 
     /**
      * A line and the time it is sung at (0 for all of them when the lyrics are not timed). [words] (1.15): when each of
-     * its words starts, and where the last one ends (-1: not given), as a real word-timed source or the owner's server
-     * gave them; null when none were given. Since 1.16 these are only ever real times: a line without them is lit whole,
+     * its words starts, and where the last one ends (-1: not given), as a real word-timed source gave them; null
+     * when none were given. Since 1.16 these are only ever real times: a line without them is lit whole,
      * never word by word on a guess. [ends] (1.16): where each word's singing ends: before a pause, so the light waits
      * through it, or (beta 19) where the next word begins, when it is known to run on to that; -1: nobody said. [endMs] and
      * [syllables] (2.0-beta.6): explicit line end and per-word syllable timings from Apple Music TTML / LyricsPlus so held
@@ -80,20 +78,16 @@ object Lyrics {
 
     /**
      * [synced]: the lines carry times. [instrumental]: a song without words. [durationSec]: the length of the recording
-     * the lines were timed on (0 when unknown). [source]: "lrclib", one of the owner's server's sources, or "aligned"
-     * (timed by listening), whose [covered] says how much of the song was heard (1 for any other source).
-     * [words] (1.15): "heard" or "estimated" when the server gave word times, else "". [offsetMs]: the owner's own
+     * the lines were timed on (0 when unknown). [source]: one of the names below. [words] (1.15): who gave the words'
+     * times, "" when nobody did. [offsetMs]: the owner's own
      * correction of this timing (a Bluetooth song's line tapped while its clock was known), kept with these lines only.
      * [site] (beta 19): the lines are the owner's analysis site's own; [vid]: of its catalogue, the video they were timed on.
      */
     class Result(
         val synced: Boolean, val lines: List<Line>, val instrumental: Boolean = false, val durationSec: Int = 0,
-        val source: String = SOURCE_LRCLIB, val covered: Float = 1f, val words: String = "", val offsetMs: Long = 0L,
+        val source: String = SOURCE_LRCLIB, val words: String = "", val offsetMs: Long = 0L,
         val site: Site? = null, val vid: String = ""
     ) {
-        /** Worth asking the owner's server about: untimed lines, or a timing by listening that is not complete yet. */
-        val improvable: Boolean get() = !instrumental && lines.isNotEmpty() && (!synced || (source == SOURCE_ALIGNED && covered < LyricsSync.DONE_AT))
-
         /** The share of the lines with words that carry their words' real times (1.16; 0 for untimed lyrics). */
         val wordsCovered: Float get() {
             if (!synced) return 0f
@@ -102,15 +96,10 @@ object Lyrics {
             for (l in lines) if (l.text.isNotBlank()) { sung++; if (l.words != null) known++ }
             return if (sung == 0) 0f else known.toFloat() / sung
         }
-
-        /** Timed lines whose words are not (nearly all) known: worth asking the server, or listening, for them (1.16). */
-        val wantsWords: Boolean get() = synced && !instrumental && lines.isNotEmpty() && wordsCovered < WORDS_DONE
     }
 
-    /** The share of a song's lines with real word times from which nothing more is asked or listened for. */
-    const val WORDS_DONE = 0.9f
-
     const val SOURCE_LRCLIB = "lrclib"
+    /** Timed by listening on the owner's PC (up to beta.19): only what is still kept of it. */
     const val SOURCE_ALIGNED = "aligned"
     /** 1.19: the lines Naghm found on the phone, sent over its link ([PhoneLink.lyrics]). */
     const val SOURCE_NAGHM = "naghm"
@@ -131,25 +120,23 @@ object Lyrics {
     )
 
     private val io = Executors.newSingleThreadExecutor()
-    /** The owner's server's later questions, apart: a slow or absent server must not hold the next song's lookup. */
-    private val serverIo = Executors.newSingleThreadExecutor()
-    /** His analysis site's word on kept lyrics, before the server's: neither waits for the other's song. */
+    /** His analysis site's word on kept lyrics, apart: it must not hold the next song's lookup. */
     private val siteIo = Executors.newSingleThreadExecutor()
     /** What is asked beside another question. */
     private val beside = Executors.newCachedThreadPool()
     private val main by lazy { Handler(Looper.getMainLooper()) }
 
     /**
-     * Timed lines for a song whose untimed (or partly timed) lines were already handed out, on the main thread: the
-     * song as it was asked for (title, artist, length) and the new lyrics. Set by the music screen while it is up.
+     * The analysis site's lines for a song whose lyrics were already handed out, on the main thread: the song as it was
+     * asked for (title, artist, length) and the new lyrics. Set by the music screen while it is up.
      */
     var onTimed: ((title: String, artist: String, durationSec: Int, Result) -> Unit)? = null
 
     /**
      * The lyrics of a song ([durationSec] 0 when unknown), then [done] on the main thread: null when there are none,
-     * [failed] true when the server could not be asked (no internet, busy).
+     * [failed] true when somebody could not be asked (no internet, busy).
      */
-    fun get(c: Context, title: String, artist: String, durationSec: Int, album: String = "", done: (Result?, failed: Boolean) -> Unit) {
+    fun get(c: Context, title: String, artist: String, durationSec: Int, done: (Result?, failed: Boolean) -> Unit) {
         val app = c.applicationContext
         if (title.isBlank()) { done(null, false); return }
         val key = key(title, artist, durationSec)
@@ -159,104 +146,50 @@ object Lyrics {
             if (wanted != key) return@execute
             val f = File(dir(app), "$key.json")
             val kept = read(f)
-            val server = LyricsServer.configured
             if (kept?.result != null) {
-                // what was found is kept (and GitHub Cloud or the owner's server may now have real word timings)
+                // what was found is kept
                 val r = kept.result
                 main.post { done(r, false) }
                 // (beta 19: his site's own songs are asked about at every play, it may have analysed them again since; others
                 // too, a little later: he may have analysed the song by now)
-                val own = r.source == SOURCE_CLOUD
-                val askSite = own || System.currentTimeMillis() - f.lastModified() >= CLOUD_UPGRADE_RETRY_MS
-                siteIo.execute {
-                    if (askSite && wanted == key && betterFromSite(f, title, artist, durationSec, r)) return@execute
-                    if (!own && server && asks(r)) serverIo.execute { better(f, title, artist, durationSec, album, r) }
+                if (r.source == SOURCE_CLOUD || System.currentTimeMillis() - f.lastModified() >= CLOUD_UPGRADE_RETRY_MS) {
+                    siteIo.execute { if (wanted == key) betterFromSite(f, title, artist, durationSec, r) }
                 }
                 return@execute
             }
-            // "nothing" is kept for a while (somebody may add the song): LRCLIB's, and the server's when it was asked
+            // "nothing" is kept for a while (somebody may add the song); his site is asked at every play: he may have analysed it since
             val noneLately = kept != null && System.currentTimeMillis() - f.lastModified() < RETRY_MISSING_MS
-            if (noneLately && (!server || kept!!.serverAt > 0L)) { main.post { done(null, false) }; return@execute }
-            var lrclibFailed = false
-            if (!noneLately) {
-                val json = try {
-                    fetch(title, artist, durationSec)
-                } catch (t: Throwable) {
-                    Log.i(TAG, "lyrics for '$title': $t")
-                    lrclibFailed = true
-                    null
-                }
-                val r = json?.let { parse(it) }
-                if (json != null && r != null) {
-                    write(f, json)
-                    main.post { done(r, false) }
-                    if (server && asks(r)) serverIo.execute { better(f, title, artist, durationSec, album, r) }
-                    return@execute
-                }
-                // (a "none" only when every question got its answer)
-                if (!lrclibFailed) write(f, JSONObject().put("none", true))
-            }
-            if (!server || wanted != key) { main.post { done(null, lrclibFailed) }; return@execute }
-            // LRCLIB has nothing: the owner's server (timed first, else plain)
-            val found = try {
-                LyricsServer.lyrics(title, artist, album, durationSec)
+            var failed = false
+            val json = try {
+                if (noneLately) LyricsSite.newest("", title, artist, durationSec)?.song?.let { siteRecord(it, durationSec) }
+                else fetch(title, artist, durationSec)
             } catch (t: Throwable) {
-                Log.i(TAG, "lyrics server for '$title': $t")
-                main.post { done(null, lrclibFailed) } // (LRCLIB's "none" stays kept: the server is asked again next time)
-                return@execute
+                Log.i(TAG, "lyrics for '$title': $t")
+                failed = true
+                null
             }
-            val record = found?.let { serverJson(it) }
-            val r = record?.let { parse(it) }
-            if (record != null && r != null) write(f, record)
-            else if (!lrclibFailed) write(f, JSONObject().put("none", true).put("server", System.currentTimeMillis()))
-            main.post { done(r, r == null && lrclibFailed) }
+            val r = json?.let { parse(it) }
+            if (json != null && r != null) write(f, json)
+            // (a "none" only when every question got its answer)
+            else if (!failed && !noneLately) write(f, JSONObject().put("none", true))
+            main.post { done(r, r == null && failed) }
         }
     }
 
-    /**
-     * The owner's server, about lyrics already handed out: timed lines for untimed ones (found by one of its sources,
-     * or made by listening), or more of a timing by listening. Kept, and given to the screen ([onTimed]).
-     */
-    private fun better(f: File, title: String, artist: String, durationSec: Int, album: String, shown: Result) {
-        val found = try { LyricsServer.lyrics(title, artist, album, durationSec) } catch (t: Throwable) { Log.i(TAG, "lyrics server: $t"); return } ?: return
-        if (found.synced == null) return
-        val record = serverJson(found)
-        var r = parse(record) ?: return
-        if (!r.synced) return
-        val moreTimed = !shown.synced || r.covered > shown.covered + 0.001f
-        // (1.16: the words' real times — another source's lyrics then replace these, as better timed ones do)
-        val moreWords = r.wordsCovered > shown.wordsCovered + 0.05f
-        if (!moreTimed && !moreWords) return
-        // the very lines shown, now with their words: the owner's correction of their timing stays with them
-        if (shown.offsetMs != 0L && sameLines(shown.lines, r.lines)) {
-            record.put("offsetMs", shown.offsetMs)
-            r = parse(record) ?: return
-        }
-        write(f, record)
-        main.post { onTimed?.invoke(title, artist, durationSec, r) }
-    }
-
-    /** The owner's analysis site, about lyrics already handed out: its own for somebody else's, or a newer analysis of a song that is its own. True: they take their place. */
-    private fun betterFromSite(f: File, title: String, artist: String, durationSec: Int, shown: Result): Boolean {
-        val a = LyricsSite.newest(shown.vid, title, artist, durationSec) ?: return false
-        val s = a.song ?: return false
+    /** The owner's analysis site, about lyrics already handed out: its own for somebody else's, or a newer analysis of a song that is its own. */
+    private fun betterFromSite(f: File, title: String, artist: String, durationSec: Int, shown: Result) {
+        val a = LyricsSite.newest(shown.vid, title, artist, durationSec) ?: return
+        val s = a.song ?: return
         val its = shown.source == SOURCE_CLOUD
-        val next = if (its) LyricsEngine.newer(s, LyricsEngine.SiteSong(shown.vid, shown.lines, shown.durationSec, shown.site ?: Site(0L)), a.server) ?: return false
+        val next = if (its) LyricsEngine.newer(s, LyricsEngine.SiteSong(shown.vid, shown.lines, shown.durationSec, shown.site ?: Site(0L))) ?: return
             else LyricsEngine.SiteSong(s.vid, s.lines, s.durationSec, s.site.copy(later = if (shown.synced) LyricsEngine.laterBy(shown.lines, s.lines) else null))
         val record = siteRecord(next, durationSec)
-        val r = parse(record) ?: return false
+        val r = parse(record) ?: return
         // (one with next to no words' times is no better than what is there; nor is one of the same title only, unless it has more)
-        if (!its && r.wordsCovered < (shown.wordsCovered + 0.05f).let { if (a.sure) min(it, 0.5f) else it }) return false
+        if (!its && r.wordsCovered < (shown.wordsCovered + 0.05f).let { if (a.sure) min(it, 0.5f) else it }) return
         write(f, record)
         main.post { onTimed?.invoke(title, artist, durationSec, r) }
-        return true
     }
-
-    /**
-     * Worth asking the owner's server about: untimed or incompletely heard lines ([Result.improvable]), or timed ones
-     * whose words' times are not known while the word-by-word light is on (1.16).
-     */
-    private fun asks(r: Result) = r.improvable || (r.wantsWords && Words.on)
 
     /** The same lines (text, and time within a second: word times may light a line a little earlier). */
     fun sameLines(a: List<Line>, b: List<Line>) =
@@ -275,21 +208,6 @@ object Lyrics {
         x.ms == y.ms && x.endMs == y.endMs && x.words.contentEquals(y.words) && x.ends.contentEquals(y.ends) && x.steps.contentDeepEquals(y.steps) &&
             (x.syllables === y.syllables || x.syllables?.map { it?.map { s -> s.startMs } } == y.syllables?.map { it?.map { s -> s.startMs } })
     })
-
-    /**
-     * A timing made by listening ([LyricsSync]) kept as the song's lyrics: the next play is timed at once. [lines] are
-     * the lines shown with their times; [covered], how much of the song was heard.
-     */
-    fun keepAligned(c: Context, title: String, artist: String, durationSec: Int, lines: List<Line>, covered: Float,
-                    enhanced: String? = null, words: String = "") {
-        val f = File(dir(c.applicationContext), "${key(title, artist, durationSec)}.json")
-        val lrc = lines.joinToString("\n") { l -> "[%02d:%05.2f]%s".format(java.util.Locale.ROOT, l.ms / 60_000, (l.ms % 60_000) / 1000.0, l.text) }
-        val o = JSONObject().put("syncedLyrics", lrc).put("plainLyrics", lines.joinToString("\n") { it.text })
-            .put("source", SOURCE_ALIGNED).put("covered", covered.toDouble()).put("server", System.currentTimeMillis())
-        if (enhanced != null) o.put("enhanced", enhanced).put("words", words)
-        // (a new timing: the owner's correction of the one before, if any, goes with it — the record is replaced)
-        io.execute { write(f, o) }
-    }
 
     /**
      * The owner's correction of a song's timing (1.15: lyrics time minus the song's clock, ms; 0 removes it), kept in
@@ -351,18 +269,6 @@ object Lyrics {
 
     private fun offFile(c: Context) = c.applicationContext.getSharedPreferences("aura_lyrics_off", Context.MODE_PRIVATE)
 
-    /** The server's answer in the shape of an LRCLIB record (the one way lyrics are kept here). */
-    private fun serverJson(s: LyricsServer.Found): JSONObject = JSONObject().apply {
-        if (s.synced != null) put("syncedLyrics", s.synced)
-        if (s.plain != null) put("plainLyrics", s.plain)
-        if (s.duration > 0) put("duration", s.duration)
-        // (1.15: the words' times, when the server gave them, and whether they were heard or estimated)
-        if (s.enhanced != null) { put("enhanced", s.enhanced); put("words", s.words) }
-        put("source", s.source)
-        put("covered", s.covered.toDouble())
-        put("server", System.currentTimeMillis())
-    }
-
     private fun write(f: File, o: JSONObject) {
         try {
             f.parentFile?.mkdirs()
@@ -370,8 +276,8 @@ object Lyrics {
         } catch (_: Throwable) { }
     }
 
-    /** What is kept for a song: its lyrics, or none ([result] null); [serverAt]: when the owner's server was asked. */
-    private class Kept(val result: Result?, val serverAt: Long)
+    /** What is kept for a song: its lyrics, or none ([result] null). */
+    private class Kept(val result: Result?)
 
     @Volatile private var wanted: String? = null // the song asked for last
 
@@ -391,7 +297,7 @@ object Lyrics {
         var appleLine: LyricsEngine.ParsedLyrics? = null
         var applePlain: LyricsEngine.ParsedLyrics? = null
 
-        // 0. his own (what his site publishes is there with his PC off too). Apple is asked meanwhile: a song his site has not waits no longer for that
+        // 0. his own, from what his site publishes. Apple is asked meanwhile: a song his site has not waits no longer for that
         val apple = beside.submit(Callable { fetchLyricsPlus(cleanTitle, cleanArtist, durationSec, source = "apple", preferAppleLabel = true) })
         val his = LyricsSite.newest("", title, artist, durationSec)
         if (his?.song != null && his.sure) return siteRecord(his.song, durationSec)
@@ -541,7 +447,6 @@ object Lyrics {
                 put("plainLyrics", plain)
                 if (durationSec > 0) put("duration", durationSec)
                 put("source", parsed.source)
-                put("covered", 0.0)
             }
         }
         return linesRecord(LyricsEngine.toLines(parsed), parsed.source, parsed.wordSynced, durationSec)
@@ -603,7 +508,6 @@ object Lyrics {
             if (durationSec > 0) put("duration", durationSec)
             put("source", source)
             if (wordSynced) put("words", source)
-            put("covered", 1.0)
         }
     }
 
@@ -661,14 +565,13 @@ object Lyrics {
         val sec = o.optDouble("duration", 0.0).let { if (it.isNaN()) 0 else it.toInt() }
         // (kept before 1.13: LRCLIB's record as it came, no source)
         val source = o.optString("source").ifBlank { SOURCE_LRCLIB }
-        val covered = o.optDouble("covered", 1.0).let { if (it.isNaN()) 1f else it.toFloat() }
         if (o.optBoolean("instrumental")) return Result(false, emptyList(), instrumental = true, durationSec = sec, source = source)
         val rich = o.optJSONArray("richLines")
         if (rich != null && rich.length() > 0) {
             val lines = parseRichLines(rich)
             if (lines.isNotEmpty()) {
                 fun ms(name: String): Long? = if (o.has(name)) o.optLong(name) else null
-                return Result(true, lines, durationSec = sec, source = source, covered = covered,
+                return Result(true, lines, durationSec = sec, source = source,
                     words = o.optString("words"), offsetMs = o.optLong("offsetMs", 0L), vid = o.optString("vid"),
                     site = if (o.has("at")) Site(o.optLong("at"), o.optBoolean("letters"), ms("later"), o.optLong("from", 0L), ms("moved")) else null)
             }
@@ -676,14 +579,14 @@ object Lyrics {
         val synced = o.optString("syncedLyrics").takeIf { it.isNotBlank() && it != "null" }
         if (synced != null) {
             var lines = parseLrc(synced)
-            // (1.15: the server's word times, given to the lines they belong to)
+            // (kept from the owner's server, up to beta 19: its word times, given to the lines they belong to)
             val enhanced = o.optString("enhanced").takeIf { !o.isNull("enhanced") && it.isNotBlank() }
             if (enhanced != null) lines = Words.attach(lines, parseLrc(enhanced))
-            if (lines.isNotEmpty()) return Result(true, lines, durationSec = sec, source = source, covered = covered,
+            if (lines.isNotEmpty()) return Result(true, lines, durationSec = sec, source = source,
                 words = if (enhanced != null) o.optString("words") else "", offsetMs = o.optLong("offsetMs", 0L))
         }
         val plain = o.optString("plainLyrics").takeIf { it.isNotBlank() && it != "null" } ?: return null
-        return Result(false, plain.lines().map { Line(0L, it.trim()) }, durationSec = sec, source = source, covered = 0f)
+        return Result(false, plain.lines().map { Line(0L, it.trim()) }, durationSec = sec, source = source)
     }
 
     private fun parseRichLines(arr: JSONArray): List<Line> {
@@ -717,14 +620,14 @@ object Lyrics {
 
     /**
      * "[01:02.34] words" (several times on one line allowed); metadata tags ([ar:], [offset:]...) are left out. Word
-     * tags ("<01:02.34>word", enhanced LRC: the server's "enhanced" field, now and then LRCLIB's own text) become the
+     * tags ("<01:02.34>word", enhanced LRC: now and then LRCLIB's own text) become the
      * line's [Line.words] and leave its text.
      */
     fun parseLrc(text: String): List<Line> = LyricsEngine.parseLrc(text)
 
     /** What was kept for the song (its result may be "none"), or null when nothing was. */
     private fun read(f: File): Kept? = try {
-        if (!f.isFile) null else JSONObject(f.readText()).let { Kept(parse(it), it.optLong("server", 0L)) }
+        if (!f.isFile) null else Kept(parse(JSONObject(f.readText())))
     } catch (_: Throwable) {
         null
     }

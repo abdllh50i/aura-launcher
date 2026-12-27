@@ -28,10 +28,9 @@ import kotlin.math.max
  * lyrics are from what the speakers play. Nothing of the sound is kept or sent: the samples become a few numbers per
  * frame on the spot, and those are dropped once their 5 s block is summed.
  *
- * The microphone is never fought for. The assistant's recording is shared when it runs ([MicTap]); the owner's server
- * listening ([LyricsSync]) shares its own recording ([LyricsSync.shareListener]) and takes the microphone first when it
- * wants one ([yieldMic]); only when neither records does this record by itself, and that recording stops (checked at
- * every read) when the assistant listens or answers, Settings records, a call or the reverse gear comes.
+ * The microphone is never fought for. The assistant's recording is shared when it runs ([MicTap]); only when it does not
+ * does this record by itself, and that recording stops (checked at every read) when the assistant listens or answers,
+ * Settings records, a call or the reverse gear comes.
  *
  * beta 12, from the owner's car: with the lyrics up the music kept cutting out, the screen stuck for a moment with each
  * cut, and both stopped when he left the music screen. Opening or closing a recording disturbs the music on that unit,
@@ -142,10 +141,9 @@ object OnDeviceAudioSync {
     private var appCtx: Context? = null
 
     // the capture: 0 off, SYSTEM the system's own media playback (not used on its own, see above), TAP the assistant's
-    // recording, SHARED LyricsSync's, OWN a recording of ours, FEED (debug) a file
+    // recording, OWN a recording of ours, FEED (debug) a file
     private const val OFF = 0
     private const val TAP = 1
-    private const val SHARED = 2
     private const val OWN = 3
     private const val FEED = 4
     private const val SYSTEM = 5
@@ -163,9 +161,6 @@ object OnDeviceAudioSync {
 
     private val tapCallback: (ShortArray, Int, Int) -> Unit = { buf, n, rate ->
         if (mode == TAP && rate == RATE) take(buf, n, SystemClock.elapsedRealtimeNanos())
-    }
-    private val shareCallback: (ShortArray, Int, Int) -> Unit = { buf, n, rate ->
-        if (mode == SHARED && rate == RATE) take(buf, n, SystemClock.elapsedRealtimeNanos())
     }
 
     /** A song's listening is under way (hearing now or waiting for the song to play, the microphone to be free). */
@@ -229,16 +224,6 @@ object OnDeviceAudioSync {
     fun noteUndone(key: String) {
         val c = appCtx ?: return
         worker.execute { markUndone(c, key) }
-    }
-
-    /**
-     * LyricsSync is about to record by itself: our own recording lets go first (it then hears through LyricsSync's).
-     * Returns that recording's thread, for LyricsSync's to wait for before it opens the microphone. Main thread.
-     */
-    fun yieldMic(): Thread? {
-        session?.let { pause(it) }
-        if (mode == FEED) detach()
-        return closeOwn() ?: closing?.takeIf { it.isAlive }
     }
 
     // ------------------------------------------------------------------------------------------ the clock and the steps
@@ -359,16 +344,15 @@ object OnDeviceAudioSync {
     }
 
     /**
-     * How to hear now: the assistant's recording or LyricsSync's when they run, else ours: the one open is kept (never
-     * opened again every second); a new one only near the song's start ([OPEN_LATEST_MS]) and not after one failed in
-     * this session (debug: the file, or LyricsSync's).
+     * How to hear now: the assistant's recording when it runs, else ours: the one open is kept (never opened again every
+     * second); a new one only near the song's start ([OPEN_LATEST_MS]) and not after one failed in this session (debug:
+     * the file).
      */
     private fun wantNow(c: Context, s: Session, pos: Long): Int {
         if (USE_SYSTEM_AUDIO && systemUsable(c, s)) return SYSTEM
         if (!micFree(c)) return OFF
-        if (BuildConfig.DEBUG && debugWav != null) return if (LyricsSync.busyMic) SHARED else FEED
+        if (BuildConfig.DEBUG && debugWav != null) return FEED
         if (MicTap.active) return TAP
-        if (LyricsSync.busyMic) return SHARED
         if (own?.isAlive == true) return OWN
         if (s.ownError.isNotEmpty()) return OFF
         if (pos > OPEN_LATEST_MS) {
@@ -379,7 +363,7 @@ object OnDeviceAudioSync {
     }
 
     private fun modeName(m: Int) = when (m) {
-        TAP -> "tap"; SHARED -> "shared"; OWN -> "own"; FEED -> "feed"; SYSTEM -> "system"; else -> "off"
+        TAP -> "tap"; OWN -> "own"; FEED -> "feed"; SYSTEM -> "system"; else -> "off"
     }
 
     /** Hear through [want] from now on: the stretch so far ends; our own recording is kept when it is still the way. */
@@ -397,7 +381,6 @@ object OnDeviceAudioSync {
                 }
             }
             TAP -> { closeOwn(); MicTap.autoSyncListener = tapCallback }
-            SHARED -> { closeOwn(); LyricsSync.shareListener = shareCallback }
             FEED -> { closeOwn(); feeder = debugWav?.let { Feeder(it, s).also { f -> f.start() } } }
             SYSTEM -> {
                 closeOwn()
@@ -414,7 +397,6 @@ object OnDeviceAudioSync {
     /** Every way of hearing but our own recording let go (the callbacks, the debug feed, the system's sound). */
     private fun detach() {
         if (MicTap.autoSyncListener === tapCallback) MicTap.autoSyncListener = null
-        if (LyricsSync.shareListener === shareCallback) LyricsSync.shareListener = null
         feeder?.running = false
         feeder = null
         system?.quit()
@@ -439,7 +421,7 @@ object OnDeviceAudioSync {
         if (o.isAlive) return
         own = null
         if (mode == OWN) mode = OFF
-        val f = o.failure ?: return // (it made way: the assistant, a call, reverse, LyricsSync)
+        val f = o.failure ?: return // (it made way: the assistant, a call, reverse)
         s.ownError = f
         Log.i(TAG, "own recording failed: $f (not opened again for this song)")
     }
@@ -490,8 +472,8 @@ object OnDeviceAudioSync {
     }
 
     /**
-     * Our own recording, only while neither the assistant nor LyricsSync records: the owner's chosen microphone, as the
-     * assistant records it. It stops (checked at every read) when the assistant needs the microphone, a call or the
+     * Our own recording, only while the assistant does not record: the owner's chosen microphone, as the assistant
+     * records it. It stops (checked at every read) when the assistant needs the microphone, a call or the
      * reverse gear comes, or another recording of ours starts; and when asked to ([quit]), on its own thread, after
      * [prev] (the one before) has let go.
      */
@@ -507,7 +489,7 @@ object OnDeviceAudioSync {
         }
 
         private fun free() = Amri.state == Amri.State.IDLE && !Amri.enrolling && !Amri.inCall && !Amri.reversing &&
-            !MicTap.active && !LyricsSync.busyMic
+            !MicTap.active
 
         override fun run() {
             Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO)
@@ -560,8 +542,8 @@ object OnDeviceAudioSync {
     }
 
     // ------------------------------------------------------------------------------------------ debug builds
-    // What the microphone would hear, from a file (the emulator's microphone hears nothing): the same broadcast as
-    // LyricsSync's, a 16 kHz mono 16-bit WAV of the whole song played in real time from where the song is heard.
+    // What the microphone would hear, from a file (the emulator's microphone hears nothing): a 16 kHz mono 16-bit
+    // WAV of the whole song played in real time from where the song is heard.
     //   am broadcast -a com.abdllh.aura.debug.LYRICS_FEED --es wav /sdcard/Download/song.wav   (--es wav "" : the mic)
     @Volatile private var debugWav: String? = null
     private var debugReceiver = false

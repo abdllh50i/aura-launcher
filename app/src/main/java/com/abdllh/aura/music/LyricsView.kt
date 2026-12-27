@@ -21,11 +21,9 @@ import android.view.ViewGroup
 import android.view.animation.AnimationUtils
 import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
-import com.abdllh.aura.R
 import com.abdllh.aura.ui.AText
 import com.abdllh.aura.ui.Fonts
 import com.abdllh.aura.ui.MATCH
@@ -35,11 +33,8 @@ import com.abdllh.aura.ui.Recolours
 import com.abdllh.aura.ui.Tokens2
 import com.abdllh.aura.ui.Type
 import com.abdllh.aura.ui.WRAP
-import com.abdllh.aura.ui.enter
-import com.abdllh.aura.ui.exit
 import com.abdllh.aura.ui.fadeTo
 import com.abdllh.aura.ui.flp
-import com.abdllh.aura.ui.iconView
 import com.abdllh.aura.ui.label
 import com.abdllh.aura.ui.lp
 import java.util.concurrent.Executors
@@ -53,7 +48,7 @@ import kotlin.math.sin
 /**
  * Apple Music / Naghm-style synced lyrics on the AMRI 2.0 Music panel (both side column and full-screen view).
  *
- * - With real word or syllable times (LyricsPlus Apple Music, BetterLyrics TTML, Enhanced LRC, LyricsServer, Naghm) a soft light runs through the words; a word rises a little as it is sung and stays,
+ * - With real word or syllable times (LyricsPlus Apple Music, BetterLyrics TTML, Enhanced LRC, the owner's analysis site, Naghm) a soft light runs through the words; a word rises a little as it is sung and stays,
  *   and a held note swells and glows. Never fakes word drift on line-only lyrics: a line with no words' times is lit whole.
  * - When the song goes on to another line the lines below follow one after the other, each on its own glide, instead of the list scrolling as a block; the line before stays lit until its last word is sung.
  * - Breathing 3-dot Apple Music interludes (`•••`) for instrumental intros and long breaks.
@@ -88,10 +83,6 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
     private val list = LineList(c)
     private val statusBox: LinearLayout
     private val status = c.label(if (big) Type.stateTitle else Type.stateBody, { Palette.ink2 }, lines = 2)
-    /** While the song is listened to for its timing: a quiet note at the column's foot. */
-    private val note: LinearLayout
-    private val noteIcon: ImageView
-    private val noteText: AText
     /** Underlying lyrics lines from [Lyrics.Result] (kept intact for [timeLines] comparisons and tap callbacks). */
     private var sourceLines: List<Lyrics.Line> = emptyList()
     /** Optional 1:1 Arabic translations keyed by index inside [sourceLines]. */
@@ -172,17 +163,6 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         status.alignStart = true
         statusBox.addView(status, lp(MATCH, WRAP))
         addView(statusBox, flp(MATCH, WRAP, Gravity.TOP).apply { setMargins(SIDE, (if (big) FIRST_TOP_BIG else STATUS_TOP) + STATUS_DY, SIDE, 0) })
-
-        noteIcon = c.iconView(R.drawable.ic_mic, 24) { Palette.ink3 }
-        noteText = c.label(Type.rowHint, { Palette.ink3 })
-        note = LinearLayout(c).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            visibility = View.GONE
-            addView(noteIcon, lp(24, 24))
-            addView(noteText, lp(WRAP, Type.rowHint.viewH).apply { marginStart = 8 })
-        }
-        addView(note, flp(WRAP, WRAP, Gravity.BOTTOM or Gravity.START).apply { setMargins(SIDE, 0, SIDE, NOTE_BOTTOM) })
     }
 
     /** The song's accent hue from [Backdrop], used for subtle luminous glow accents in Day theme. */
@@ -201,20 +181,6 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
      */
     val pillMoving: Boolean get() = SystemClock.uptimeMillis() < waveBusyUntil
 
-    private var noteShown = false
-
-    /**
-     * The timing by listening at work ([text]: what it does, with how much is timed; [icon]: the microphone while it
-     * listens), or nothing (null). It comes and goes; a new text replaces the old in place.
-     */
-    fun note(text: CharSequence?, icon: Int = R.drawable.ic_mic) {
-        val want = text != null
-        if (want) { noteText.text = text; noteIcon.setImageResource(icon) }
-        if (want == noteShown) return
-        noteShown = want
-        if (want) note.enter(dy = 6f) else note.exit(dy = 4f) { if (!noteShown) note.visibility = View.GONE }
-    }
-
     override fun onLook() {
         makeEdges()
         for (v in views) {
@@ -224,14 +190,13 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         place(animate = false)
     }
 
-    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
-        super.onSizeChanged(w, h, oldw, oldh)
-        pad()
+    override fun onMeasure(w: Int, h: Int) {
+        pad(MeasureSpec.getSize(h)) // (before the list is measured: room given while this is being laid out comes too late for lines that are there already)
+        super.onMeasure(w, h)
     }
 
     /** Room above the first line and below the last, so that the last can stand in the slot. */
-    private fun pad() {
-        val h = height
+    private fun pad(h: Int = height) {
         if (h == 0) return
         val bottom = (h - firstTop - slot).coerceAtLeast(0)
         if (list.paddingTop == firstTop && list.paddingBottom == bottom) return
@@ -1376,7 +1341,6 @@ internal class LyricsView(c: Context, private val big: Boolean = false) : FrameL
         private const val TRANS_GAP_PX = 4
         private const val STATUS_TOP = 163 - TOP
         private const val STATUS_DY = 8
-        private const val NOTE_BOTTOM = 16
         private const val BLANK = " "
 
         /** Subtle upward float on the active line (px). */

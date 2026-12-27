@@ -1,6 +1,6 @@
 # Silent songs with real tags and covers for the music screen on the emulator, made here (nothing downloaded, no music at all, and no
 # real music is to be had on this PC): gen_test_songs.py <outdir> small|big
-# small: 3 albums, 10 songs of 3 minutes (the names scripts/lyrics_standin.py knows). big: 40 albums of 5 songs, 25 s each, with 600 px covers.
+# small: 3 albums, 10 songs of 3 minutes (the names scripts/site_standin.py knows). big: 40 albums of 5 songs, 25 s each, with 600 px covers.
 # Then: adb push <outdir> /sdcard/Music/, and for each file am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Music/...
 import os
 import random

@@ -10,4 +10,16 @@
     <string name="live_off">Off</string>
     <string name="live_done">Done</string>
     <string name="live_sign">Live link is on</string>
+    <!-- His own PC, behind the live link's row: its address and key -->
+    <string name="pc_address">Address</string>
+    <string name="pc_address_hint">https://pc.example.com</string>
+    <string name="pc_key">Key</string>
+    <string name="pc_key_hint">The key its program shows when it starts</string>
+    <string name="pc_testing">Testing…</string>
+    <string name="pc_ok">Your PC answers (%1$s)</string>
+    <string name="pc_wrong_key">Your PC answers, but the key is wrong</string>
+    <string name="pc_not_it">Something answers at this address, but it is not your PC\'s program (%1$s)</string>
+    <string name="pc_unreachable">No answer. Is the PC on, and its program running? Is the address right?</string>
+    <string name="pc_cleartext">Use your domain\'s https address: the unit does not send plain http to other devices</string>
+    <string name="pc_no_address">Type the address first</string>
 </resources>

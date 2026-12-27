@@ -10,7 +10,6 @@ import android.os.Process
 import android.os.SystemClock
 import android.util.Log
 import com.abdllh.aura.BuildConfig
-import com.abdllh.aura.music.LyricsServer
 import com.abdllh.aura.nav.CarLocation
 import com.abdllh.aura.system.CarLamps
 import com.abdllh.aura.system.CarLink
@@ -36,7 +35,7 @@ import kotlin.math.roundToInt
  * The live link (2.0.0-beta.18, asked for by the owner): while HE has it switched on (Settings > Car and system), his own PC sees this unit's screen, reads what the car and AMRI say, and tries things
  * on it, instead of a report after the fact. The other end is tools/lyrics-server/live.py.
  *
- *  - Off until he switches it on, and there at all only where his own server and its key are set. It goes off by itself after [HOURS] hours; until then it lives through a restart of AMRI or of the unit.
+ *  - Off until he switches it on, and there at all only where his PC's address and key are set ([OwnerPc]). It goes off by itself after [HOURS] hours; until then it lives through a restart of AMRI or of the unit.
  *  - While it is on, a sign in the strip says so on every screen, and leads to the switch.
  *  - Nothing listens here: the unit asks the server, over https with the key, whether there is something to do, and takes it from nowhere else. What there is to do comes from that PC's disk; the server
  *    has no way in for it from the network.
@@ -76,7 +75,7 @@ object LiveLink {
         private set
 
     /** His own server is set, and may be reached. */
-    val possible: Boolean get() = LyricsServer.configured && !LyricsServer.cleartextBlocked()
+    val possible: Boolean get() = OwnerPc.configured && !OwnerPc.cleartextBlocked()
 
     /** When it goes off by itself (the clock's ms); 0: it is off. */
     var until = 0L
@@ -175,7 +174,7 @@ object LiveLink {
     private fun post(path: String, o: JSONObject, readMs: Int) = post(path, o.toString().toByteArray(Charsets.UTF_8), readMs)
 
     private fun post(path: String, body: ByteArray, readMs: Int): Pair<Int, String> {
-        val c = LyricsServer.connect("POST", path, readMs) ?: throw IllegalStateException("no server")
+        val c = OwnerPc.connect("POST", path, readMs) ?: throw IllegalStateException("no server")
         val poll = path.endsWith("/poll")
         if (poll) line = c
         try {
@@ -255,7 +254,7 @@ object LiveLink {
                     // (over a phone's network it may break off: it goes on from there, and gives up where nothing comes any more)
                     val before = here
                     var why: IOException? = null
-                    val con = LyricsServer.connect("GET", "/api/live/file?id=$id&from=$here", 60_000) ?: throw IllegalStateException("no server")
+                    val con = OwnerPc.connect("GET", "/api/live/file?id=$id&from=$here", 60_000) ?: throw IllegalStateException("no server")
                     try {
                         con.inputStream.use { i -> while (true) { val n = i.read(buf); if (n < 0) break; sum.update(buf, 0, n); o.write(buf, 0, n); here += n } }
                     } catch (e: IOException) {

@@ -1,5 +1,9 @@
 # AMRI lyrics server
 
+> **Since AMRI OS 2.0.0-beta.20 the car asks this program for no lyrics and sends it no sound.** The owner's analysis
+> site times the songs, and the car reads what it publishes on GitHub. What 2.0 still uses here: `POST /api/report` (the
+> Screen check) and `/api/live/*` (the live link). The rest serves the 1.x versions.
+
 A small program for the owner's PC that gives the car more lyrics than the unit finds by itself, and makes untimed
 lyrics timed by listening to the song in the car. The car reaches it through the owner's own domain.
 
@@ -132,7 +136,6 @@ All answers are JSON (UTF-8). The key goes in the header `X-Lyrics-Key` (or `?ke
 | `GET /health` | no key: `{"ok": true, "service": "amri-lyrics", "version": "1.0"}` |
 | `GET /api/ping` | the key is right (the car's *Test* button) |
 | `GET /api/lyrics?title=&artist=&album=&duration=` | `{"synced": LRC or null, "plain": text or null, "source", "id", "covered", "match", "tried": [...], "cached"}` |
-| `GET /api/analysis?vid=&title=&artist=&duration=` | the song as your own analysis site has it (its database is only read): `{"vid", "at", "duration", "lines": [[start, end, text, [[start, end, inside...], ...]], ...]}`, ms; no `lines` when it has none |
 | `POST /api/sync/start` | `{"title", "artist", "duration", "lines": [...], "times": [ms or null, ...]}`: the lines the car shows (and their times: "timed") |
 | `POST /api/sync/chunk?id=&pos=&rate=16000&src=capture` | body: 16-bit mono PCM heard from song position `pos` (ms); `src` capture or mic |
 | `POST /api/sync/file?id=&name=` | body: the song's file (deleted once decoded) |

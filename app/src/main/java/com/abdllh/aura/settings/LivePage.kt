@@ -4,6 +4,7 @@ import android.content.Context
 import android.view.View
 import com.abdllh.aura.R
 import com.abdllh.aura.diag.LiveLink
+import com.abdllh.aura.diag.OwnerPc
 import com.abdllh.aura.ui.MATCH
 import com.abdllh.aura.ui.Space
 import com.abdllh.aura.ui.WRAP
@@ -12,7 +13,7 @@ import com.abdllh.aura.util.Fmt
 import com.abdllh.aura.util.Prefs
 import java.util.Date
 
-/** اتصال مباشر, a sub-page of Car and system: the switch that lets his own PC see this screen and try things on it ([LiveLink]), what that means, and whether the PC is there. */
+/** اتصال مباشر, a sub-page of Car and system: the switch that lets his own PC see this screen and try things on it ([LiveLink]), what that means, and his PC: whether it is there, and behind the row its address and key ([PcPage]). */
 class LivePage(private val act: SettingsPanel) : Page(R.string.live_title) {
     override val keep: Boolean get() = false
     override val scrolls: Boolean get() = false
@@ -35,10 +36,10 @@ class LivePage(private val act: SettingsPanel) : Page(R.string.live_title) {
         built = LiveLink.state
         val on = built != LiveLink.State.OFF
         val col = ctx.pageColumn()
-        dot = if (on) ctx.stateDot("", false) else null
+        dot = if (on) ctx.stateDot("", false, opens = true) else null
         col.addView(ctx.rows(
-            ctx.switchRow(null, ctx.getString(R.string.live_title), null, on) { LiveLink.set(it) },
-            dot?.let { ctx.settingRow(null, ctx.getString(R.string.live_pc), null, it) }
+            ctx.switchRow(null, ctx.getString(R.string.live_title), null, on) { if (it && !LiveLink.possible) act.open(PcPage()) else LiveLink.set(it) },
+            ctx.settingRow(null, ctx.getString(R.string.live_pc), null, dot ?: ctx.valueChevron(ctx.getString(if (OwnerPc.configured) R.string.st_saved else R.string.st_not_set))) { act.open(PcPage()) }
         ))
         val said = ctx.getString(R.string.live_hint, LiveLink.HOURS.toString()) +
             (if (on) "\n" + ctx.getString(R.string.live_until, Fmt.clock(Date(LiveLink.until), Prefs.clock24)) else "")

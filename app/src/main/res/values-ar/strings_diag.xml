@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- فحص الشاشة (الإعدادات › السيارة والنظام): زر واحد، حوالي 3 دقايق، وتقرير يتصوّر وينرسل لخادم المالك -->
+<!-- فحص الشاشة (الإعدادات › السيارة والنظام): زر واحد، حوالي 3 دقايق، وتقرير يتصوّر وينرسل لكمبيوتر المالك -->
 <resources>
     <string name="diag_title">فحص الشاشة</string>
     <string name="diag_intro">يقيس اللي يقدر عليه هالجهاز فعلًا: الذاكرة، ورسم الشاشة، والخريطة والحركة فوقها. ياخذ حوالي 3 دقايق والشاشة تتبدل خلالها. وقّف السيارة أول.</string>
-    <string name="diag_start_send">شغّل الفحص وأرسل التقرير لخادمك</string>
-    <string name="diag_start_keep">شغّل الفحص (بدون إرسال: ما فيه خادم مضبوط)</string>
-    <string name="diag_privacy">ما يشتغل شي ولا ينرسل شي إلا إذا ضغطت الزر. التقرير ما فيه مفتاح خادمك ولا مكان بيتك وعملك ولا أرقامك ولا رسايلك ولا أسماء أغانيك.</string>
-    <string name="diag_no_server">خادم الكلمات مو مضبوط، فالتقرير يبقى هنا على الجهاز وتشوفه في هالصفحة. تضبطه من الموسيقى › خادم الكلمات.</string>
+    <string name="diag_start_send">شغّل الفحص وأرسل التقرير لكمبيوترك</string>
+    <string name="diag_start_keep">شغّل الفحص (بدون إرسال: كمبيوترك مو مضبوط)</string>
+    <string name="diag_privacy">ما يشتغل شي ولا ينرسل شي إلا إذا ضغطت الزر. التقرير ما فيه مفاتيح ولا مكان بيتك وعملك ولا أرقامك ولا رسايلك ولا أسماء أغانيك.</string>
+    <string name="diag_no_server">كمبيوترك مو مضبوط، فالتقرير يبقى هنا على الجهاز وتشوفه في هالصفحة. تضبطه من السيارة والنظام › كمبيوترك.</string>
     <string name="diag_running_sub">وقّف السيارة وخلها. لا تطفيها إذا تقدر.</string>
     <string name="diag_starting">يبدأ…</string>
     <string name="diag_cancel">إلغاء</string>
@@ -59,15 +59,15 @@
     <string name="diag_stopped_call">جاتك مكالمة</string>
     <string name="diag_stopped_main">مات برنامج عمري نفسه وقت الفحص</string>
     <string name="diag_stopped_unit">الجهاز طفى أو اشتغل من جديد وقت الفحص</string>
-    <string name="diag_send_title">الإرسال لخادمك</string>
+    <string name="diag_send_title">الإرسال لكمبيوترك</string>
     <string name="diag_sending">جاري الإرسال…</string>
     <string name="diag_not_sent">ما انرسل. يبقى هنا لين تضغط.</string>
-    <string name="diag_sent_ok">وصل لخادمك الساعة ⁨%1$s⁩</string>
-    <string name="diag_send_no_server">ما فيه خادم مضبوط: التقرير باقي هنا</string>
-    <string name="diag_send_old_server">خادمك ما يعرف التقارير للحين: يبيله إعادة تشغيل بالنسخة الجديدة. التقرير باقي هنا.</string>
-    <string name="diag_send_http">الخادم رد بخطأ (⁨HTTP %1$s⁩). التقرير باقي هنا.</string>
-    <string name="diag_send_unreachable">ما وصل للخادم: الكمبيوتر مفتوح؟ والإنترنت شغّال؟ التقرير باقي هنا.</string>
-    <string name="diag_send">أرسله لخادمك</string>
+    <string name="diag_sent_ok">وصل لكمبيوترك الساعة ⁨%1$s⁩</string>
+    <string name="diag_send_no_server">كمبيوترك مو مضبوط: التقرير باقي هنا</string>
+    <string name="diag_send_old_server">برنامج كمبيوترك ما يعرف التقارير للحين: يبيله إعادة تشغيل بالنسخة الجديدة. التقرير باقي هنا.</string>
+    <string name="diag_send_http">كمبيوترك رد بخطأ (⁨HTTP %1$s⁩). التقرير باقي هنا.</string>
+    <string name="diag_send_unreachable">ما وصل لكمبيوترك: هو مفتوح؟ والإنترنت شغّال؟ التقرير باقي هنا.</string>
+    <string name="diag_send">أرسله لكمبيوترك</string>
     <string name="diag_resend">إعادة الإرسال</string>
 
     <string name="diag_none">ما توفر</string>

@@ -278,6 +278,10 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
     private fun askPermission() = requestPermissions(arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE), 3)
 
     override fun onPermission(code: Int, grants: IntArray) {
+        if (code == ASK_MIC) {
+            if (lyricsAutoListen) lyricsResult?.let { startAutoAudioSync(it, force = true) }
+            return
+        }
         if (Library.hasPermission(this)) Library.load(this)
         showList()
     }
@@ -306,7 +310,6 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         PhoneLink.addListener(phoneListener)
         MediaMonitor.observe(appListener)
         Lyrics.onTimed = timedListener
-        LyricsSync.onStatus = syncStatus
         // (the setting may have changed in Settings meanwhile)
         val w = Words.on
         lyrics { it.wordsOn = w }
@@ -335,14 +338,11 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         field.awake = false
         // (listening for the lyrics' timing is the screen's: it stops with it, and starts again when it comes back)
         if (Lyrics.onTimed === timedListener) Lyrics.onTimed = null
-        if (LyricsSync.onStatus === syncStatus) LyricsSync.onStatus = null
-        LyricsSync.end()
         OnDeviceAudioSync.end("screen left")
         lyricsView.removeCallbacks(lyricsRetry)
         lyricsView.removeCallbacks(lyricsLoading)
         lyricsView.removeCallbacks(naghmWaitFallback)
         naghmWaitKey = null
-        lyrics { it.note(null) }
         if (bigMove != null) settleBig()
         lyricsKey = null // looked up again when the screen comes back
         // a cover still waiting for its successor (Bluetooth): the screen comes back with whatever there is by then
@@ -809,10 +809,8 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
             lyricsShown = null
             autoDoneKey = null
         }
-        // another song: what listened to the one before stops (its timing goes on being made, and is kept)
-        LyricsSync.end()
+        // another song: what listened to the one before stops
         OnDeviceAudioSync.end("another song", close = false)
-        lyrics { it.note(null) }
         lyricsKey = s?.key
         lyricsSong = s
         naghmOffsetSeen = null
@@ -892,7 +890,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
                 noLyrics = true
                 if (lyricsFull) { fullWaits = true; showFull(false, remember = false) }
                 if (src == Src.LOCAL) lyrics { it.showStatus("") }
-                // asked again in a while (the internet, or the server, may be back): one retry at a time
+                // asked again in a while (the internet may be back): one retry at a time
                 if (r == null && failed && !lyricsOff) {
                     lyricsRetryKey = key
                     lyricsView.postDelayed(lyricsRetry, 20_000L)
@@ -937,7 +935,6 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
                 val at = positionNow() + lyricsShift
                 if (com.abdllh.aura.BuildConfig.DEBUG) android.util.Log.d("AuraMusic", "lyrics up: ${r.source}, ${r.lines.size} lines, words=${r.wordsCovered}, offset $lyricsOffset, put up: ${!same}, timed again: ${same && (gainedWords || anew)}")
                 lyrics { it.needSync = unknown; it.at(at) }
-                listenFor(r)
                 // (what listens began with the other times: again, with these)
                 if (anew) OnDeviceAudioSync.end("other lines", close = false)
                 startAutoAudioSync(r, force = anew)
@@ -950,38 +947,8 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
     }
 
     /**
-     * Untimed lines (or a timing by listening that is not complete) for a Bluetooth song or one of the unit's own:
-     * the owner's server may time them by listening ([LyricsSync]: only with his switch on, and only while the song
-     * plays with its position known). YouTube's songs are not listened to.
-     * 1.16: timed lines whose words have no real times are listened to as well, for their words only, while the word
-     * effect is on ("timed": the server keeps the lines' times and finds each line's words around its own time). The
-     * times it is given are the song's clock, the one the pieces of sound are placed on: the shown time minus the
-     * owner's correction of a Bluetooth song's timing.
-     */
-    private fun listenFor(r: Lyrics.Result) {
-        val s = lyricsSong
-        val words = !r.improvable && r.synced && r.wantsWords && Words.on
-        if (s == null || (!r.improvable && !words) || yt || (!s.bt && s.track == null)) { LyricsSync.end(); return }
-        val shift = lyricsShift
-        // (a Bluetooth song's length only when the phone told it: a catalogue's may be another recording's, and the
-        // server's alignment leans a little on where in the song's length each line should be)
-        val song = LyricsSync.Song(s.title, s.artist, s.sec, r.lines.map { it.text }, s.track,
-            lengthSec = if (s.bt) BtMusic.phoneDurationSec else s.sec,
-            times = if (words) r.lines.map { l -> (l.ms - shift).takeIf { it >= 0L } } else null,
-            shown = if (words) r else null, offsetMs = if (words) shift else 0L)
-        val position: () -> Long? = if (s.bt) {
-            { if (bt && BtMusic.connected && BtMusic.playing && BtMusic.positionKnown && BtMusic.title == s.title) BtMusic.positionMs() else null }
-        } else {
-            { if (src == Src.LOCAL && Player.playing && Player.current?.id == s.track?.id) Player.position() else null }
-        }
-        LyricsSync.begin(this, song, position)
-    }
-
-    /**
-     * Timed lines for the song on the screen, after its untimed ones (the owner's server found them, or made them by
-     * listening): the same lines are timed where they stand ([LyricsView.timeLines]), other ones replace them. Since
-     * 1.16 also the words heard for timed lines (the same lines, the same correction, their words new). Listening goes
-     * on while what shows still wants it ([listenFor]: the same song's listening is kept as it is).
+     * The analysis site's lines for the song on the screen, after somebody else's or an older analysis: the same lines are
+     * timed where they stand ([LyricsView.timeLines]), other ones replace them.
      */
     private val timedListener: (String, String, Int, Lyrics.Result) -> Unit = { title, artist, sec, r ->
         val s = lyricsSong
@@ -1003,18 +970,8 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
             }
             val at = positionNow() + lyricsShift
             lyrics { it.timeLines(r); it.needSync = unknown; it.at(at) }
-            listenFor(r)
             if (anew) startAutoAudioSync(r, force = true)
         }
-    }
-
-    /**
-     * The server's listening at work (1.13-1.16 said it in the lyrics' corner). beta 12: nothing is said under the
-     * lyrics while a song is listened to — the owner did not want the note; what the server did shows in Settings and
-     * the Screen check. A note still up from before goes.
-     */
-    private val syncStatus: (Int, Float) -> Unit = { _, _ ->
-        if (::lyricsView.isInitialized && !isGone) lyrics { it.note(null) }
     }
 
     /**
@@ -1109,7 +1066,6 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
             else getString(R.string.music_timing_synced_val, formatSignedSec(off))
             Snack.show(this, msg, aboveDp = snackAbove)
         }
-        if (LyricsSync.wordsOnly) listenFor(r)
         moreSheet?.takeIf { it.isOpen }?.refresh()
     }
 
@@ -1344,6 +1300,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
     internal fun setLyricsAutoListen(on: Boolean) {
         Prefs.raw.edit().putBoolean(PREF_AUTO_LISTEN, on).apply()
         if (on) {
+            if (!com.abdllh.aura.voice.Amri.hasMicPermission(this)) requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), ASK_MIC)
             lyricsResult?.let { startAutoAudioSync(it, force = true) }
         } else {
             stopAutoAudioSync()
@@ -1574,7 +1531,6 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
 
     private fun stopAutoAudioSync() {
         OnDeviceAudioSync.end("switch off")
-        if (!LyricsSync.busyMic) lyrics { it.note(null) }
     }
 
     internal fun nudgeLyricsOffset(deltaMs: Long) {
@@ -2515,6 +2471,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         private const val DELAY_HINT_KEY = "btDelayHinted"
         private const val PREF_TAP_SEEK = "lyricsTapSeek"
         private const val PREF_AUTO_LISTEN = "lyricsAutoListen"
+        private const val ASK_MIC = 4
         /** An old automatic offset (beta 10's) listened to this long with no decision is left as it is for good. */
         private const val RECHECK_ENOUGH_S = 60.0
         /** A song listened to to the end is not listened to again in this long (the same play). */

@@ -13,7 +13,7 @@ import com.abdllh.aura.ui.TextField
 import com.abdllh.aura.ui.WRAP
 import com.abdllh.aura.ui.lp
 
-/** Small modal text-input card for the lyrics server's address and key: a [Modal], so it comes and goes like the others, with the keyboard those want (no suggestions, no capitals). */
+/** Small modal text-input card for the PC's address and key: a [Modal], so it comes and goes like the others, with the keyboard those want (no suggestions, no capitals). */
 object InputDialog {
     fun show(ctx: Context, title: String, hint: String, initial: String, uri: Boolean, onOk: (String) -> Unit) {
         val card = Modal.card(ctx)

@@ -47,12 +47,16 @@ class LyricsSiteTest {
     // --- the site's word on a song ---
 
     private val lines = """[[1000,4500,"one looong three",[[1000,1400],[1400,4000,1500,1900,2600,3200,3800],[4000,4500]]],[5000,6000,"four five",[[5000,5300],[5600,6000]]]]"""
-    private fun server(vid: String = "vid-1", at: Long = 100, l: String = lines) = LyricsEngine.parseSite("""{"ok":true,"vid":"$vid","at":$at,"duration":200.4,"engine":4,"lines":$l}""")!!
-    private val published = """{"v":1,"video_id":"vid-1","duration":200.4,"updated_at":100,"enhanced_lrc":"[00:01.00]<00:01.00>one <00:01.40>looong <00:04.00>three <00:04.50>\n[00:05.00]<00:05.00>four <00:05.30> <00:05.60>five <00:06.00>"}"""
+    private val elrc = "[00:01.00]<00:01.00>one <00:01.40>looong <00:04.00>three <00:04.50>\\n[00:05.00]<00:05.00>four <00:05.30> <00:05.60>five <00:06.00>"
+    /** As the site publishes a song: all of it, beside what Naghm reads. */
+    private fun whole(vid: String = "vid-1", at: Long = 100, l: String = lines) =
+        LyricsEngine.parseSite("""{"v":1,"video_id":"$vid","duration":200.4,"updated_at":$at,"enhanced_lrc":"$elrc","lines":$l}""")!!
+    /** One published before the letters were. */
+    private val before = """{"v":1,"video_id":"vid-1","duration":200.4,"updated_at":100,"enhanced_lrc":"$elrc"}"""
 
-    @Test fun theServersWordAndThePublishedOneAreOneTiming() {
-        val a = server()
-        val b = LyricsEngine.parseSite(published)!!
+    @Test fun aSongWithItsLettersAndOneWithoutAreOneTiming() {
+        val a = whole()
+        val b = LyricsEngine.parseSite(before)!!
         assertEquals(listOf("vid-1", 100L, 200, true), listOf(a.vid, a.site.at, a.durationSec, a.site.letters))
         assertEquals(listOf("vid-1", 100L, 200, false), listOf(b.vid, b.site.at, b.durationSec, b.site.letters))
         for (s in listOf(a, b)) {
@@ -67,24 +71,34 @@ class LyricsSiteTest {
         assertNull(LyricsEngine.parseSite("""{"ok":true}"""))
         assertNull(LyricsEngine.parseSite("no answer"))
         // a line whose words are not told is there without them
-        val c = server(l = """[[1000,2000,"one two",[]],[3000,4000,"three",[[3000,4000]]]]""")
+        val c = whole(l = """[[1000,2000,"one two",[]],[3000,4000,"three",[[3000,4000]]]]""")
         assertNull(c.lines[0].words)
         assertEquals(2000L, c.lines[0].endMs)
+        // letters that cannot be read leave what Naghm reads
+        for (l in listOf("[]", "[[1000,2000,\"one two\",[]]]", "null", "7"))
+            assertEquals(l, listOf("one looong three", "four five") to false, whole(l = l).let { s -> s.lines.map { it.text } to s.site.letters })
+    }
+
+    /** By its title it is the same song, letters and all. */
+    @Test fun aSongFoundByItsTitleHasItsLetters() {
+        val t = LyricsEngine.parseCloudCatalogJson("""[{"video_id":"vid-1","artist":"Some Singer","duration":200.4,"updated_at":100,"word_coverage":0.9,"enhanced_lrc":"$elrc","lines":$lines}]""", "Some Singer", 200)!!
+        assertTrue(t.sure && t.song.site.letters && t.song.vid == "vid-1" && t.song.site.at == 100L)
+        assertTrue(Lyrics.sameLight(whole().lines, t.song.lines))
     }
 
     /** The numbers are the site's own function's for this very word (static/lyrics.js, `curve`). */
     @Test fun theLettersMoveTheLightAsOnTheSite() {
-        val a = server()
+        val a = whole()
         val w = WordLight(Words.times(a.lines, 0)!!, a.lines[0].ends, a.lines[0].syllables, a.lines[0].steps)
         for ((ms, y) in listOf(1450 to .0958f, 1500 to .1667f, 1700 to .2682f, 2000 to .3617f, 2600 to .5f, 3000 to .6102f, 3500 to .7396f, 3900 to .9063f))
             assertEquals("$ms", y, w.lit(1, ms.toDouble()), 1.5e-4f)
         assertEquals(.5f, w.lit(0, 1200.0), 1e-4f)
         // a word is held as the site says, also where it runs a little into the next one, and the light does not
-        val over = server(l = "[[1000,4500,\"one two\",[[1000,2060],[2020,3000]]]]").let { WordLight(Words.times(it.lines, 0)!!, it.lines[0].ends, null, null) }
+        val over = whole(l = "[[1000,4500,\"one two\",[[1000,2060],[2020,3000]]]]").let { WordLight(Words.times(it.lines, 0)!!, it.lines[0].ends, null, null) }
         assertTrue(over.held(0) && over.to(0) == 2_020L)
         // all of its letters or none: with two too near to each other, or to the word's ends, it is lit at an even speed
         for (k in listOf("1500,1505,2600", "1410,2600", "2600,3990")) {
-            val s = server(l = """[[1000,4500,"one looong three",[[1000,1400],[1400,4000,$k],[4000,4500]]]]""")
+            val s = whole(l = """[[1000,4500,"one looong three",[[1000,1400],[1400,4000,$k],[4000,4500]]]]""")
             assertEquals(k, .5f, WordLight(Words.times(s.lines, 0)!!, s.lines[0].ends, null, s.lines[0].steps).lit(1, 2700.0), 1e-4f)
         }
     }
@@ -95,13 +109,13 @@ class LyricsSiteTest {
     private fun asNaghm(s: LyricsEngine.SiteSong, source: String = Lyrics.SOURCE_CLOUD) = Lyrics.Result(true, s.lines, durationSec = 201, source = source)
 
     @Test fun theSitesTimesShowInPlaceOfOlderOnes() {
-        val s = server(at = 300)
-        val old = asNaghm(server(l = moved(700)))
+        val s = whole(at = 300)
+        val old = asNaghm(whole(l = moved(700)))
         val r = LyricsEngine.over(old, s, "vid-1")!!
         assertSame(s.lines, r.lines)
         assertEquals(listOf(Lyrics.SOURCE_CLOUD, 201, -700L, false), listOf(r.source, r.durationSec, r.site!!.later, r.site!!.asNaghms))
         // the very same ones: Naghm's number for the song is good for them
-        assertTrue(LyricsEngine.over(asNaghm(server(l = moved(-10))), s, "vid-1")!!.site!!.asNaghms)
+        assertTrue(LyricsEngine.over(asNaghm(whole(l = moved(-10))), s, "vid-1")!!.site!!.asNaghms)
         // before Naghm said its own there is nothing to compare them with
         assertNull(LyricsEngine.over(null, s, "vid-1")!!.site!!.later)
         // other words altogether
@@ -111,32 +125,32 @@ class LyricsSiteTest {
     }
 
     @Test fun anotherVideosTimesOnlyWhereNaghmHasThemToo() {
-        val s = server(vid = "vid-2", at = 300)
+        val s = whole(vid = "vid-2", at = 300)
         assertNull(LyricsEngine.over(null, s, "vid-1"))
         val same = naghm("LRCLIB", """{"time":1.0,"text":"one looong three"}""", """{"time":5.0,"text":"four five"}""")
         assertNotNull(LyricsEngine.over(same, s, "vid-1")!!.site)
-        val old = asNaghm(server(l = moved(700)))
+        val old = asNaghm(whole(l = moved(700)))
         assertNotNull(LyricsEngine.over(old, s, "vid-1")!!.site)
         // the same words, timed by somebody else on another recording
-        val apple = asNaghm(server(l = moved(700)), Lyrics.SOURCE_APPLE)
+        val apple = asNaghm(whole(l = moved(700)), Lyrics.SOURCE_APPLE)
         assertSame(apple, LyricsEngine.over(apple, s, "vid-1"))
     }
 
     @Test fun whatIsKeptGivesWayToWhatIsNewer() {
-        val kept = LyricsEngine.parseSite(published)!!
-        val withLetters = LyricsEngine.newer(server(), kept, true)!!
+        val kept = LyricsEngine.parseSite(before)!!
+        val withLetters = LyricsEngine.newer(whole(), kept)!!
         assertTrue(withLetters.site.letters && withLetters.site.moved == null)
-        assertNull(LyricsEngine.newer(server(), withLetters, true))
-        assertNull(LyricsEngine.newer(kept, withLetters, false))
-        val next = LyricsEngine.newer(server(at = 200, l = moved(400)), withLetters, true)!!
+        assertNull(LyricsEngine.newer(whole(), withLetters))
+        assertNull(LyricsEngine.newer(kept, withLetters))
+        val next = LyricsEngine.newer(whole(at = 200, l = moved(400)), withLetters)!!
         assertEquals(listOf(200L, 100L, 400L), listOf(next.site.at, next.site.from, next.site.moved))
-        // what is published may be behind; what the server says is what the site has now, older or not
-        assertNull(LyricsEngine.newer(kept, next, false))
-        assertEquals(-400L, LyricsEngine.newer(server(), next, true)!!.site.moved)
-        assertNotNull(LyricsEngine.newer(kept, null, false))
+        // GitHub may still hand out the one before
+        assertNull(LyricsEngine.newer(kept, next))
+        assertNull(LyricsEngine.newer(whole(), next))
+        assertNotNull(LyricsEngine.newer(kept, null))
         // kept by beta 18, without a date
         val undated = LyricsEngine.SiteSong("", kept.lines, 200, Lyrics.Site(0L))
-        assertEquals(400L, LyricsEngine.newer(server(at = 200, l = moved(400)), undated, false)!!.site.later)
+        assertEquals(400L, LyricsEngine.newer(whole(at = 200, l = moved(400)), undated)!!.site.later)
     }
 
     @Test fun aCorrectionGoesWithTheTimesItWasMadeOn() {
@@ -157,8 +171,8 @@ class LyricsSiteTest {
     }
 
     @Test fun aTranslationStaysUnderItsLine() {
-        val from = server().lines
-        val to = server(l = """[[200,900,"new",[[200,900]]],""" + lines.drop(1)).lines
+        val from = whole().lines
+        val to = whole(l = """[[200,900,"new",[[200,900]]],""" + lines.drop(1)).lines
         val tr = mapOf(0 to "A", 1 to "B")
         assertEquals(mapOf(1 to "A", 2 to "B"), LyricsEngine.under(tr, from, to))
         assertSame(tr, LyricsEngine.under(tr, from, from))
@@ -167,11 +181,11 @@ class LyricsSiteTest {
     }
 
     @Test fun theSameTimesAreTheSame() {
-        val a = server()
-        val b = LyricsEngine.parseSite(published)!!
-        assertTrue(Lyrics.sameTiming(a.lines, server(l = moved(5)).lines))
-        assertFalse(Lyrics.sameTiming(a.lines, server(l = moved(40)).lines))
-        assertTrue(Lyrics.sameLight(a.lines, server().lines))
+        val a = whole()
+        val b = LyricsEngine.parseSite(before)!!
+        assertTrue(Lyrics.sameTiming(a.lines, whole(l = moved(5)).lines))
+        assertFalse(Lyrics.sameTiming(a.lines, whole(l = moved(40)).lines))
+        assertTrue(Lyrics.sameLight(a.lines, whole().lines))
         assertFalse(Lyrics.sameLight(a.lines, b.lines)) // (the letters)
     }
 }

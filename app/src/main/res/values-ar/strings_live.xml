@@ -10,4 +10,16 @@
     <string name="live_off">مطفي</string>
     <string name="live_done">تم</string>
     <string name="live_sign">الاتصال المباشر شغّال</string>
+    <!-- كمبيوترك، ورا سطر الاتصال المباشر: عنوانه ومفتاحه -->
+    <string name="pc_address">العنوان</string>
+    <string name="pc_address_hint">https://pc.example.com</string>
+    <string name="pc_key">المفتاح</string>
+    <string name="pc_key_hint">المفتاح اللي يطلع لما يشتغل برنامجه</string>
+    <string name="pc_testing">جاري الاختبار…</string>
+    <string name="pc_ok">كمبيوترك يرد (⁨%1$s⁩)</string>
+    <string name="pc_wrong_key">كمبيوترك يرد، بس المفتاح غلط</string>
+    <string name="pc_not_it">فيه شي يرد على هالعنوان، بس مو برنامج كمبيوترك (⁨%1$s⁩)</string>
+    <string name="pc_unreachable">ما فيه رد. الكمبيوتر مفتوح وبرنامجه شغّال؟ والعنوان صحيح؟</string>
+    <string name="pc_cleartext">استخدم عنوان دومينك اللي يبدأ بـ ⁨https⁩: الجهاز ما يرسل ⁨http⁩ العادي لأجهزة ثانية</string>
+    <string name="pc_no_address">اكتب العنوان أول</string>
 </resources>

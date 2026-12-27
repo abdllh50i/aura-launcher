@@ -26,7 +26,6 @@ import android.speech.RecognitionService
 import android.speech.tts.TextToSpeech
 import android.view.WindowManager
 import com.abdllh.aura.BuildConfig
-import com.abdllh.aura.music.LyricsServer
 import com.abdllh.aura.music.PhoneLink
 import com.abdllh.aura.nav.CarLocation
 import com.abdllh.aura.nav.Places
@@ -390,7 +389,7 @@ internal object Collect {
     /** The switches and choices on this unit, by name: an allow list, so nothing new ever goes out unasked. */
     private val SETTINGS = listOf(
         "theme", "accent", "clock24", "dockLabels", "lang", "updateAuto", "updateBeta", "updateRepo", "hideStatusBar", "screenAnimations", "pressTick", "saherTone", "mapView",
-        "volumeHud", "musicKeysAura", "btCoverOnline", "lyricsWords", "replaceStockMusic", "btDelayMs", "lyricsListen", "callCard", "auraRing",
+        "volumeHud", "musicKeysAura", "btCoverOnline", "lyricsWords", "replaceStockMusic", "btDelayMs", "callCard", "auraRing",
         "hideAndroidNotices", "showPhoneMessages", "showMessageText", "builtInMaps", "navPackage", "offlineMapState", "offlineMapUpdated",
         "mapExtrasFetched", "markCameraButton", "wifiKeeper", "wifiOnStart", "zlinkGuard", "fullOffOnAccOff", "amriOn", "amriSens", "amriSpeak",
         "amriMic", "navVoice", "musicSource", "musicSourceOwn", "musicLyrics", "musicLyricsFull", "keyRouting", "tripRecOn", "handbrakeSeen", "handbrakeFake",
@@ -405,7 +404,7 @@ internal object Collect {
         o.put("systemLanguage", android.content.res.Resources.getSystem().configuration.locales[0].toLanguageTag())
         // that they are there, and no more
         o.put("homeSet", all.containsKey("placeHome")).put("workSet", all.containsKey("placeWork"))
-        o.put("lyricsServerSet", LyricsServer.base() != null).put("lyricsKeySet", LyricsServer.key.isNotBlank())
+        o.put("lyricsServerSet", OwnerPc.base() != null).put("lyricsKeySet", OwnerPc.key.isNotBlank())
         o.put("dockPins", (all["dockPins"] as? String)?.lineSequence()?.count { it.isNotBlank() } ?: 0)
         val g = JSONObject()
         for (k in listOf("window_animation_scale", "transition_animation_scale", "animator_duration_scale", "heads_up_notifications_enabled", "policy_control")) {
@@ -431,7 +430,6 @@ internal object Collect {
     private fun notes(c: Context): JSONObject {
         val cover = com.abdllh.aura.music.CoverSearch.note
         val extras = com.abdllh.aura.nav.MapExtras
-        val heard = com.abdllh.aura.music.LyricsSync.lastHeard()
         return JSONObject()
             .put("homeGuard", com.abdllh.aura.system.HomeGuard.note)
             .put("musicKey", com.abdllh.aura.system.MusicKeys.note)
@@ -454,7 +452,6 @@ internal object Collect {
             .put("packLast", com.abdllh.aura.nav.pack.PackManager.lastInstall().orEmpty())
             .put("mapExtras", "cameras ${extras.count(com.abdllh.aura.nav.MapExtras.Kind.CAMERA)}, bumps ${extras.count(com.abdllh.aura.nav.MapExtras.Kind.BUMP)}, " +
                 "signals ${extras.count(com.abdllh.aura.nav.MapExtras.Kind.SIGNAL)}, limits ${extras.speeds.size}, marked ${extras.mine.size}, published ${extras.updatedAt}")
-            .put("lyricsHeard", if (heard == null) "" else "${heard.db} dB, ${heard.words} words")
     }
 
     // ------------------------------------------------------------------------------------------ H: network and phone
