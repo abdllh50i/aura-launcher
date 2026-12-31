@@ -3869,7 +3869,7 @@ In plain terms: with a long intro about one word-timed song in ten was shown at 
 
 ## What the car says (2.0.0-beta.17: `system/CarLink.kt`, `system/CarWire.kt`)
 
-Doors, tyres, steering wheel, parking sensors, battery, fuel and the km to the service, as the car's CAN box says them. `CarLink` holds them for the screens (null: the car has not said, and for some of it may never say). `CarWire.kt` has the bytes and the rules as code without Android (`CarWireTest`, `CarStateTest`). All of it was read out of the firmware's CAN app (`com.nwd.can.setting` v.26, its parser `changan.raise`). **Nothing of it has been seen on his car yet**: the next Screen check tells what the car really sends (`j_car`, `carLink`).
+Doors, tyres, steering wheel, parking sensors, battery, fuel and the km to the service, as the car's CAN box says them. `CarLink` holds them for the screens (null: the car has not said, and for some of it may never say). `CarWire.kt` has the bytes and the rules as code without Android (`CarWireTest`, `CarStateTest`). All of it was read out of the firmware's CAN app (`com.nwd.can.setting` v.26, its parser `changan.raise`). Seen on his car since 2026-12-31: "The car speaks", near the end of this file. The Screen check has what a car sends (`j_car`, `carLink`).
 
 **Two ways in**, both through the CAN app:
 
@@ -3930,8 +3930,8 @@ The car's card (`CarCard.silent`) has no dashes at the wheels of a car that has 
 
 **Not known**
 
-* Whether this car's box sends these messages at all (see above), how often, and whether tyres have sensors.
-* Whether left is left, whether right is plus, and the scale of the angle.
+* Whether the tyres have sensors: no message of them so far.
+* Whether right is plus.
 * The unit of the pressure: the sum and the unit are the firmware's, a gauge has not been held to it.
 * What the CAN app's log costs on the unit.
 * The sensors' last levels may stand after they switch off, since the CAN app only tells changes. Show them only in reverse or at a walking pace.
@@ -4109,3 +4109,48 @@ His words on beta.19, which took the letters' times from the program on his PC: 
 **On the emulator**, with `site_standin.py`: words with and without the letters' times, found by video and by title, an answer that fails; the settings in both languages; the live link and his PC's page against a stand-in; the unit's own listening.
 
 **His site uploads the letters' times since 2026-12-27**, with his yes: `_lines` in its `cloud_sync.py`, his program on his PC, not in this repo. All 106 songs went up again the same day, and a song analysed from then on goes up with them. Read back from GitHub: 23,478 words as on the site, 3,533 with letters' times. The published beta.20 on the emulator takes them without an update, also for a song it had kept without them. A song that is no longer in the site's library keeps its old file without `lines`: the light runs evenly inside its words.
+
+## The car speaks (2026-12-31, over the live link)
+His car has its box since that evening: Raise RZ-ChAn09 with the cable KRS-CN-01. The choice "Raise · ChangAn · Eado DT 2018-Now(2Gen)" in the firmware is right (Eado is the first generation in its list, Eado DT the second); the CAN app tells the box so every 5 s, `2E EE 02 03 03 09`. The silence of beta.17's first report was a port with nothing at its other end.
+
+**Messages of the box that came** (`2E <kind> <length> <data> <check>`)
+
+| Message | What it is |
+|---|---|
+| `3A`, first byte | 20 the driver's door, 10 the front passenger's, 08 and 04 the ones behind them, 02 the boot. All five opened and shut on the 3D car, with the words. 01 (bonnet) and 40 (sunroof) have not come yet |
+| `20`: key, 1 or 0 | the wheel's buttons, pressed and let go: 1 louder, 2 quieter, 3 previous, 4 next, 5 mute, 6 source, 7 answer, 8 hang up. The firmware acts on them itself |
+| `29`, and `7D 03 08 lo hi` | the steering wheel, also with the car standing: tenths of a degree, and whole degrees with the sign the other way round |
+| `7D 02 01 xx` | 10 the left indicator and 08 the right one, on and off as they blink; both together, the hazard lights. C0 while the car's lights were on: which of the two is which lamp is not known |
+| `30 01`: 80 or 00 | a camera for the right side is asked for: with the right indicator |
+| `7D 05 03 lo hi` and four bytes more | the car's own speed in hundredths of a km/h, several times a second (seen up to 56 km/h; not held against the dashboard). The unit's GPS has a new one every 2 s |
+| `52 02 53 01`, `FF` | at its start; its answer to an order, or its name and version |
+
+**Not one so far** of tyres (38, 39), battery and fuel (54), sensors (22 to 27), air (21), and of belts, handbrake and gear (`7D 06`). Windows say nothing when they move, and the firmware's own order to lower the driver's (`com.nwd.ACTION_CAN_DOOR_WINDOW`) was taken by the box and moved nothing.
+
+**The unit's own controller** is in the log too, tag `nwdapp_KernelService`, `F0 …`: `F0 04 00 05 01`, 01 or 00: reverse (with `mcu_backcar_state`); `F0 05 00 0F 01 …`: a sound of Android's began or ended (`arm_sound`); `F0 11 00 FF 01 …`: its state, every 3 s.
+
+**The reverse camera.** The decoder (NVP6158) has four inputs, each with a format of its own (`android.os.Hardware.getChannelModeFmt(0..3)`): VIN1_AUX, VIN2_TV, VIN3_REAR, VIN4_FRONT. The reverse screen shows VIN3. Formats: 0 automatic, 1 AHD 720p 25, 2 TVI 720p 25, 3 CVBS NTSC, 4 CVBS PAL, 5 AHD 1080p 25, 6 TVI 720p 30, 7 AHD 720p 30, 8 AHD 1080p 30. The car's own camera is CVBS NTSC: 480 lines, and no setting makes more of them. It is chosen in the factory settings, Backcar Setting, VIN3_REAR; Save restarts the unit. `Settings.System backcar_fmt_mode` is not what the camera goes by.
+
+## The phone's sound comes by itself (2.0.0-beta.21: `music/BtSound.kt`, `music/BtMusic.kt`)
+His words: "جربت اشغل مقطع بالبلوتوث وماطلع صوت من سماعات السياره".
+
+**What it was**, read out of the module's service (`com.bt.bc03`) and then seen on the car. The service is muted whenever the unit comes on (`AT#VA`), and the daemon throws away what the phone sends (`sbc_process_decode mute(1)`). It is muted again, and the phone told to pause, whenever an app of the unit begins to sound (`NwdAudioService` sees the track, `com.nwd.kernel` sends `com.bt.ACTION_A2DP_MUTE`), and for the radio (`ACTION_CHANGE_SOURCE`). Nothing ever opened it again but the stock Bluetooth music screen and AMRI Music (`BtMusic.activate`). So a clip on the phone was silent until he had been there.
+
+**Open or shut** is bit 4 of `Settings.System nwd_arm_volume_type`. Code 39 with 0, or the broadcast `com.bt.ACTION_A2DP_UNMUTE`, opens it: `AT#VB`, the bit, and the service takes the audio focus for good, so what plays on the unit stops. That is all it takes: no source has to be changed.
+
+**When AMRI opens it** (`BtSound`: no Android in it, `BtSoundTest`)
+
+* Bluetooth is the source he chose: ahead, once nothing here has sounded for 3 s. A clip on the phone that has no player tells nobody that it plays, so it has to find the sound open.
+* Another source is: when the phone begins to play (`ACTION_BT_MUSIC_PLAY`, Naghm) and nothing here does. Not ahead, for while it is open the wheel's keys are the phone's.
+* Never over what plays here, in a call, with the radio or CarPlay on. Not for 15 s after AMRI gave the speakers to another app. Not ahead while the app that sounded last is still on the screen: a video that loads is as still as one that is over, and would stop for good. Four times a minute at most, then whoever shuts it is left alone.
+* It only opens. The phone is not told to play, and no source is taken.
+
+**Who sounds here.** Some apps have no media session (a video app on his unit has none), and Android's own list of players has the module's silent track as playing. What is right is the firmware's own watch: `Settings.System arm_sound` is 1 from an app's first tone until 4 to 8 s after its last, and the property `sys.nwd.cur.music.stream.proc` is that app's process. AMRI's ticks set both as well and do not count.
+
+**"Bluetooth" tapped in the list of sources** while it is the source already asks for the sound once more (`MusicPanel.selectSource`).
+
+**In the Screen check:** `btSound`, beside `namedKeys`: open or shut, how often AMRI opened it and why.
+
+**On the emulator**, with a stand-in for the service (a small APK of the same package that answers codes 23, 24, 36, 39 and mutes itself as the real one does; it is not in this repo): the unit comes on and the phone after it; an app without a session sounds, loads for 9 s, goes on and is left; AMRI starts while it sounds; the radio, whose source is told .6 s after the mute; a call, an internet call; another source chosen.
+
+**On his car**, before this version: muted after the start with the phone connected and sending; the broadcast alone opened it; a video app shut it 12 s later. **Not known:** this version itself there.

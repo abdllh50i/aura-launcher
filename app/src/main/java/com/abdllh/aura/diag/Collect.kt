@@ -768,6 +768,7 @@ internal object Collect {
             named.put(k, Settings.System.getString(c.contentResolver, k) ?: JSONObject.NULL)
         }
         o.put("namedKeys", named)
+        o.put("btSound", com.abdllh.aura.music.BtMusic.soundReport())
         // the heat protection's caps and thresholds (system_server's and the setting service's), and the audio's
         val props = JSONObject()
         for (k in listOf("persist.sys.tempcontrol.enable", "persist.warntemp.threshold", "persist.warntemp.check.total", "persist.warntemp.asp.volume",

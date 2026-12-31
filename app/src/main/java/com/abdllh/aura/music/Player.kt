@@ -50,6 +50,8 @@ object Player {
     private var pausedByFocus = false
     private var pausedByCall = false
     private var owner = false        // we hold the music source / key routing
+    /** The speakers and the wheel's keys are this player's, if only for a song that is paused. */
+    val holds: Boolean get() = owner
     private var failures = 0         // tracks in a row that could not be played
     private var retry: Runnable? = null
     private var ticks = 0
@@ -319,6 +321,7 @@ object Player {
             .setOnAudioFocusChangeListener(focusListener, main)
             .build().also { focus = it }
         if (am.requestAudioFocus(req) == AudioManager.AUDIOFOCUS_REQUEST_FAILED) return false
+        BtMusic.gaveSpeakers()
         if (Device.isNwd) {
             try {
                 val src = Settings.System.getInt(c.contentResolver, "mcu_current_source", 0)

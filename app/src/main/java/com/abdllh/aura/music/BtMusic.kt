@@ -26,7 +26,8 @@ import java.util.concurrent.CopyOnWriteArrayList
  *  - track:   broadcast com.bt.ACTION_AVRCP_MUSIC_ID3 (extra_avrcp_id3_title / _artist); query with code 60
  *  - state:   com.bt.ACTION_BT_MUSIC_PLAY / _PAUSE, Settings.System key_bt_a2dp_state (0 off .. 2 connected, 3 streaming)
  *  - control: playControl(int) code 23: 0 toggle, 1 pause, 2 next, 3 previous, 4 play
- *  - audio:   the service starts muted; setBtMusicMute(false) (code 39) after taking the source (app id 15) unmutes it
+ *  - audio:   the service is muted whenever the unit comes on, and again when any app of it begins to sound; setBtMusicMute(false) (code 39) unmutes it, and then bit 4 of Settings.System
+ *             nwd_arm_volume_type stands. Asked for by the owner ([activate], which takes the source too, app id 15), or let out by itself when it may be ([BtSound])
  *  - progress: BTPIMCallback.onGetA2dpProgress(totalSec, posSec) (code 4), from the module's "MQ" report
  * No album art, album name or seeking is available from this module: the cover is looked up online ([CoverSearch]).
  *
@@ -51,6 +52,19 @@ object BtMusic {
     private const val TX_SET_MUTE = 39
     private const val TX_QUERY_ID3 = 60
     private const val BT_MUSIC_APP_ID = 15
+    /** The bits of the firmware's that say what sounds; [ARM_BT]: the phone's music, let out by the module's service. */
+    private const val ARM_VOLUME = "nwd_arm_volume_type"
+    private const val ARM_BT = 4
+    private const val SOURCE = "mcu_current_source"
+    private const val CALL = "key_bt_state" // 0 off, 1 no phone, 2 a phone, more: a call
+    private const val ACTION_NET_CALL = "com.nwd.action.VOIP_CALL_STATE" // (state 1: a call of an app of the unit's; the module mutes itself for it)
+    /** The firmware's own watch over Android's music stream: 1 from an app's first tone until some seconds after its last one; and whose tone it was, by its process. */
+    private const val ARM_SOUND = "arm_sound"
+    private const val SOUNDS_BY = "sys.nwd.cur.music.stream.proc"
+    /** A thing that changes is looked at when what came with it has come too... */
+    private const val SOUND_SETTLE_MS = 300L
+    /** ...and an opened sound once more: did it open? */
+    private const val SOUND_CHECK_MS = 2_000L
     /** Where a song that just started is when its title arrives (the module asks the phone for it after the change). */
     private const val START_MS = 250L
     private const val REPEAT_SLACK_MS = 3000L
@@ -145,6 +159,7 @@ object BtMusic {
             val now = SystemClock.elapsedRealtime()
             if (p) baseAt = now else basePosMs += now - baseAt
             running = p
+            if (p) { sound.began(now); soundSoon() }
         }
         playing = p
     }
@@ -199,6 +214,7 @@ object BtMusic {
             addAction("com.bt.ACTION_AVRCP_RELEASE")
             addAction("com.bt.ACTION_BT_CONNECTION_CHANGE")
             addAction("com.nwd.action.ACTION_KEY_VALUE")
+            addAction(ACTION_NET_CALL)
             if (BuildConfig.DEBUG) addAction(ACTION_DEBUG_PROGRESS)
         }
         try { c.registerReceiver(receiver, f) } catch (t: Throwable) { Log.w(TAG, "receiver: $t") }
@@ -207,8 +223,15 @@ object BtMusic {
             c.contentResolver.registerContentObserver(Settings.System.getUriFor("key_bt_a2dp_state"), false, object : ContentObserver(main) {
                 override fun onChange(selfChange: Boolean) = readState()
             })
+            val o = object : ContentObserver(main) { override fun onChange(selfChange: Boolean) = soundSoon() }
+            for (k in listOf(ARM_VOLUME, ARM_SOUND, SOURCE, CALL)) c.contentResolver.registerContentObserver(Settings.System.getUriFor(k), false, o)
         } catch (_: Throwable) {
         }
+        com.abdllh.aura.media.MediaMonitor.observe {
+            val s = (if (somethingPlays()) 1 else 0) + (if (held()) 2 else 0)
+            if (s != soundHere) { soundHere = s; soundSoon() }
+        }
+        com.abdllh.aura.system.Front.addListener { soundSoon() }
         readState()
         bind()
     }
@@ -251,10 +274,11 @@ object BtMusic {
                         if ((k == 6 || k == 17) && sourceActive && connected) armPrevCheck()
                         return
                     }
+                    ACTION_NET_CALL -> { netCall = i.getIntExtra("state", 0) == 1; soundSoon() }
                     "com.bt.ACTION_BT_MUSIC_PLAY" -> setPlaying(true)
                     "com.bt.ACTION_BT_MUSIC_PAUSE" -> setPlaying(false)
                     "com.bt.ACTION_A2DP_RELEASE" -> { connected = false; setPlaying(false); forgetClock() }
-                    "com.bt.ACTION_A2DP_ESTABLISHED" -> { if (!connected) forgetClock(); connected = true }
+                    "com.bt.ACTION_A2DP_ESTABLISHED" -> { if (!connected) forgetClock(); connected = true; sound.fresh(); soundSoon() }
                     "com.bt.ACTION_BT_CONNECTION_CHANGE" -> {
                         if (i.getIntExtra("extra_bt_connection_event", 0) == 1) phone = i.getStringExtra("extra_bt_device_name").orEmpty()
                         else { connected = false; setPlaying(false); forgetClock(); title = ""; artist = ""; findArt() }
@@ -311,6 +335,7 @@ object BtMusic {
         connected = st >= 2
         if (st == 3) setPlaying(true) else if (st < 2) setPlaying(false)
         phone = try { Settings.System.getString(cr, "bt_phone_name") } catch (_: Throwable) { null } ?: phone
+        soundSoon()
         changed()
     }
 
@@ -367,6 +392,8 @@ object BtMusic {
     fun activate() {
         val c = app ?: return
         sourceActive = true
+        sound.fresh()
+        netCall = false
         try {
             c.sendBroadcast(Intent("com.nwd.action.ACTION_APP_IN_OUT").putExtra("extra_app_id", BT_MUSIC_APP_ID)
                 .putExtra("extra_app_operation", 1).putExtra("extra_app_event", 0))
@@ -378,15 +405,77 @@ object BtMusic {
         transact(TX_SET_MUTE) { it.writeInt(0) }
         transact(TX_QUERY_ID3) { }
         if (connected && !playing) control(PLAY)
+        soundSoon(SOUND_CHECK_MS)
     }
 
     /** Leaves the Bluetooth source (local music takes over): pause the phone and mute the module. */
     fun deactivate() {
         sourceActive = false
+        gaveSpeakers()
         if (!available) return
         if (playing) control(PAUSE)
         transact(TX_SET_MUTE) { it.writeInt(1) }
     }
+
+    // ------------------------------------------------------------------------------------------ let out by itself
+    private val sound = BtSound()
+    /** What there was on this side: something plays (1), somebody holds the speakers (2). */
+    private var soundHere = 0
+    private var netCall = false
+    private var soundDue = 0L
+    private val soundLook = Runnable { soundDue = 0L; lookAtSound() }
+
+    /** AMRI gives the speakers to something else (its own player, YouTube's app). */
+    fun gaveSpeakers() = sound.gave(SystemClock.elapsedRealtime())
+
+    /** An app of the unit's sounds that may have no media session to say so (not every video app has one). Kept until the firmware says all is still: a tick of AMRI's own puts AMRI's name there meanwhile. */
+    private var appSounds = false
+    /** That app, also when it is still again. */
+    private var soundedBy = ""
+
+    private fun somethingPlays(): Boolean {
+        if (setting(ARM_SOUND) == 1) {
+            val by = com.abdllh.aura.system.SystemProps.get(SOUNDS_BY).substringBefore(':')
+            if (by != PKG && by != app?.packageName) { appSounds = true; soundedBy = by }
+        } else appSounds = false
+        return appSounds || Player.playing || com.abdllh.aura.media.MediaMonitor.othersPlay || com.abdllh.aura.system.ZLinkGuard.inSession
+    }
+
+    private fun held() = Player.holds || (soundedBy.isNotEmpty() && soundedBy == com.abdllh.aura.system.Front.pkg)
+
+    private fun soundSoon(ms: Long = SOUND_SETTLE_MS) {
+        if (!available) return
+        val at = SystemClock.uptimeMillis() + ms
+        if (soundDue != 0L && soundDue <= at) return
+        main.removeCallbacks(soundLook)
+        soundDue = at
+        main.postDelayed(soundLook, ms)
+    }
+
+    private fun setting(key: String): Int = try { app?.let { Settings.System.getInt(it.contentResolver, key, 0) } ?: 0 } catch (_: Throwable) { 0 }
+    private val soundOpen get() = setting(ARM_VOLUME) and ARM_BT != 0
+    private val chosen get() = com.abdllh.aura.util.Prefs.raw.getString("musicSource", "local") == "bt"
+
+    private fun lookAtSound() {
+        // (the firmware's own screens are on: then this is the firmware's to say)
+        if (service == null || com.abdllh.aura.system.SystemProps.get(com.abdllh.aura.system.Device.DISABLED_PROP) == "1") return
+        val now = BtSound.Now(connected, soundOpen, chosen, playing, somethingPlays(), held(), setting(SOURCE), setting(CALL) > 2 || netCall)
+        when (val ms = sound.look(now, SystemClock.elapsedRealtime())) {
+            BtSound.OPEN -> {
+                Log.i(TAG, "the phone's sound is let out (${sound.why})")
+                sourceActive = true
+                transact(TX_SET_MUTE) { it.writeInt(0) }
+                transact(TX_QUERY_ID3) { }
+                soundSoon(SOUND_CHECK_MS)
+            }
+            BtSound.NOTHING -> { }
+            else -> soundSoon(ms)
+        }
+    }
+
+    /** For the Screen check: is it open, and what [BtSound] did about it. */
+    fun soundReport(): org.json.JSONObject = org.json.JSONObject().put("open", soundOpen).put("chosen", chosen).put("connected", connected).put("playing", playing)
+        .put("source", setting(SOURCE)).put("somethingPlays", soundHere).put("letOut", sound.times).put("why", sound.why)
 
     // ------------------------------------------------------------------------------------------ the sound's delay
     /**
@@ -568,6 +657,7 @@ object BtMusic {
             if (a2dp != null) connected = a2dp
             query(TX_IS_PLAYING)?.let { setPlaying(it) }
             transact(TX_QUERY_ID3) { }
+            soundSoon()
             changed()
         }
         override fun onServiceDisconnected(name: ComponentName?) { service = null }

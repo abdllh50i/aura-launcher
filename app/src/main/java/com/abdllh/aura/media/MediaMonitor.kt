@@ -199,6 +199,14 @@ object MediaMonitor {
     private var others: List<MediaController> = emptyList()
     private var requery: () -> Unit = {}
 
+    /** Another app of the unit's plays, or is about to: its own session says so (not one of the firmware's Bluetooth apps', which would only repeat the phone). */
+    val othersPlay: Boolean get() = others.any {
+        it.packageName != com.abdllh.aura.music.BtMusic.PKG && it.packageName != com.abdllh.aura.home.Known.BT_MUSIC && when (state(it)?.state) {
+            PlaybackState.STATE_PLAYING, PlaybackState.STATE_BUFFERING, PlaybackState.STATE_CONNECTING -> true
+            else -> false
+        }
+    }
+
     /** What one app plays, as its own session tells it. */
     class AppSession(val pkg: String, val title: String, val artist: String, val album: String, val art: Bitmap?,
                      val playing: Boolean, val durationMs: Long)

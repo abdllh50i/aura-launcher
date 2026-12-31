@@ -1911,7 +1911,11 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
     }
 
     private fun selectSource(to: Src) {
-        if (to == src) return
+        if (to == src) {
+            // (Bluetooth again: the phone is not heard, or it only stands here because the phone plays. His word all the same)
+            if (to == Src.BT) { Prefs.raw.edit().putString("musicSource", to.pref).apply(); BtMusic.activate() }
+            return
+        }
         val was = src
         src = to
         val e = Prefs.raw.edit().putString("musicSource", to.pref)
