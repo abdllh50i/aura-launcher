@@ -37,6 +37,8 @@
     <string name="car_service">Service in</string>
     <string name="car_km">km</string>
     <string name="car_volts">V</string>
+    <string name="car_odometer">Odometer</string>
+    <string name="car_esc_off">Stability control is off</string>
     <string name="car_today">Today</string>
     <string name="car_today_time">Driving</string>
     <string name="car_minutes">min</string>

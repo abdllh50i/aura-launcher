@@ -46,12 +46,13 @@ internal class CarCard(ctx: Context, private val say: (Int) -> Unit, onClose: ()
     private val battery = Stat(ctx, R.string.car_battery)
     private val fuel = Stat(ctx, R.string.car_fuel)
     private val service = Stat(ctx, R.string.car_service)
+    private val odometer = Stat(ctx, R.string.car_odometer)
     private val today = Stat(ctx, R.string.car_today)
     private val hours = Stat(ctx, R.string.car_today_time)
     private val note: AText = ctx.label(Type.rowHint, { Palette.ink2 }, lines = 2, gravity = Gravity.CENTER_HORIZONTAL or Gravity.TOP)
     private var weight = 0
     private var bare = false
-    /** The car has not sent anything since AMRI came up: no dashes stand for it, as if it had. */
+    /** The car has not sent anything since AMRI came up. */
     private var silent = false
     private var little = false // (the fuel, as the chip under the date says it)
     private var shown = List(4) { CarNews.Wheel.NONE }
@@ -74,7 +75,7 @@ internal class CarCard(ctx: Context, private val say: (Int) -> Unit, onClose: ()
                 setOnTouchListener { _, e -> g.onTouch(e); false }
                 setOnClickListener {
                     Tones.tick(context)
-                    if (CarLink.tyres == null) say(if (silent) R.string.car_nothing_yet else R.string.car_no_tyres) // (the dashes, asked why, or where they are)
+                    if (CarLink.tyres == null) say(if (silent) R.string.car_nothing_yet else R.string.car_no_tyres)
                     else {
                         Prefs.tyreBar = !Prefs.tyreBar
                         tyres()
@@ -89,7 +90,7 @@ internal class CarCard(ctx: Context, private val say: (Int) -> Unit, onClose: ()
             setOnClickListener { onClose() }
         }, at(if (ar) 2 else W - 66, 2, 64, 64))
         card.addView(line, at(20, ROW_Y - 9, W - 40, 1))
-        for (s in listOf(battery, fuel, service, today, hours)) row.addView(s, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
+        for (s in listOf(battery, fuel, service, odometer, today, hours)) row.addView(s, LinearLayout.LayoutParams(0, LayoutParams.MATCH_PARENT, 1f))
         card.addView(row, at(10, ROW_Y, W - 20, 66))
         card.addView(note, at(28, ROW_Y + 2, W - 56, 60))
         fuel.isClickable = true
@@ -106,6 +107,9 @@ internal class CarCard(ctx: Context, private val say: (Int) -> Unit, onClose: ()
         if (took && e.actionMasked == MotionEvent.ACTION_DOWN) onTouched?.invoke()
         return took
     }
+
+    /** The indicators, as they blink. */
+    fun blink(bits: Int) = picture.setBlink(bits)
 
     /** As the car says it now. */
     fun sync(animate: Boolean) {
@@ -126,6 +130,7 @@ internal class CarCard(ctx: Context, private val say: (Int) -> Unit, onClose: ()
             open != null -> open
             worst != null -> CarNews.wheel(context, worst, shown[worst])
             little -> context.getString(R.string.car_fuel_little)
+            CarLink.esc == false -> context.getString(R.string.car_esc_off)
             km != null && km <= SERVICE_NEAR -> context.getString(R.string.car_service_near)
             bits != null && CarLink.tyres != null -> context.getString(R.string.car_all_fine)
             bits != null -> context.getString(R.string.car_all_shut)
@@ -136,13 +141,15 @@ internal class CarCard(ctx: Context, private val say: (Int) -> Unit, onClose: ()
         battery.show(volts?.let { "%.1f".format(java.util.Locale.ENGLISH, it) }, R.string.car_volts, false)
         fuel.show(left?.let { "$it" }, 0, little || left != null && left <= CarNews.FUEL_LOW)
         service.show(km?.let { "%,d".format(java.util.Locale.ENGLISH, it) }, R.string.car_km, km != null && km <= SERVICE_NEAR)
+        val odo = CarLink.odoKm
+        odometer.show(odo?.takeIf { listOf(volts, left, km).count { it != null } < 3 }?.let { "%,d".format(java.util.Locale.ENGLISH, it) }, R.string.car_km, false)
         val day = CarDay.now()
-        val room = 3 - listOf(volts, left, km).count { it != null }
+        val room = 3 - listOf(volts, left, km, odo).count { it != null }
         today.show(day?.takeIf { room > 0 }?.let { DayDrive.km(it.km) }, R.string.car_km, false)
         val m = maxOf(1, day?.minutes ?: 0) // (three hundred metres are not no time at all)
         hours.show(if (day == null || room < 2) null else if (m < 60) "$m" else DayDrive.hours(m), if (m < 60) R.string.car_minutes else R.string.car_hours, false)
         silent = bits == null && CarLink.tyres == null && volts == null && left == null && km == null
-        val any = volts != null || left != null || km != null || day != null
+        val any = volts != null || left != null || km != null || odo != null || day != null
         row.visibility = if (any) VISIBLE else INVISIBLE
         line.visibility = row.visibility
         note.visibility = if (!any && CarLink.tyres == null) VISIBLE else INVISIBLE
@@ -159,8 +166,8 @@ internal class CarCard(ctx: Context, private val say: (Int) -> Unit, onClose: ()
         val inBar = Prefs.tyreBar
         val unit = context.getString(if (inBar) R.string.car_unit_bar else R.string.car_unit_psi)
         for (i in 0..3) {
-            // (a car that has said nothing at all: only the car; the line under it says why, or a tap where the wheels are. One that only never spoke of its tyres has a dash at each)
-            for (v in arrayOf<View>(bars[i], warmth[i])) v.visibility = if (bare || silent) INVISIBLE else VISIBLE
+            // (a car that never spoke of its tyres: only the car, and a tap where its wheels are says so. One wheel it does not know of has a dash)
+            for (v in arrayOf<View>(bars[i], warmth[i])) v.visibility = if (t == null) INVISIBLE else VISIBLE
             taps[i].visibility = if (bare) INVISIBLE else VISIBLE
             val b = t?.getOrNull(i)?.bar
             val c = t?.getOrNull(i)?.celsius

@@ -13,6 +13,7 @@ import com.abdllh.aura.R
 import com.abdllh.aura.home.Screens
 import com.abdllh.aura.media.MediaMonitor
 import com.abdllh.aura.music.Backdrop
+import com.abdllh.aura.system.CarAir
 import com.abdllh.aura.ui.AText
 import com.abdllh.aura.ui.Asked
 import com.abdllh.aura.ui.Capsule
@@ -35,12 +36,13 @@ import com.abdllh.aura.ui.label
 import com.abdllh.aura.ui.look
 
 /**
- * The one bottom row, y 492..600 in its parent, the same on every screen: two capsules of glass and six colour tiles, nearest the driver first ([Asked.ORDER_NEAREST]), their cells filling the capsule
+ * The one bottom row, y 492..600 in its parent, the same on every screen: two capsules of glass and six colour tiles, seven with the climate's, nearest the driver first ([Asked.ORDER_NEAREST]), their cells filling the capsule
  * ([ChromeRules.tileX]). Bitmaps only, which [Look][com.abdllh.aura.ui.Look] swaps for the other theme's. Only the [Lens] on the tile of the screen he is on moves when the screen changes ([mark]).
  * The volume and the mic lie over the left capsule ([VolumeCluster], [VoiceButton]). Its own group has no layer, and a touch on its blank parts under y 516 stops here: it is not meant for the map under it.
  */
 internal class Row(ctx: Context, open: (String) -> Unit) : FrameLayout(ctx) {
-    private val tiles = Asked.ORDER_NEAREST.map { panel -> Tile(ctx, panel).apply { setOnClickListener { open(panel) } } }
+    private val names = Asked.ORDER_NEAREST.filter { it != ChromeRules.CLIMATE || CarAir.here(ctx) }
+    private val tiles = names.map { panel -> Tile(ctx, panel, ChromeRules.tileW(names.size)).apply { setOnClickListener { open(panel) } } }
 
     /** Whether a tap on the tile of the screen he is on has something to do there now. */
     var again: (String) -> Boolean = { false }
@@ -53,15 +55,15 @@ internal class Row(ctx: Context, open: (String) -> Unit) : FrameLayout(ctx) {
     init {
         addView(Capsule(ctx, "cap-left", CAP_ROOM), at(16 - CAP_ROOM, 0, 264 + 2 * CAP_ROOM, 128))
         addView(Capsule(ctx, "cap-dock", CAP_ROOM), at(292 - CAP_ROOM, 0, 716 + 2 * CAP_ROOM, 128))
-        addView(lens, at(0, SOLID + Lens.CY - Lens.ART_H / 2, Lens.ART_W, Lens.ART_H))
-        for ((i, t) in tiles.withIndex()) addView(t, at(ChromeRules.tileX(i) - Tile.W / 2, SOLID, Tile.W, 84))
+        addView(lens, at(0, SOLID + Lens.CY - Lens.ART_H / 2, lens.artW, Lens.ART_H))
+        for ((i, t) in tiles.withIndex()) addView(t, at(ChromeRules.tileX(i, tiles.size) - t.hit / 2, SOLID, t.hit, 84))
     }
 
     /** The screen he is on: its tile is marked, and a press on it does nothing but what [again] says. A panel with no tile: none. */
     fun mark(panel: String, animate: Boolean) {
         for (t in tiles) t.current = t.panel == panel
         val i = tiles.indexOfFirst { it.panel == panel }
-        lens.goTo(if (i < 0) null else ChromeRules.tileX(i).toFloat(), animate)
+        lens.goTo(if (i < 0) null else ChromeRules.tileX(i, tiles.size).toFloat(), animate)
     }
 
     override fun hasOverlappingRendering() = false
@@ -77,14 +79,15 @@ internal class Row(ctx: Context, open: (String) -> Unit) : FrameLayout(ctx) {
 }
 
 /**
- * A tile of the row: 60 x 60, its bitmap and white glyph, in a hit as wide as its cell with the row's centre at its own centre line. One view with no children, drawn in one go, so its alpha needs no layer.
+ * A tile of the row: 60 x 60, its bitmap and white glyph, in a [hit] as wide as its cell with the row's centre at its own centre line. One view with no children, drawn in one go, so its alpha needs no layer.
  * [current]: the screen he is on is this one's, and a touch does nothing.
  */
-internal class Tile(ctx: Context, val panel: String) : View(ctx), Recolours {
+internal class Tile(ctx: Context, val panel: String, val hit: Int) : View(ctx), Recolours {
     private val art: Bitmap? = Surfaces.res(ctx, when (panel) {
         Screens.HOME -> R.drawable.tile_home
         Screens.MAPS -> R.drawable.tile_map
         Screens.MUSIC -> R.drawable.tile_music
+        ChromeRules.CLIMATE -> R.drawable.tile_climate
         Screens.PHONE -> R.drawable.tile_phone
         Screens.APPS -> R.drawable.tile_apps
         else -> R.drawable.tile_settings
@@ -117,7 +120,7 @@ internal class Tile(ctx: Context, val panel: String) : View(ctx), Recolours {
     init {
         isClickable = true
         contentDescription = ctx.getString(ChromeWords.nameOf(panel))
-        pivotX = W / 2f
+        pivotX = hit / 2f
         pivotY = CY
     }
 
@@ -126,8 +129,8 @@ internal class Tile(ctx: Context, val panel: String) : View(ctx), Recolours {
     override fun hasOverlappingRendering() = false
 
     override fun onDraw(c: Canvas) {
-        if (swell != 1f) c.scale(swell, swell, W / 2f, CY)
-        art?.let { c.drawBitmap(it, (W - ART) / 2f, 10f, paint) }
+        if (swell != 1f) c.scale(swell, swell, hit / 2f, CY)
+        art?.let { c.drawBitmap(it, (hit - ART) / 2f, 10f, paint) }
     }
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
@@ -145,9 +148,7 @@ internal class Tile(ctx: Context, val panel: String) : View(ctx), Recolours {
         super.onDetachedFromWindow()
     }
 
-    companion object {
-        /** The hit: its cell, with what rounding leaves over. */
-        const val W = 120
+    private companion object {
         private const val ART = 60
         /** The row's centre line, y 556, in a view from y 516. */
         private const val CY = 40f
@@ -161,6 +162,11 @@ internal class Tile(ctx: Context, val panel: String) : View(ctx), Recolours {
 internal class Lens(ctx: Context, private val tiles: List<Tile>) : ImageView(ctx), Recolours {
     private val left = Spring(0f, BACK, 1f, .05f) { step() }
     private val right = Spring(0f, BACK, 1f, .05f) { step() }
+    /** Seven tiles stand closer: a lens as wide as for six would lie under the next one. */
+    private val narrow = tiles.size > 6
+    private val w = if (narrow) 88f else 104f
+    /** Its bitmap, with room for its shadow: tools/glass/glass.py. */
+    val artW = if (narrow) 108 else 124
 
     init {
         scaleType = ScaleType.FIT_XY
@@ -173,8 +179,8 @@ internal class Lens(ctx: Context, private val tiles: List<Tile>) : ImageView(ctx
         val was = isShown
         visibility = if (x == null) INVISIBLE else VISIBLE
         if (x == null) return
-        val l = x - W / 2
-        val r = x + W / 2
+        val l = x - w / 2
+        val r = x + w / 2
         if (!was || !animate) { left.snapTo(l); right.snapTo(r); return }
         val on = l > left.value
         left.stiffness = if (on) BACK else FRONT
@@ -186,20 +192,20 @@ internal class Lens(ctx: Context, private val tiles: List<Tile>) : ImageView(ctx
     private fun step() {
         val l = left.value
         val r = right.value
-        val long = ((r - l) / W).coerceAtLeast(.5f)
-        translationX = (l + r) / 2f - ART_W / 2f
+        val long = ((r - l) / w).coerceAtLeast(.5f)
+        translationX = (l + r) / 2f - artW / 2f
         scaleX = long
         scaleY = 1f / (1f + THINS * (long - 1f).coerceAtLeast(0f))
         // (by its speed, so nothing jumps when it sets off, and nothing is left when it has come)
         val go = (kotlin.math.abs(left.velocity + right.velocity) / 2f / FAST).coerceIn(0f, 1f)
         for ((i, t) in tiles.withIndex()) {
-            val x = ChromeRules.tileX(i)
+            val x = ChromeRules.tileX(i, tiles.size)
             val over = ((minOf(r, x + TILE / 2f) - maxOf(l, x - TILE / 2f)) / TILE).coerceIn(0f, 1f)
             t.swell = if (go < .01f) 1f else 1f + GROWS * go * over
         }
     }
 
-    override fun onLook() = setImageBitmap(Surfaces.themed(context, "lens"))
+    override fun onLook() = setImageBitmap(Surfaces.themed(context, if (narrow) "lens7" else "lens"))
 
     override fun hasOverlappingRendering() = false
 
@@ -212,9 +218,6 @@ internal class Lens(ctx: Context, private val tiles: List<Tile>) : ImageView(ctx
     companion object {
         /** The row's centre line, from its solid part. */
         const val CY = 40
-        private const val W = 104f
-        /** Its bitmap, with room for its shadow: tools/glass/glass.py. */
-        const val ART_W = 124
         const val ART_H = 84
         private const val TILE = 60f
         private const val FRONT = 760f

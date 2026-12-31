@@ -140,6 +140,13 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
     private val navListener: () -> Unit = { navChanged() }
     private val driveListener: () -> Unit = { syncFace(canMove()) }
     private val carListener: () -> Unit = { syncCar(canMove()) }
+    private val blinker: () -> Unit = { blink(CarLamps.blink) }
+
+    /** The indicators' lamps, on the car and on its card. */
+    private fun blink(bits: Int) {
+        stage.setBlink(bits)
+        if (bits == 0 || carOpen) carCard.blink(bits)
+    }
     private var tripNow = false
 
     override val root: View get() = room
@@ -247,6 +254,7 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
         clock.makeWay(false)
         CarLink.addListener(carListener)
         CarLamps.addListener(carListener)
+        CarLamps.addBlinker(blinker)
         CarDay.onChange = { if (carOpen) carCard.sync(false) }
         syncCar(false)
         if (carWanted) { carWanted = false; openCar(true, animate = false) }
@@ -259,6 +267,8 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
         DriveState.removeListener(driveListener)
         CarLink.removeListener(carListener)
         CarLamps.removeListener(carListener)
+        CarLamps.removeBlinker(blinker)
+        blink(0)
         OverlayWindow.removeListener(windowListener)
         CarDay.onChange = null
         room.removeCallbacks(carAway)
@@ -356,7 +366,7 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
     /** What stands open, on the car itself; the word under the date; the card, when it is up. */
     private fun syncCar(animate: Boolean) {
         stage.setOpen(CarLink.open ?: 0, animate)
-        stage.setLamps(CarLamps.lit, animate)
+        stage.setLamps(CarLamps.beam, animate)
         carChip.sync(animate, quiet = carOpen, covered = chipCovered())
         if (carOpen || carCard.visibility == View.VISIBLE) carCard.sync(animate)
     }

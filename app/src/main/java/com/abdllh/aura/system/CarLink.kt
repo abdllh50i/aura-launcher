@@ -10,6 +10,7 @@ import android.os.SystemClock
 import android.provider.Settings
 import android.util.Log
 import com.abdllh.aura.BuildConfig
+import com.abdllh.aura.util.Prefs
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.Closeable
@@ -53,6 +54,12 @@ object CarLink {
     var volts: Float? = null; private set
     var fuel: Int? = null; private set
     var serviceKm: Int? = null; private set
+
+    /** The odometer, km: as the car last said it, in an earlier drive if not in this one ([Prefs.carOdometer]). Null: never said. */
+    var odoKm: Int? = null; private set
+
+    /** Does the car keep itself from skidding (ESC)? False: it has been switched off. Null: not said since the start; it says so only when that changes, and is on at every start. */
+    var esc: Boolean? = null; private set
 
     /** The parking sensors, back L LC RC R, then front L LC RC R: 1 very near .. 10 far, 0 nothing there; null: never said. The last ones may stay when the sensors go off. */
     var radar: IntArray? = null; private set
@@ -120,6 +127,7 @@ object CarLink {
         if (app != null) return
         val c = ctx.applicationContext
         app = c
+        odoKm = Prefs.carOdometer.takeIf { it > 0 }
         CanGear.ear = ear
         Gear.addListener { if (Gear.current != Gear.Pos.R) hear(CarState::reverseOver) }
         hear { } // (the clocks: from here on a sleep is noticed)
@@ -150,9 +158,15 @@ object CarLink {
      * and only what is news.
      */
     private fun hear(what: CarState.() -> Unit) = synchronized(state) {
-        state.slept(SystemClock.elapsedRealtime(), SystemClock.uptimeMillis())
+        if (state.slept(SystemClock.elapsedRealtime(), SystemClock.uptimeMillis())) quick()
         state.what()
         if (!telling && CarWire.news(told, state.now)) { telling = true; main.post(tell) }
+    }
+
+    /** What the box says so often that it goes past [tell], each its own way: not known any more. */
+    private fun quick() {
+        CarLamps.silent()
+        CarSpeed.silent()
     }
 
     private val tell = Runnable {
@@ -166,6 +180,8 @@ object CarLink {
         volts = n.volts
         fuel = n.fuel
         serviceKm = n.serviceKm
+        esc = n.esc
+        n.odoKm?.let { if (it != odoKm) { odoKm = it; Prefs.carOdometer = it } }
         radar = n.radar?.toIntArray()
         for (l in listeners) l()
     }
@@ -207,6 +223,7 @@ object CarLink {
             main.removeCallbacks(turnOn)
             stream?.let { it.close(); ended("the CAN app went away") }
             hear(CarState::gone)
+            quick()
         }
     }
 
@@ -279,6 +296,8 @@ object CarLink {
                 raw(said, at)
             }
         }
+        said?.lamps?.let(CarLamps::heard)
+        said?.kmh?.let(CarSpeed::heard)
     }
 
     // --- for the Screen check ---
@@ -309,6 +328,7 @@ object CarLink {
             t.put("tyres", n.tyres?.let { l -> JSONArray(l.map { w -> JSONObject().put("bar", num(w.bar)).put("c", w.celsius ?: JSONObject.NULL).put("warn", w.warn) }) } ?: JSONObject.NULL)
             t.put("tyresAgoS", if (tyresAt == 0L) JSONObject.NULL else (at - tyresAt) / 1000)
             t.put("steer", num(n.steer)).put("farLeft", num(state.farLeft)).put("farRight", num(state.farRight)).put("volts", num(n.volts)).put("fuel", n.fuel ?: JSONObject.NULL).put("serviceKm", n.serviceKm ?: JSONObject.NULL)
+                .put("odometer", n.odoKm != null).put("esc", n.esc ?: JSONObject.NULL)
             t.put("radar", n.radar?.let { JSONArray(it) } ?: JSONObject.NULL)
             t.put("sleeps", state.sleeps).put("lastSleepS", state.lastSleepMs / 1000)
             o.put("known", t)
@@ -339,7 +359,8 @@ object CarLink {
      * A car that is not there, played through the same ways as the real bytes (debug builds):
      * --ei doors <bits, -1 not known>, --es tyres "2.3,2.3,2.2,1.8" (bar), --es temps "31,31,33,34", --ei tyrewarn <bits: 1 front
      * left, 2 front right, 4 back left, 8 back right>, --ef steer <degrees>, --ei fuel <percent>, --ef volts <volts>, --ei service
-     * <km>, --es radar "0,0,0,0,0,0,0,0", --es hex <a raw message of the box>, --es frame <a frame of the CAN app>.
+     * <km>, --es radar "0,0,0,0,0,0,0,0", --ei lamps <the box's bits>, --ef kmh <the car's own speed>, --ei odo <km>, --ei esc 0|1,
+     * --es hex <a raw message of the box>, --es frame <a frame of the CAN app>.
      */
     private fun play(i: Intent) {
         fun numbers(key: String) = i.getStringExtra(key)?.split(',')?.map { it.trim().toFloatOrNull() }
@@ -365,6 +386,10 @@ object CarLink {
             val level = IntArray(20) { r.getOrNull(it)?.roundToInt() ?: 0 }
             ear.frame(CarWire.makeFrame(CarWire.FRAME_RADAR, *level))
         }
+        if (i.hasExtra("lamps")) box(CarWire.makeRaw(CarWire.RAW_BASIC, CarWire.BASIC_LAMPS, i.getIntExtra("lamps", 0) and 0xFF))
+        if (i.hasExtra("kmh")) box(CarWire.makeRawSpeed(i.getFloatExtra("kmh", 0f)))
+        if (i.hasExtra("odo")) box(CarWire.makeRawOdometer(i.getIntExtra("odo", 1)))
+        if (i.hasExtra("esc")) box(CarWire.makeRaw(CarWire.RAW_SETTING, CarWire.SETTING_ESC, if (i.getIntExtra("esc", 1) == 0) 2 else 1))
         i.getStringExtra("hex")?.let { box(it) }
         i.getStringExtra("frame")?.let { f -> CarWire.bytes(f)?.let { ear.frame(it) } }
     }

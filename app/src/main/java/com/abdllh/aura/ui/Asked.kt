@@ -8,8 +8,8 @@ import com.abdllh.aura.R
  * The owner's open answers, each in one place. Whichever way he answers, it is a change here and nothing else.
  */
 object Asked {
-    /** The row's tiles (home/Screens' names), left to right, nearest the driver first, the most used nearest him. Nothing else names the order. */
-    @JvmField val ORDER_NEAREST = listOf("home", "maps", "music", "phone", "apps", "settings")
+    /** The row's tiles (home/Screens' names, and the climate's bar where the car can be asked for it), left to right, nearest the driver first, the most used nearest him. Nothing else names the order. */
+    @JvmField val ORDER_NEAREST = listOf("home", "maps", "music", "climate", "phone", "apps", "settings")
 
     /** A message's text shown while the car moves. As the spec says: `رسالة جديدة`, the text only when parked. */
     const val MESSAGE_TEXT_MOVING = false

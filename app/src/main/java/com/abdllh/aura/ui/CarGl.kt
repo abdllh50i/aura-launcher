@@ -605,10 +605,16 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         @JvmField val open = FloatArray(6)
         /** The lamps inside, 0 to 1. */
         @JvmField var dome = 1f
-        /** And those outside: how far on, 0 to 1. */
-        @JvmField var lamps = 1f
+        /** And those outside: how far on the front ones are, 0 to 1, and the rear ones; and how far the high beam is on top of that. */
+        @JvmField var front = 1f
+        @JvmField var rear = 1f
+        @JvmField var high = 0f
+        /** The indicators' lamps on the car's left and on its right, 0 to 1. */
+        @JvmField var left = 0f
+        @JvmField var right = 0f
         fun copyFrom(o: State) {
-            a = o.a; b = o.b; t = o.t; shown = o.shown; rest = o.rest; restMix = o.restMix; dome = o.dome; lamps = o.lamps
+            a = o.a; b = o.b; t = o.t; shown = o.shown; rest = o.rest; restMix = o.restMix; dome = o.dome
+            front = o.front; rear = o.rear; high = o.high; left = o.left; right = o.right
             o.open.copyInto(open)
         }
     }
@@ -746,8 +752,10 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         val lampX = u("u_lx")
         val lampY = u("u_ly")
         val lampS = u("u_ls")
+        val turnS = u("u_is")
         // (only of the one with "#define LAMPS")
         val on = u("u_on")
+        val turnOn = u("u_it")
         val lampBox = u("u_lb")
         val lampAt = u("u_lt")
     }
@@ -1071,7 +1079,7 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
             lampQuads = ByteBuffer.allocateDirect(lampRects.at.size / 4 * 12 * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
             lampFull = program(false, true)
             lampSheets()
-            if (cur.lamps > 0f) drawNow()
+            if (cur.rear > 0f) drawNow()
         } catch (e: Throwable) {
             noLamps(e)
         }
@@ -1101,7 +1109,7 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
                         val e = GLES20.glGetError()
                         if (e != GLES20.GL_NO_ERROR) throw IllegalStateException("0x" + Integer.toHexString(e))
                         lampsIn = true
-                        if (cur.lamps > 0f) drawNow()
+                        if (cur.rear > 0f) drawNow()
                     } catch (e: Throwable) {
                         noLamps(e)
                     }
@@ -1343,12 +1351,12 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         val live = if (wide > 0f) parts else null
         if (live != null) try {
             val by = Math.floorMod(nb - na + n / 2, n) - n / 2
-            live.paint((na + by * mix) * 360f / n, table.masterScale, table.masterX + at - table.x, table.masterY, s.open, s.dome, if (lampMap != null) s.lamps else 0f, isDark, wallTex)
+            live.paint((na + by * mix) * 360f / n, table.masterScale, table.masterX + at - table.x, table.masterY, s.open, s.dome, if (lampMap != null) s.rear else 0f, isDark, wallTex)
             stageArray()
         } catch (e: Throwable) {
             noParts(e)
         }
-        val on = if (s.shown > .004f && lampMap != null) s.lamps else 0f
+        val on = s.shown > .004f && lampMap != null && (s.front > 0f || s.rear > 0f || s.left > 0f || s.right > 0f)
         fun dress(p: Prog) {
             GLES20.glUseProgram(p.id)
             val maskA = if (sa >= 0) masks[sa] else restMask
@@ -1381,10 +1389,13 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
             val la = table.lamps[na]
             val lb = table.lamps[nb]
             fun lamp(i: Int) = la[i] + (lb[i] - la[i]) * mix
-            val g = look.glow * s.shown * on
+            val glow = if (on) look.glow * s.shown else 0f
+            // (the high beam by day too: it is seen on the road then as well)
+            val front = glow * s.front + (if (on) HIGH_GLOW * s.high * s.shown else 0f)
             GLES20.glUniform4f(p.lampX, lamp(0), lamp(3), lamp(6), lamp(9))
             GLES20.glUniform4f(p.lampY, lamp(1), lamp(4), lamp(7), lamp(10))
-            GLES20.glUniform4f(p.lampS, lamp(2) * g, lamp(5) * g, lamp(8) * g, lamp(11) * g)
+            GLES20.glUniform4f(p.lampS, lamp(2) * front, lamp(5) * front, lamp(8) * glow * s.rear, lamp(11) * glow * s.rear)
+            GLES20.glUniform4f(p.turnS, lamp(2) * s.left * s.shown, lamp(5) * s.right * s.shown, lamp(8) * s.left * s.shown, lamp(11) * s.right * s.shown)
             GLES20.glUniform4f(p.tyreX, lamp(12), lamp(15), lamp(18), lamp(21))
             GLES20.glUniform4f(p.tyreY, lamp(13), lamp(16), lamp(19), lamp(22))
             GLES20.glUniform4f(p.tyreS, lamp(14), lamp(17), lamp(20), lamp(23))
@@ -1393,10 +1404,10 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
             GLES20.glViewport(0, 0, vw, vh)
             dress(p)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-            if (on > 0f) {
+            if (on) {
                 val a = lampLight(0, table, if (sa >= 0) sa else restAt, sa < 0, at)
                 val b = lampLight(1, table, if (crisp) ai else if (sb >= 0) sb else restAt, crisp || sb < 0, at)
-                if (a || b) lampDraw(table, p === thin, if (a) on else 0f, if (b) on else 0f, mix, near, at, ::dress)
+                if (a || b) lampDraw(table, p === thin, if (a) 1f else 0f, if (b) 1f else 0f, mix, near, at, ::dress)
             }
             if (live != null && parts != null) live.lay((wide / PARTS_IN).coerceAtMost(1f), s.shown, wallTex, quad!!)
             if (!EGL14.eglSwapBuffers(display, eglSurface)) {
@@ -1461,7 +1472,8 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         val q = lampQuads ?: return
         if (r.count == 0) return
         dress(p)
-        GLES20.glUniform2f(p.on, onA, onB)
+        GLES20.glUniform4f(p.on, onA, onB, cur.front * (1f + HIGH_MORE * cur.high), cur.rear)
+        GLES20.glUniform2f(p.turnOn, cur.left, cur.right)
         GLES20.glUniform4fv(p.lampBox, 2 * CarLampMap.MOST, lampBoxes, 0)
         GLES20.glUniform4fv(p.lampAt, 2 * CarLampMap.MOST, lampPlaces, 0)
         q.clear()
@@ -1599,6 +1611,9 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         private const val PARTS_AFTER_MS = 2500L
         /** A frame's edge: from this much of its alpha to as much less than all of it. */
         private const val EDGE = .24f
+        /** What the high beam is more than the dipped one: the light round the lamp, and the lamp. */
+        private const val HIGH_GLOW = .9f
+        private const val HIGH_MORE = .3f
         /** So far open, the drawing over the frame is all there. */
         private const val PARTS_IN = .035f
         private const val PARTS_OVER_MS = 42L
@@ -1636,11 +1651,28 @@ uniform vec3 u_shadow, u_tint;
 uniform vec2 u_sh;
 uniform vec4 u_refl;
 uniform vec4 u_lx, u_ly, u_ls;
+uniform vec4 u_is;
 varying vec2 v_px;
 #ifdef LAMPS
 uniform sampler2D u_da, u_db;
 uniform vec4 u_lb[10], u_lt[10];
-uniform vec2 u_on;
+uniform vec4 u_on;
+uniform vec2 u_it;
+// the white of the front lamps and the red of the rear ones, each as far on as it is. While an indicator is lit its lamp's strip of light is amber in front (the lens over the strip stays as it is), and the heart of the lamp behind: so much of what is at p is
+float turned;
+vec3 level(vec3 s, vec2 p) {
+  float red = clamp((s.r - s.b) * 3. / max(s.r, .01), 0., 1.);
+  turned = 0.;
+  if (u_it.x + u_it.y > .004) {
+    vec4 x = p.x - u_lx, y = p.y - u_ly, r = x * x + y * y;
+    vec2 e = (r.x < r.y ? vec2(x.x, y.x + 6.5) : vec2(x.y, y.y + 6.5)) * vec2(.05, .125);
+    float front = (r.x < r.y ? u_it.x : u_it.y) * smoothstep(.7, 1.3, dot(e, e));
+    float rear = (r.z < r.w ? u_it.x : u_it.y) * exp(-min(r.z, r.w) * .0035);
+    turned = min(max(s.r, s.g) * 1.4, 1.) * mix(front, rear, red);
+  }
+  return s * mix(u_on.z, u_on.w, red);
+}
+vec3 amber(vec3 c, float a) { return mix(c, mix(vec3(1., .42, .02), vec3(1., .66, .18), turned) * a, turned); }
 // what the lamps add at p of the one picture and of the other: five boxes each, in the frame's px, and where they lie in the sheet
 vec3 addA(vec2 p) {
   vec3 s = vec3(0.);
@@ -1648,7 +1680,9 @@ vec3 addA(vec2 p) {
     vec2 q = p - u_lb[i].xy;
     if (q.x > 0. && q.y > 0. && q.x < u_lb[i].z && q.y < u_lb[i].w) s += texture2D(u_da, u_lt[i].xy + q * u_lt[i].zw).rgb;
   }
-  return s * u_on.x;
+  s = level(s, p) * u_on.x;
+  turned *= u_on.x;
+  return s;
 }
 vec3 addB(vec2 p) {
   vec3 s = vec3(0.);
@@ -1656,7 +1690,9 @@ vec3 addB(vec2 p) {
     vec2 q = p - u_lb[i].xy;
     if (q.x > 0. && q.y > 0. && q.x < u_lb[i].z && q.y < u_lb[i].w) s += texture2D(u_db, u_lt[i].xy + q * u_lt[i].zw).rgb;
   }
-  return s * u_on.y;
+  s = level(s, p) * u_on.y;
+  turned *= u_on.y;
+  return s;
 }
 vec3 addM(vec2 p) { return u_t < .5 ? addA(p) : addB(p); }
 #endif
@@ -1673,12 +1709,15 @@ float cover(sampler2D m, vec2 e, vec2 q) {
   vec2 i = step(vec2(0.), q) * step(q, vec2(1.));
   return clamp((texture2D(m, q).r - e.x) * e.y, 0., 1.) * i.x * i.y;
 }
-// the light of the four lamps on what is round them: a bright heart and a wide breath, white in front, red behind
+// the light of the four lamps on what is round them: a bright heart and a wide breath, white in front, red behind; and an indicator's, amber laid over what is there, so it is seen on white by day
 vec3 lit(vec3 c, vec2 p) {
-  if (dot(u_ls, vec4(1.)) < .004) return c;
+  float turn = dot(u_is, vec4(1.));
+  if (dot(u_ls, vec4(1.)) + turn < .004) return c;
   vec4 x = p.x - u_lx, y = (p.y - u_ly) * 1.2, r = x * x + y * y;
   vec4 g = u_ls * (exp(-r * vec4(.0022, .0022, .0036, .0036)) * vec4(.26, .26, .20, .20) + exp(-r * vec4(.0003, .0003, .0005, .0005)) * vec4(.11, .11, .10, .10));
-  return c + (1. - c) * (vec3(.82, .91, 1.) * (g.x + g.y) + vec3(1., .10, .07) * (g.z + g.w));
+  c += (1. - c) * (vec3(.82, .91, 1.) * (g.x + g.y) + vec3(1., .10, .07) * (g.z + g.w));
+  if (turn > .004) c = mix(c, vec3(1., .55, .08), min(dot(u_is, exp(-r * .0032) * .3 + exp(-r * .0005) * .15), 1.));
+  return c;
 }
 // a frame's car at p, premultiplied
 vec4 car(sampler2D s, sampler2D m, vec4 b, vec2 e, vec2 p) {
@@ -1691,8 +1730,9 @@ void main() {
   vec2 p = (v_px - vec2(u_dolly.y + u_dolly.w, u_dolly.z)) / u_dolly.x + u_dolly.yz;
   vec4 f = car(u_a, u_aa, u_ba, u_ea, p);
 #ifdef LAMPS
-  f.rgb += addA(p);
-  if (u_t > .001) { vec4 g = car(u_b, u_ab, u_bb, u_eb, p); g.rgb += addB(p); f = mix(f, g, u_t); }
+  vec3 add = addA(p);
+  f.rgb = amber(f.rgb + add, f.a);
+  if (u_t > .001) { vec4 g = car(u_b, u_ab, u_bb, u_eb, p); add = addB(p); g.rgb = amber(g.rgb + add, g.a); f = mix(f, g, u_t); }
 #else
   if (u_t > .001) f = mix(f, car(u_b, u_ab, u_bb, u_eb, p), u_t);
 #endif

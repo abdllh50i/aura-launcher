@@ -52,6 +52,16 @@ object Prefs {
         get() = sp.getBoolean("carFuelSeen", false)
         set(v) { sp.edit().putBoolean("carFuelSeen", v).apply() }
 
+    /** The car's own speed against the GPS's ([com.abdllh.aura.system.SpeedRule]), as it was proved on the road; 0: not yet. */
+    var carSpeedScale: Float
+        get() = sp.getFloat("carSpeedScale", 0f)
+        set(v) { sp.edit().putFloat("carSpeedScale", v).apply() }
+
+    /** The car's odometer as it last said it, km; 0: never. It says it again only a kilometre later. */
+    var carOdometer: Int
+        get() = sp.getInt("carOdometer", 0)
+        set(v) { sp.edit().putInt("carOdometer", v).apply() }
+
     /** How many times Home has said that the car can be tapped; [CAR_KNOWN] once he has opened its card. */
     var carHints: Int
         get() = sp.getInt("carHints", 0)

@@ -17,7 +17,7 @@ const glyph = n => xml(n).split('<path').slice(1).map(p => ({ d: one(p, 'pathDat
 // (from the top to the foot; `deep` is the colour of the glyph's shadow)
 const C = {
   home: ['#8E93FF', '#6A6CF0', '#4A47CF', '#2B2791'], music: ['#FF8691', '#FB4A64', '#E01C48', '#8E0A2C'], phone: ['#74EC8B', '#3BCB5D', '#17A043', '#07602A'],
-  apps: ['#76A3FF', '#3F77FF', '#1F50EA', '#0C2C94'], settings: ['#BCC1CD', '#8B919F', '#5F6573', '#30343E'],
+  apps: ['#76A3FF', '#3F77FF', '#1F50EA', '#0C2C94'], settings: ['#BCC1CD', '#8B919F', '#5F6573', '#30343E'], climate: ['#6FE3EE', '#27B7D3', '#0B87AE', '#04465F'],
 };
 const plates = {
   blue: C.apps, red: C.music, green: C.phone, grey: C.settings, orange: ['#FFC071', '#FB9A37', '#E9740F', '#8E4204'], violet: ['#AE9BFF', '#8265F4', '#5F40DB', '#2F1C8A'],
@@ -25,7 +25,7 @@ const plates = {
 };
 const jobs = [
   ['tile_home', 60, C.home, 'home', 36], ['tile_map', 60, null], ['tile_music', 60, C.music, 'music', 36], ['tile_phone', 60, C.phone, 'phone', 34], ['tile_apps', 60, C.apps, 'apps', 31],
-  ['tile_settings', 60, C.settings, 'gear', 37], ['apptile_ink', 104, plates.ink], ['apptile_white', 104, plates.white],
+  ['tile_settings', 60, C.settings, 'gear', 37], ['tile_climate', 60, C.climate, 'fan', 39], ['apptile_ink', 104, plates.ink], ['apptile_white', 104, plates.white],
   ...[['yt', 'red'], ['radio', 'orange'], ['video', 'violet'], ['car', 'blue'], ['steering', 'grey'], ['tools', 'teal'], ['files', 'orange'], ['globe', 'blue'], ['clock', 'ink'], ['link', 'green'],
     ['camera_app', 'ink'], ['gallery', 'violet'], ['cam360', 'ink'], ['phone', 'green'], ['gear', 'grey']].map(([g, c]) => ['app_' + g.replace('_app', ''), 104, plates[c], g, 56]),
   ['nav_map', 38, null], ...[['screen', 'blue'], ['music', 'red'], ['mic', 'violet'], ['iphone', 'green'], ['car', 'grey']].map(([g, c]) => ['nav_' + g, 38, plates[c], g, 23]),

@@ -310,7 +310,7 @@ class GalleryPanel(shell: HomeActivity) : Panel(shell, "gallery") {
         s.addView(ImageView(ctx).look { setImageResource(if (Palette.dark) R.drawable.map_edge_night else R.drawable.map_edge_day) }.apply { scaleType = ImageView.ScaleType.FIT_XY }, at(860, 124, 150, 200))
         s.addView(View(ctx).apply { background = ctx.getDrawable(R.drawable.tile_accent) }, at(14 - 16, 440 - 16, 90 + 32, 90 + 32))
         s.addView(ctx.surfaceImage(R.drawable.turn_glow_night, R.drawable.turn_glow_day), at(120, 430, 300, 156))
-        for ((i, n) in listOf(R.drawable.tile_home, R.drawable.tile_map, R.drawable.tile_music, R.drawable.tile_phone, R.drawable.tile_apps, R.drawable.tile_settings).withIndex()) {
+        for ((i, n) in listOf(R.drawable.tile_home, R.drawable.tile_map, R.drawable.tile_music, R.drawable.tile_climate, R.drawable.tile_phone, R.drawable.tile_apps, R.drawable.tile_settings).withIndex()) {
             s.addView(ctx.surfaceImageRes(n), at(550 + 66 * i, 340, 60, 60))
         }
         for ((i, n) in listOf(R.drawable.app_car, R.drawable.app_yt, R.drawable.app_phone, R.drawable.app_gear).withIndex()) {

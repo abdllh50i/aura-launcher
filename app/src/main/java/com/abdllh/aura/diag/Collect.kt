@@ -731,6 +731,8 @@ internal object Collect {
         }
         o.put("carBox", box)
         o.put("lamps", com.abdllh.aura.system.CarLamps.report())
+        o.put("speed", com.abdllh.aura.system.CarSpeed.report()) // (is the car's own speed believed yet, and how far is it from the GPS's)
+        o.put("air", com.abdllh.aura.system.CarAir.report(c)) // (did the climate's orders go out)
         o.put("doorWindow", com.abdllh.aura.car.CarPopup.last) // (the firmware's own window for a door, put away or not)
         o.put("volume", try { volume(c) } catch (t: Throwable) { JSONObject().put("error", t.toString()) })
         return o

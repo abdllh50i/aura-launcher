@@ -33,6 +33,7 @@ import com.abdllh.aura.nav.RoadWatch
 import com.abdllh.aura.nav.Units
 import com.abdllh.aura.settings.SettingsActivity
 import com.abdllh.aura.system.CarAudio
+import com.abdllh.aura.system.CarSpeed
 import com.abdllh.aura.system.DriveState
 import com.abdllh.aura.system.Front
 import com.abdllh.aura.system.Gear
@@ -55,7 +56,6 @@ import com.abdllh.aura.util.Fmt
 import com.abdllh.aura.util.Prefs
 import com.abdllh.aura.voice.Amri
 import java.util.Date
-import kotlin.math.roundToInt
 
 /**
  * What stays over every panel: the [Strip], the one [Row] with the [VolumeCluster] and the [VoiceButton] on it, and on Maps the [SongCard]. Made once when the window starts, never rebuilt: the theme goes
@@ -83,7 +83,6 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
     private var trip = false
     private var song: NowPlaying? = null
     private var speedShown = false
-    private var kmh: Int? = null
     private var gps = false
     private var wifi = false
     private var lastFixAt = 0L
@@ -200,20 +199,17 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
         if (age >= FIX_MAX_AGE_MS) return // (the last known one at a start)
         lastFixAt = SystemClock.uptimeMillis()
         gps = true
-        kmh = if (l.hasSpeed()) (l.speed * 3.6f).roundToInt() else null
         removeCallbacks(fixGone)
         postDelayed(fixGone, FIX_MAX_AGE_MS - age)
         syncStatus()
-        syncSpeed()
     }
 
     private val fixGone = Runnable {
         gps = false
-        kmh = null
         syncStatus()
-        syncSpeed()
     }
 
+    private val onSpeed: () -> Unit = { syncSpeed() }
     private val onRoad: () -> Unit = { post { syncSpeed() } }
 
     private fun syncSpeed() {
@@ -221,7 +217,7 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
         val w = RoadWatch.state
         val spot = w.spot
         val saher = if (spot != null && spot.kind == MapExtras.Kind.CAMERA) Units.distance(w.metres.toDouble(), Fonts.arabicUi) else null
-        strip.speed.set(kmh, w.limit, w.over, saher)
+        strip.speed.set(CarSpeed.shown, w.limit, w.over(CarSpeed.shown), saher)
     }
 
     private fun syncStatus() {
@@ -292,6 +288,7 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
 
     // ------------------------------------------------------------------------------------------ opening what the row names
     internal fun open(name: String) {
+        if (name == ChromeRules.CLIMATE) { openClimate(); return }
         if (name == panel) { // (the screen he is on)
             if (name == Screens.HOME) HomePanel.current?.onBack()
             return
@@ -306,9 +303,13 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
         }
     }
 
-    private fun openControls() {
-        val s = sheet<ControlsSheet>() ?: return
-        // (a tap on the strip while it is open: that very touch has just closed it)
+    private fun openControls() = sheet<ControlsSheet>()?.let { openSheet(it) }
+
+    /** Over the screen that is up, made at its first tap. */
+    private fun openClimate() = openSheet(sheet<ClimateBar>() ?: ClimateBar(shell).also { shell.root.sheets.addView(it, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT)) })
+
+    private fun openSheet(s: com.abdllh.aura.ui.Sheet) {
+        // (a tap on what opens it while it is open: that very touch has just closed it)
         if (SystemClock.uptimeMillis() - s.closedByTouchAt < SAME_TOUCH_MS) return
         s.open()
     }
@@ -337,6 +338,7 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
         NavSession.addListener(onNav)
         RoadWatch.addListener(onRoad)
         CarLocation.addListener(onFix)
+        CarSpeed.addListener(onSpeed)
         CarAudio.addListener(onCarAudio)
         BtMusic.addListener(onLink)
         PhoneLink.addListener(onLink)
@@ -359,6 +361,7 @@ class Chrome private constructor(private val shell: HomeActivity) : FrameLayout(
         NavSession.removeListener(onNav)
         RoadWatch.removeListener(onRoad)
         CarLocation.removeListener(onFix)
+        CarSpeed.removeListener(onSpeed)
         CarAudio.removeListener(onCarAudio)
         BtMusic.removeListener(onLink)
         PhoneLink.removeListener(onLink)
@@ -492,6 +495,7 @@ internal object ChromeWords {
         Screens.HOME -> R.string.chrome_home
         Screens.MAPS -> R.string.dock_nav
         Screens.MUSIC -> R.string.dock_music
+        ChromeRules.CLIMATE -> R.string.climate_title
         Screens.PHONE -> R.string.dock_phone
         Screens.APPS -> R.string.dock_apps
         else -> R.string.dock_settings

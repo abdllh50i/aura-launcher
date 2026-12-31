@@ -171,6 +171,7 @@ def main():
         put(ass, "cap-dock-" + theme, glass("cap", theme, 716, 72))
         put(ass, "wash-frame-widget-" + theme, frame(theme))
         put(ass, "lens-" + theme, glass("lens", theme, 104, 64, LENS[theme]))
+        put(ass, "lens7-" + theme, glass("lens", theme, 88, 64, LENS[theme]))     # (a row of seven tiles)
         for r in (16, 18, 20):
             put(res, "light_%d_%s.9" % (r, theme), light(theme, r))
 

@@ -29,13 +29,18 @@ import kotlin.math.min
  * over a moving map: a tap outside only closes it. A drag toward the screen's left edge closes it, in both languages, since cards do not
  * swap sides. In: alpha and x -32 to 0, 240 `enter`; out: alpha and x to -24, 160 `exit`; turned back from where it is. [sideHead]
  * adds the title and the close button. Frosted glass: it stands on a picture of what is under it ([Frost]), taken before it comes.
+ *
+ * [low]: a side sheet that is a bar at this place instead, over the bottom row: it comes up from it and goes down to it, and is not dragged.
  */
-open class Sheet(ctx: Context, fullHeight: Boolean = false, private val side: Boolean = false) : FrameLayout(ctx), Recolours {
+open class Sheet(ctx: Context, fullHeight: Boolean = false, side: Boolean = false, private val low: Rect? = null) : FrameLayout(ctx), Recolours {
+    private val side = side || low != null
+    /** Where a side sheet stands: its full height, or the bar's own. */
+    private val area: Rect = low ?: SIDE_AREA
     // (a single fill: its alpha goes into the colour, where a plain View fading was drawn through a full-screen
     // offscreen buffer on every frame of every open, close and drag)
     private val scrim = object : View(ctx) { override fun hasOverlappingRendering() = false }
-        .apply { if (!side) setBackgroundColor(Palette.scrim); alpha = 0f }
-    protected val panel: LinearLayout = if (side) SurfaceColumn(ctx, Surface.OVERLAY, SIDE_MAX_H) else LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
+        .apply { if (!this@Sheet.side) setBackgroundColor(Palette.scrim); alpha = 0f }
+    protected val panel: LinearLayout = if (this.side) SurfaceColumn(ctx, Surface.OVERLAY, SIDE_MAX_H) else LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL }
     var isOpen = false
         private set
     var onClosed: (() -> Unit)? = null
@@ -64,11 +69,12 @@ open class Sheet(ctx: Context, fullHeight: Boolean = false, private val side: Bo
         addView(scrim, flp(MATCH, MATCH))
         scrim.setOnClickListener { close() }
         panel.isClickable = true
-        if (side) {
+        if (this.side) {
+            val o = Surface.OVERLAY.outset
             panel.visibility = INVISIBLE
-            addView(panel, flp(SIDE_W + 2 * Surface.OVERLAY.outset, WRAP, Gravity.LEFT or Gravity.TOP).apply {
-                leftMargin = SIDE_X - Surface.OVERLAY.outset
-                topMargin = Tokens2.CONTENT_TOP - Surface.OVERLAY.outset
+            addView(panel, flp(area.width() + 2 * o, if (low == null) WRAP else area.height() + 2 * o, Gravity.LEFT or Gravity.TOP).apply {
+                leftMargin = area.left - o
+                topMargin = area.top - o
             })
         } else {
             panel.background = Shapes.topRounded(Palette.sheet, Radius.XL)
@@ -161,6 +167,7 @@ open class Sheet(ctx: Context, fullHeight: Boolean = false, private val side: Bo
         if (side) {
             panel.visibility = INVISIBLE
             panel.translationX = 0f
+            panel.translationY = 0f
             (panel as SurfaceColumn).frost(null)
         } else {
             spring.cancel()
@@ -195,13 +202,14 @@ open class Sheet(ctx: Context, fullHeight: Boolean = false, private val side: Bo
             panel.visibility = VISIBLE
             panel.alpha = 1f
             panel.translationX = 0f
+            panel.translationY = 0f
             onOpened()
             return
         }
-        val come = { panel.enter(dx = SIDE_IN, dur = SIDE_IN_MS) { if (isOpen) onOpened() } }
+        val come = { panel.enter(dx = if (low == null) SIDE_IN else 0f, dy = if (low == null) 0f else LOW_IN, dur = SIDE_IN_MS) { if (isOpen) onOpened() } }
         if (panel.visibility == VISIBLE) return come() // (still on its way out: it would be in its own picture)
         val o = ++opening
-        Frost.take(SIDE_AREA) { shot ->
+        Frost.take(area) { shot ->
             if (!isOpen || o != opening) return@take
             (panel as SurfaceColumn).frost(shot)
             come()
@@ -210,7 +218,7 @@ open class Sheet(ctx: Context, fullHeight: Boolean = false, private val side: Bo
 
     /** What a side sheet at rest hides of the window under it, into [out]; false when there is none, or it moves. */
     internal fun hides(out: Rect): Boolean {
-        if (!side || !isOpen || panel.visibility != VISIBLE || panel.alpha < 1f || panel.translationX != 0f) return false
+        if (!side || !isOpen || panel.visibility != VISIBLE || panel.alpha < 1f || panel.translationX != 0f || panel.translationY != 0f) return false
         val o = Surface.OVERLAY.outset
         out.set(panel.left + o, panel.top + o, panel.right - o, panel.bottom - o)
         return true
@@ -233,7 +241,7 @@ open class Sheet(ctx: Context, fullHeight: Boolean = false, private val side: Bo
         onClose()
         if (side) {
             back.cancel()
-            panel.exit(dx = min(panel.translationX, SIDE_OUT), dur = SIDE_OUT_MS) { finish() }
+            panel.exit(dx = if (low == null) min(panel.translationX, SIDE_OUT) else 0f, dy = if (low == null) 0f else LOW_OUT, dur = SIDE_OUT_MS) { finish() }
             return
         }
         closeFrom = (1f - panel.translationY / travel()).coerceIn(0f, 1f)
@@ -303,6 +311,7 @@ open class Sheet(ctx: Context, fullHeight: Boolean = false, private val side: Bo
                 dragging = false
             }
             MotionEvent.ACTION_MOVE -> {
+                if (low != null) return false
                 if (side) {
                     val dx = e.x - downX
                     val outset = Surface.OVERLAY.outset
@@ -395,6 +404,8 @@ open class Sheet(ctx: Context, fullHeight: Boolean = false, private val side: Bo
         const val SIDE_X = 16
         const val SIDE_IN = -32f
         const val SIDE_OUT = -24f
+        const val LOW_IN = 20f
+        const val LOW_OUT = 14f
         const val SIDE_IN_MS = 240L
         const val SIDE_OUT_MS = 160L
         val SIDE_AREA = Rect(SIDE_X, Tokens2.CONTENT_TOP, SIDE_X + SIDE_W, Tokens2.CONTENT_TOP + SIDE_MAX_H)

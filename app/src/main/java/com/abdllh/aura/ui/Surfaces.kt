@@ -163,7 +163,7 @@ object Surfaces {
         synchronized(warm) {
             if (warm.isEmpty()) for (s in Surface.values()) s.warm(ctx, warm)
         }
-        for (stem in arrayOf("room", "cap-left", "cap-dock", "lens", "cover-shadow", "wall-hole", "wall-gl")) themed(ctx, stem, night)
+        for (stem in arrayOf("room", "cap-left", "cap-dock", "lens", "lens7", "cover-shadow", "wall-hole", "wall-gl")) themed(ctx, stem, night)
     }
 
     private fun decodeAsset(ctx: Context, name: String, hardware: Boolean): Bitmap? = try {

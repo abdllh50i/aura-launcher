@@ -37,6 +37,8 @@
     <string name="car_service">الصيانة بعد</string>
     <string name="car_km">كم</string>
     <string name="car_volts">فولت</string>
+    <string name="car_odometer">العداد</string>
+    <string name="car_esc_off">مانع الانزلاق مطفي</string>
     <string name="car_today">مشوار اليوم</string>
     <string name="car_today_time">وقت السواقة</string>
     <string name="car_minutes">د</string>

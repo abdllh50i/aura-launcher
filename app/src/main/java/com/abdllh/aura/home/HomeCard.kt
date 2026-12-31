@@ -1,7 +1,5 @@
 package com.abdllh.aura.home
 
-import android.location.Location
-import android.os.SystemClock
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.AbsoluteSizeSpan
@@ -11,10 +9,10 @@ import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
 import com.abdllh.aura.R
-import com.abdllh.aura.nav.CarLocation
 import com.abdllh.aura.nav.Instructions
 import com.abdllh.aura.nav.NavSession
 import com.abdllh.aura.nav.RoadWatch
+import com.abdllh.aura.system.CarSpeed
 import com.abdllh.aura.nav.Route
 import com.abdllh.aura.nav.Turn
 import com.abdllh.aura.nav.Units
@@ -37,7 +35,6 @@ import com.abdllh.aura.ui.look
 import com.abdllh.aura.ui.plateView
 import com.abdllh.aura.ui.withUnit
 import com.abdllh.aura.util.Prefs
-import kotlin.math.roundToInt
 
 /**
  * The map card on Home, 364 x 268 at (12, 44) (SPEC.md sections 5 and 6.1): a hole in the wall over the one map, its edge, and what lies on it. Parked: the search pill and three chips. Moving with no
@@ -90,7 +87,6 @@ internal class HomeCard(private val shell: HomeActivity, private val host: HomeH
     /** The trip End took off comes back: it is not a trip starting, so Home stays. */
     var onUndo: (() -> Unit)? = null
 
-    private var kmh: Int? = null
     private var listening = false
     private var shownSpeed = ""
     private var shownTurnKey: Any? = null
@@ -208,41 +204,25 @@ internal class HomeCard(private val shell: HomeActivity, private val host: HomeH
         if (on == listening) return
         listening = on
         if (on) {
-            CarLocation.addListener(onFix)
+            CarSpeed.addListener(onSpeed)
             RoadWatch.addListener(onRoad)
-            CarLocation.last?.let { takeFix(it) }
             syncSpeed()
             syncTrip()
         } else {
-            CarLocation.removeListener(onFix)
+            CarSpeed.removeListener(onSpeed)
             RoadWatch.removeListener(onRoad)
-            removeCallbacks(fixGone)
             if (kept != null) clearUndo(false)
         }
     }
 
     // ------------------------------------------------------------------------------------------ the speed: it only shows it, DriveState says when
-    private val onFix: (Location) -> Unit = { l -> post { takeFix(l) } }
+    private val onSpeed: () -> Unit = { syncSpeed() }
     private val onRoad: () -> Unit = { post { syncSpeed() } }
-
-    private fun takeFix(l: Location) {
-        val age = (SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000L
-        if (age >= FIX_MAX_AGE_MS) return
-        kmh = if (l.hasSpeed()) (l.speed * 3.6f).roundToInt() else null
-        removeCallbacks(fixGone)
-        postDelayed(fixGone, FIX_MAX_AGE_MS - age)
-        syncSpeed()
-    }
-
-    private val fixGone = Runnable {
-        kmh = null
-        syncSpeed()
-    }
 
     private fun syncSpeed() {
         if (face != Face.MOVING || debugHeld) return
         val w = RoadWatch.state
-        showSpeed(kmh, w.limit, w.over)
+        showSpeed(CarSpeed.shown, w.limit, w.over(CarSpeed.shown))
     }
 
     private fun showSpeed(v: Int?, limit: Int, over: Boolean) {
@@ -389,6 +369,5 @@ internal class HomeCard(private val shell: HomeActivity, private val host: HomeH
         /** The number in the search's slot: `chipPrayer`'s weight at 34, as the mockup. */
         val SPEED_ROLE = Type.Role("homeSpeed", 34, 600, 48, 34)
         val HOME_LIMIT = LimitSign.Spec(44, Type.Role("homeLimit", 19, 600, 44, 19), 3f, 3f, -0.4f, 19f)
-        const val FIX_MAX_AGE_MS = 5000L
     }
 }

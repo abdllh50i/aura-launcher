@@ -1,11 +1,9 @@
 package com.abdllh.aura.system
 
 import android.content.Context
-import android.location.Location
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
-import com.abdllh.aura.nav.CarLocation
 import java.util.concurrent.CopyOnWriteArrayList
 
 /**
@@ -73,18 +71,15 @@ class DriveRule {
 }
 
 /**
- * The one source of Parked and Moving, read by every screen, never computed twice (SPEC.md section 6.0). Its speed is the last fix's while
- * it is younger than 5 s, which is also what the design calls having GPS; its gear is [Gear.known], what the car itself says. [Gear]'s own
+ * The one source of Parked and Moving, read by every screen, never computed twice (SPEC.md section 6.0). Its speed is [CarSpeed]'s: the car's own, or the last fix's while
+ * it is younger than 5 s; its gear is [Gear.known], what the car itself says. [Gear]'s own
  * D from motion and its assumed P and D count as unknown here: they are guesses from the same speed, and a jump of the GPS at a standstill
  * must not skip the 2 s. One listener list, called on the main thread when the state changes.
  */
 object DriveState {
-    private const val FIX_MAX_AGE_MS = 5000L
-
     private val rule = DriveRule()
     private val main = Handler(Looper.getMainLooper())
     private val listeners = CopyOnWriteArrayList<() -> Unit>()
-    private var kmh: Float? = null
     private var started = false
 
     val moving: Boolean get() = rule.moving
@@ -96,37 +91,20 @@ object DriveState {
     fun init(@Suppress("UNUSED_PARAMETER") ctx: Context) {
         if (started) return
         started = true
-        CarLocation.addListener(onFix)
+        CarSpeed.init()
+        CarSpeed.addListener { askNow(true) }
         Gear.addListener(ask)
         ask()
     }
-
-    private val onFix: (Location) -> Unit = { l ->
-        if (Looper.myLooper() == main.looper) take(l) else main.post { take(l) }
-    }
-
-    private fun take(l: Location) {
-        val age = (SystemClock.elapsedRealtimeNanos() - l.elapsedRealtimeNanos) / 1_000_000L
-        main.removeCallbacks(fixGone)
-        // (the last known one at a start, or a fix with no speed from the network, says nothing about now)
-        if (age >= FIX_MAX_AGE_MS || !l.hasSpeed()) kmh = null
-        else {
-            kmh = l.speed * 3.6f
-            main.postDelayed(fixGone, FIX_MAX_AGE_MS - age)
-        }
-        askNow(true)
-    }
-
-    private val fixGone = Runnable { kmh = null; ask() }
 
     private val again = Runnable { ask() }
 
     private val ask: () -> Unit = { askNow(false) }
 
-    private fun askNow(newFix: Boolean) {
+    private fun askNow(newWord: Boolean) {
         val was = rule.moving
         val now = SystemClock.elapsedRealtime()
-        rule.step(kmh, Gear.known, now, newFix)
+        rule.step(CarSpeed.kmh, Gear.known, now, newWord)
         main.removeCallbacks(again)
         val wake = rule.wakeAt()
         if (wake != DriveRule.NEVER) main.postDelayed(again, (wake - now).coerceAtLeast(1L))

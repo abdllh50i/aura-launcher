@@ -11,6 +11,7 @@ import com.abdllh.aura.nav.guide.LimitNow
 import com.abdllh.aura.nav.guide.Limits
 import com.abdllh.aura.nav.guide.SpotAlert
 import com.abdllh.aura.nav.guide.SpotRow
+import com.abdllh.aura.system.CarSpeed
 import java.util.IdentityHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import kotlin.math.abs
@@ -44,7 +45,10 @@ object RoadWatch {
      */
     class State(val limit: Int, val spot: MapExtras.Spot?, val metres: Int, val speedKmh: Int, val limitFromMap: Boolean = false, val estimate: Int = 0) {
         /** Faster than the limit by more than a needle's width. */
-        val over: Boolean get() = limit > 0 && speedKmh > limit + 3
+        val over: Boolean get() = over(speedKmh)
+
+        /** The same of the speed that is shown now: it changes many times between two fixes ([CarSpeed]). */
+        fun over(v: Int?): Boolean = v != null && limit > 0 && v > limit + 3
     }
 
     var state = State(0, null, 0, 0)
@@ -77,7 +81,7 @@ object RoadWatch {
 
     private fun onFix(l: Location) {
         val here = LatLon(l.latitude, l.longitude)
-        val speed = if (l.hasSpeed()) l.speed * 3.6 else 0.0
+        val speed = CarSpeed.kmh?.toDouble() ?: if (l.hasSpeed()) l.speed * 3.6 else 0.0
         val moving = speed > 8 && l.hasBearing()
         val heading = if (moving) l.bearing.toDouble() else null
         val now = SystemClock.elapsedRealtime()

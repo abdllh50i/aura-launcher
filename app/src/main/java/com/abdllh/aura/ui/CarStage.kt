@@ -20,6 +20,7 @@ import android.view.animation.PathInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import com.abdllh.aura.R
+import com.abdllh.aura.system.CarLamps
 import org.json.JSONObject
 import java.lang.ref.WeakReference
 import kotlin.math.abs
@@ -35,7 +36,7 @@ import kotlin.math.sign
  * word alone, and nothing shows at rest. It turns whatever the car is doing: a passenger turns it. No frame goes to the GPU when nobody can take it: under another panel its thread
  * would hang in the swap two frames later.
  *
- * A door of his car that opens opens on it too ([setOpen], [CarParts]), and while one stands open the car rests where that one is seen ([angleFor]). Its lamps are on while his are ([setLamps]).
+ * A door of his car that opens opens on it too ([setOpen], [CarParts]), and while one stands open the car rests where that one is seen ([angleFor]). Its lamps are on while his are ([setLamps]), and its indicators blink with the car's ([setBlink]).
  */
 class CarStage(context: Context) : FrameLayout(context) {
     private val table = CarTable.of(context)
@@ -73,8 +74,10 @@ class CarStage(context: Context) : FrameLayout(context) {
     private val openAt = LongArray(CarParts.NAMES.size)
     private val openMs = LongArray(CarParts.NAMES.size)
     private var swinging = false
-    private var lampsOn = true
+    private var beam = 2
     private var lampsAnim: ValueAnimator? = null
+    private var blink = 0
+    private var blinkAnim: ValueAnimator? = null
     private var restAsked = home.toInt()
     private var restFor = home.toInt()
     private var restMix = 1f
@@ -272,22 +275,63 @@ class CarStage(context: Context) : FrameLayout(context) {
         scheduleHome()
     }
 
-    /** The car's lamps, as his car has them ([com.abdllh.aura.system.CarLamps]): on in a moment, off a little slower, as a lamp goes. */
-    fun setLamps(on: Boolean, animate: Boolean = true) {
-        if (on == lampsOn) return
-        lampsOn = on
+    /** The car's lamps, as the real one has them ([CarLamps.beam]: none, the position lamps, dipped, high): on in a moment, off a little slower, as a lamp goes. */
+    fun setLamps(to: Int, animate: Boolean = true) {
+        if (to == beam) return
+        val up = to > beam
+        beam = to
         lampsAnim?.cancel()
         lampsAnim = null
-        val to = if (on) 1f else 0f
+        val front = when (to) { 0 -> 0f; 1 -> POSITION; else -> 1f }
+        val rear = if (to == 0) 0f else 1f
+        val high = if (to == 3) 1f else 0f
         if (!animate || !isShown) {
-            state.lamps = to
+            state.front = front
+            state.rear = rear
+            state.high = high
             redraw()
             return
         }
-        lampsAnim = ValueAnimator.ofFloat(state.lamps, to).apply {
-            duration = if (on) LAMPS_ON_MS else LAMPS_OFF_MS
+        val f = state.front
+        val r = state.rear
+        val h = state.high
+        lampsAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = if (up) LAMPS_ON_MS else LAMPS_OFF_MS
             interpolator = Motion.MOVE
-            addUpdateListener { state.lamps = it.animatedValue as Float; redraw() }
+            addUpdateListener {
+                val k = it.animatedValue as Float
+                state.front = f + (front - f) * k
+                state.rear = r + (rear - r) * k
+                state.high = h + (high - h) * k
+                redraw()
+            }
+            start()
+        }
+    }
+
+    /** Its indicators' lamps, on and off with the car's own ([CarLamps.blink]). */
+    fun setBlink(bits: Int) {
+        if (bits == blink) return
+        blink = bits
+        blinkAnim?.cancel()
+        blinkAnim = null
+        val left = if (bits and CarLamps.LEFT != 0) 1f else 0f
+        val right = if (bits and CarLamps.RIGHT != 0) 1f else 0f
+        if (!isShown) {
+            state.left = left
+            state.right = right
+            return
+        }
+        val l = state.left
+        val r = state.right
+        blinkAnim = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = if (bits != 0) BLINK_ON_MS else BLINK_OFF_MS
+            addUpdateListener {
+                val k = it.animatedValue as Float
+                state.left = l + (left - l) * k
+                state.right = r + (right - r) * k
+                redraw()
+            }
             start()
         }
     }
@@ -309,6 +353,7 @@ class CarStage(context: Context) : FrameLayout(context) {
         stopAnim()
         restAnim?.cancel()
         lampsAnim?.end()
+        blinkAnim?.end()
         removeCallbacks(goHome)
         Choreographer.getInstance().removeFrameCallback(frameCallback)
         ticking = false
@@ -580,6 +625,11 @@ class CarStage(context: Context) : FrameLayout(context) {
         private val SHUTTING = PathInterpolator(.4f, 0f, .6f, 1f)
         private const val LAMPS_ON_MS = 160L
         private const val LAMPS_OFF_MS = 280L
+        /** An indicator's lamp is on for 330 ms. */
+        private const val BLINK_ON_MS = 60L
+        private const val BLINK_OFF_MS = 120L
+        /** The position lamps alone, against the dipped beam. */
+        private const val POSITION = .38f
         /** Everything is shut again: so long until the car turns back, for the last door to be seen closing. */
         private const val SHUT_IDLE_MS = 1100L
         // the frames that show what stands open: the showroom angle's mirror image, from behind on either side, nearly from the front
@@ -637,7 +687,7 @@ class CarStage(context: Context) : FrameLayout(context) {
                     .put("fps", ((g?.partsFps ?: 0f) * 10).roundToInt() / 10.0)
                     .put("fine", (g?.partsFine ?: 0f).toDouble())
                     .put("open", s?.openBits ?: 0))
-                .put("lamps", com.abdllh.aura.system.CarLamps.report().put("in", g?.lampsIn == true).put("error", g?.lampsError ?: JSONObject.NULL).put("shown", s?.lampsOn ?: JSONObject.NULL))
+                .put("lamps", com.abdllh.aura.system.CarLamps.report().put("in", g?.lampsIn == true).put("error", g?.lampsError ?: JSONObject.NULL).put("shown", s?.beam ?: JSONObject.NULL))
                 .put("frameNow", s?.let { Math.floorMod(it.pos.roundToInt(), it.n) } ?: JSONObject.NULL)
                 .put("windowDownsOnCar", windowDowns)
                 .put("stageDowns", stageDowns)

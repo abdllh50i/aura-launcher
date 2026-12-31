@@ -13,6 +13,7 @@ import com.abdllh.aura.nav.drive.TurnWords
 import com.abdllh.aura.nav.drive.moveMs
 import com.abdllh.aura.nav.drive.showCard
 import com.abdllh.aura.nav.drive.up
+import com.abdllh.aura.system.CarSpeed
 import com.abdllh.aura.system.DriveState
 import com.abdllh.aura.ui.Fonts
 import com.abdllh.aura.ui.Motion
@@ -26,7 +27,6 @@ import com.abdllh.aura.ui.look
 import com.abdllh.aura.ui.surfaceImage
 import com.abdllh.aura.ui.withUnit
 import com.abdllh.aura.util.Prefs
-import kotlin.math.roundToInt
 
 /**
  * What he watches at speed (SPEC.md section 6.2, simple/CHANGES.md section 4): the shade under the strip, and three cards of glass at x 16..380 with the map between them: turn y 48, speed y 268 with Saher inside it when real, ETA y 392. With
@@ -45,7 +45,6 @@ internal class DriveColumn(panel: MapsPanel) : MapsPart(panel) {
 
     private var listening = false
     private var covered = false
-    private var kmh: Int? = null
     private var gpsLost = false
     private var lastHint = ""
     /** The trip End took off, for 5 s of `رجّعها`: the route stays in memory, and [NavSession] resumes from the car's place. */
@@ -90,6 +89,7 @@ internal class DriveColumn(panel: MapsPanel) : MapsPart(panel) {
         listening = on
         if (on) {
             CarLocation.addListener(onFix)
+            CarSpeed.addListener(onSpeed)
             RoadWatch.addListener(onRoad)
             DriveState.addListener(onDrive)
             // (what came while it was away; a fix older than the design's 5 s is no fix)
@@ -97,6 +97,7 @@ internal class DriveColumn(panel: MapsPanel) : MapsPart(panel) {
             if (l != null && ageMs(l) < FIX_MAX_AGE_MS) takeFix(l) else gone()
         } else {
             CarLocation.removeListener(onFix)
+            CarSpeed.removeListener(onSpeed)
             RoadWatch.removeListener(onRoad)
             DriveState.removeListener(onDrive)
             root.removeCallbacks(fixGone)
@@ -105,6 +106,7 @@ internal class DriveColumn(panel: MapsPanel) : MapsPart(panel) {
 
     // ------------------------------------------------------------------------------------------ what it hears
     private val onFix: (Location) -> Unit = { takeFix(it) }
+    private val onSpeed: () -> Unit = { syncSpeed() }
     private val onRoad: () -> Unit = { syncRoad() }
     private val onDrive: () -> Unit = {
         syncCards()
@@ -120,9 +122,6 @@ internal class DriveColumn(panel: MapsPanel) : MapsPart(panel) {
         if (age >= FIX_MAX_AGE_MS) return
         root.removeCallbacks(fixGone)
         root.postDelayed(fixGone, FIX_MAX_AGE_MS - age)
-        val v = if (l.hasSpeed()) l.speed * 3.6f else null
-        // (GPS reports 1-3 km/h for a parked car: that is standing still)
-        kmh = v?.let { if (it < 3f) 0 else it.roundToInt() }
         val was = gpsLost
         gpsLost = false
         syncRoad()
@@ -132,7 +131,6 @@ internal class DriveColumn(panel: MapsPanel) : MapsPart(panel) {
     private val fixGone = Runnable { gone() }
 
     private fun gone() {
-        kmh = null
         gpsLost = true
         syncRoad()
         sync()
@@ -186,9 +184,14 @@ internal class DriveColumn(panel: MapsPanel) : MapsPart(panel) {
 
     private fun syncRoad() {
         if (!built) return
-        val w = RoadWatch.state
-        speed.set(kmh, w.limit, w.over)
+        syncSpeed()
         syncSaher(NavSession.state == NavSession.State.NAVIGATING, NavSession.state == NavSession.State.IDLE && DriveState.moving && !covered)
+    }
+
+    private fun syncSpeed() {
+        if (!built) return
+        val w = RoadWatch.state
+        speed.set(CarSpeed.shown, w.limit, w.over(CarSpeed.shown))
     }
 
     private fun guiding() {

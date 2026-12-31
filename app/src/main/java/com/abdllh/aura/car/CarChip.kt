@@ -70,8 +70,9 @@ internal class CarChip(ctx: Context) : View(ctx), Recolours {
         // (the hint: only of a car that has something to show, and not again after the first drive)
         if (quiet && mayHint) { mayHint = false; Prefs.carHints = Prefs.CAR_KNOWN }
         if (hinted && DriveState.moving) mayHint = false
-        val hint = open == null && worst == null && low == null && mayHint && DriveState.parked && (CarLink.open != null || CarLink.tyres != null)
-        val say = open ?: worst?.let { CarNews.wheel(context, it, wheels[it]) } ?: low?.let { context.getString(R.string.car_fuel_low, "$it") } ?: if (hint) context.getString(R.string.car_hint) else null
+        val esc = if (open == null && worst == null && low == null && CarLink.esc == false) context.getString(R.string.car_esc_off) else null
+        val hint = open == null && worst == null && low == null && esc == null && mayHint && DriveState.parked && (CarLink.open != null || CarLink.tyres != null)
+        val say = open ?: worst?.let { CarNews.wheel(context, it, wheels[it]) } ?: low?.let { context.getString(R.string.car_fuel_low, "$it") } ?: esc ?: if (hint) context.getString(R.string.car_hint) else null
         if (hint && !hinted) { hinted = true; Prefs.carHints++ }
         if (say != null) {
             val hot = if (open != null) DriveState.moving else worst != null && wheels[worst] == CarNews.Wheel.EMPTY

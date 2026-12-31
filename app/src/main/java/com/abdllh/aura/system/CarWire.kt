@@ -24,6 +24,22 @@ object CarWire {
     const val RAW_STATUS = 0x54
     /** The box makers' general message: many small ones under one kind, told apart by its first data byte. */
     const val RAW_BASIC = 0x7D
+    const val BASIC_LAMPS = 0x01
+    const val BASIC_SPEED = 0x03
+    const val BASIC_ODOMETER = 0x04
+    /** The car's own settings, one at a time: which, and what it stands at. Said only when one changes. */
+    const val RAW_SETTING = 0x52
+    const val SETTING_ESC = 0x50
+
+    /** The lamps' bits as the box has them; an indicator's is on and off with its lamp. */
+    const val LAMP_POSITION = 0x80
+    const val LAMP_DIPPED = 0x40
+    const val LAMP_HIGH = 0x20
+    const val LAMP_LEFT = 0x10
+    const val LAMP_RIGHT = 0x08
+
+    /** What goes to the box for the air conditioning: six bytes with one button's bit in them, and the same with none when it is let go. */
+    const val ORDER_AIR = 0x86
 
     /** The top bit of the six door bits in a frame and in a raw message. */
     private const val FRAME_DOOR_TOP = 0x80
@@ -31,6 +47,8 @@ object CarWire {
 
     /** More than two turns of the steering wheel is no angle (the firmware itself stops at 550). */
     private const val STEER_MAX = 720f
+    private const val KMH_MAX = 300f
+    private const val KM_MAX = 2_000_000
 
     /** What one message says; what it does not speak of is null. Wheels: front left, front right, back left, back right. */
     class Said(
@@ -45,6 +63,12 @@ object CarWire {
         val volts: Float? = null,
         val fuel: Int? = null,
         val serviceKm: Int? = null,
+        /** [LAMP_POSITION] and the others, all of them at this moment. */
+        val lamps: Int? = null,
+        val kmh: Float? = null,
+        val odoKm: Int? = null,
+        /** The car keeps itself from skidding (its ESC): false when that is switched off. */
+        val esc: Boolean? = null,
     )
 
     private fun u(b: ByteArray, i: Int) = b[i].toInt() and 0xFF
@@ -86,6 +110,13 @@ object CarWire {
             RAW_STATUS -> if (n < 3) null else Said(volts = valueOf(d(1))?.let { it / 10f }, fuel = d(2).takeIf { it in 1..100 })
             RAW_RADAR_BACK -> if (n < 4) null else Said(radarBack = List(4) { rawLevel(d(it)) })
             RAW_RADAR_FRONT -> if (n < 4) null else Said(radarFront = List(4) { rawLevel(d(it)) })
+            RAW_BASIC -> if (n < 2) null else when (d(0)) {
+                BASIC_LAMPS -> Said(lamps = d(1))
+                BASIC_SPEED -> if (n < 3) null else ((d(1) + d(2) * 256) / 100f).let { if (it > KMH_MAX) null else Said(kmh = it) }
+                BASIC_ODOMETER -> if (n < 4) null else (d(1) + d(2) * 256 + d(3) * 65536).let { if (it in 1..KM_MAX) Said(odoKm = it) else null }
+                else -> null
+            }
+            RAW_SETTING -> if (n < 2 || d(0) != SETTING_ESC) null else when (d(1)) { 1 -> Said(esc = true); 2 -> Said(esc = false); else -> null }
             else -> null
         }
     }
@@ -105,6 +136,20 @@ object CarWire {
         var open = 0
         for (i in 0..5) if (b and (top shr i) != 0) open = open or (1 shl i)
         return open
+    }
+
+    /**
+     * What burns in front: 0 nothing, 1 the position lamps alone, 2 the dipped beam, 3 the high one. [wire] is the unit's own lamp wire, which is live with any of them and says nothing of which;
+     * [box] the box's last word, null before its first (it speaks only when something changes). Nobody knows: dipped, as a car is mostly seen.
+     */
+    fun beam(wire: Boolean?, box: Int?): Int {
+        val lit = if (box == null) 0 else box and (LAMP_POSITION or LAMP_DIPPED or LAMP_HIGH)
+        return when {
+            lit and LAMP_HIGH != 0 -> 3 // (a flash of it by day, too)
+            wire == false || wire == null && box != null && lit == 0 -> 0
+            lit == LAMP_POSITION -> 1
+            else -> 2
+        }
     }
 
     // --- the log line round a raw message ---
@@ -162,6 +207,13 @@ object CarWire {
 
     fun makeRawDoors(open: Int, serviceKm: Int) = makeRaw(RAW_DOORS, doorByte(open, RAW_DOOR_TOP), serviceKm shr 8 and 0xFF, serviceKm and 0xFF)
 
+    fun makeRawSpeed(kmh: Float) = (kmh * 100).roundToInt().let { makeRaw(RAW_BASIC, BASIC_SPEED, it and 0xFF, it shr 8 and 0xFF, 0, 0) }
+
+    fun makeRawOdometer(km: Int) = makeRaw(RAW_BASIC, BASIC_ODOMETER, km and 0xFF, km shr 8 and 0xFF, km shr 16 and 0xFF, 0, 0)
+
+    /** One button of the air conditioning held: [bit] in the byte [at] of the six. No bit: let go. */
+    fun airOrder(at: Int, bit: Int) = makeRaw(ORDER_AIR, *IntArray(6) { if (it == at) bit else 0 })
+
     fun makeRawSteer(degrees: Float) = (-degrees * 10).roundToInt().let { makeRaw(RAW_STEER, it shr 8 and 0xFF, it and 0xFF) }
 
     private fun doorByte(open: Int, top: Int): Int {
@@ -190,11 +242,11 @@ object CarWire {
         val b = now.steer
         val turned = if (a == null || b == null) a != b else abs(a - b) >= STEER_STEP
         return turned || told.open != now.open || told.radar != now.radar || told.tyres != now.tyres ||
-            told.volts != now.volts || told.fuel != now.fuel || told.serviceKm != now.serviceKm
+            told.volts != now.volts || told.fuel != now.fuel || told.serviceKm != now.serviceKm || told.odoKm != now.odoKm || told.esc != now.esc
     }
 }
 
-/** What is known of the car at one moment; [CarLink]'s properties are these. */
+/** What is known of the car at one moment; [CarLink]'s properties are these. (Its lamps and its speed change many times a second and go their own ways: [CarLamps], [CarSpeed].) */
 data class CarNow(
     val open: Int? = null,
     val steer: Float? = null,
@@ -203,6 +255,8 @@ data class CarNow(
     val volts: Float? = null,
     val fuel: Int? = null,
     val serviceKm: Int? = null,
+    val odoKm: Int? = null,
+    val esc: Boolean? = null,
 )
 
 /**
@@ -271,6 +325,8 @@ class CarState {
         s.volts?.let { now = now.copy(volts = it) }
         s.fuel?.let { now = now.copy(fuel = it) }
         s.serviceKm?.let { now = now.copy(serviceKm = it) }
+        s.odoKm?.let { now = now.copy(odoKm = it) }
+        s.esc?.let { now = now.copy(esc = it) }
     }
 
     /**
@@ -309,12 +365,12 @@ class CarState {
 
     private fun swap(o: Int, l: Int, r: Int) = (o and (l or r).inv()) or (if (o and l != 0) r else 0) or (if (o and r != 0) l else 0)
 
-    /** The CAN app went away: what changes from one moment to the next is not known any more. The tyres change slowly and stay. */
+    /** The CAN app went away: what changes from one moment to the next is not known any more, nor what the car sets back by itself (its ESC is on at every start). The tyres change slowly and stay. */
     fun gone() {
         doorsFramed = false
         radarFramed = false
         steerFramed = null
-        now = now.copy(open = null, steer = null, radar = null)
+        now = now.copy(open = null, steer = null, radar = null, esc = null)
     }
 
     /**

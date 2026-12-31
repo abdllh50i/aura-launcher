@@ -19,6 +19,74 @@ class CarWireTest {
     private fun frame(hex: String) = CarWire.frame(b(hex))
     private fun raw(hex: String) = CarWire.raw(b(hex))
 
+    // --- as the owner's car sent them on 2026-12-31 (its kilometres are made up here) ---
+
+    @Test fun itsLamps() {
+        assertEquals(0xC0, raw("2E7D0201C0BF")!!.lamps) // dipped
+        assertEquals(0xE0, raw("2E7D0201E09F")!!.lamps) // and high
+        assertEquals(0xD8, raw("2E7D0201D8A7")!!.lamps) // dipped, both indicators
+        assertEquals(0x80, raw("2E7D020180FF")!!.lamps) // the position lamps alone
+        assertEquals(0, raw("2E7D0201007F")!!.lamps)
+        assertNull("cut short", raw("2E7D0201"))
+        assertNull(CarWire.raw(CarWire.makeRaw(CarWire.RAW_BASIC, CarWire.BASIC_LAMPS)))
+    }
+
+    @Test fun itsSpeed() {
+        assertEquals(18f, raw("2E7D0503080700006B")!!.kmh!!, .001f)
+        assertEquals(14.4f, raw("2E7D0503A0050000D5")!!.kmh!!, .001f)
+        for (v in floatArrayOf(0f, .06f, 57.21f, 119.94f, 240f)) assertEquals(v, CarWire.raw(CarWire.makeRawSpeed(v))!!.kmh!!, .006f)
+        assertNull("no car drives so fast", CarWire.raw(CarWire.makeRaw(CarWire.RAW_BASIC, CarWire.BASIC_SPEED, 0xFF, 0xFF, 0, 0)))
+        assertNull(CarWire.raw(CarWire.makeRaw(CarWire.RAW_BASIC, CarWire.BASIC_SPEED, 1)))
+    }
+
+    @Test fun itsOdometer() {
+        for (km in intArrayOf(1, 255, 256, 12_345, 70_000, 1_234_567)) assertEquals(km, CarWire.raw(CarWire.makeRawOdometer(km))!!.odoKm)
+        assertNull("not said", CarWire.raw(CarWire.makeRawOdometer(0)))
+        assertNull(CarWire.raw(CarWire.makeRaw(CarWire.RAW_BASIC, CarWire.BASIC_ODOMETER, 0xFF, 0xFF, 0xFF, 0, 0)))
+    }
+
+    @Test fun itsStabilityControl() {
+        assertEquals(true, CarWire.raw(CarWire.makeRaw(CarWire.RAW_SETTING, CarWire.SETTING_ESC, 1))!!.esc)
+        assertEquals(false, CarWire.raw(CarWire.makeRaw(CarWire.RAW_SETTING, CarWire.SETTING_ESC, 2))!!.esc)
+        assertNull(CarWire.raw(CarWire.makeRaw(CarWire.RAW_SETTING, CarWire.SETTING_ESC, 0)))
+        assertNull("another setting", CarWire.raw(CarWire.makeRaw(CarWire.RAW_SETTING, 0x14, 2)))
+    }
+
+    @Test fun whatElseTheGeneralMessageSaysIsNotTakenForThese() {
+        for (kind in intArrayOf(0x00, 0x02, 0x05, 0x06, 0x07, 0x09, 0x0A, 0x0B)) assertNull(CarWire.raw(CarWire.makeRaw(CarWire.RAW_BASIC, kind, 0x80, 1, 0, 0)))
+        assertNull(CarWire.raw(CarWire.makeRaw(CarWire.RAW_BASIC)))
+    }
+
+    @Test fun whatBurnsInFront() {
+        for (wire in listOf(true, null)) {
+            assertEquals("nobody said which", 2, CarWire.beam(wire, null))
+            assertEquals(1, CarWire.beam(wire, 0x80))
+            assertEquals(2, CarWire.beam(wire, 0xC0))
+            assertEquals(3, CarWire.beam(wire, 0xE0))
+            assertEquals("an indicator is no lamp in front", 1, CarWire.beam(wire, 0x98))
+        }
+        assertEquals(0, CarWire.beam(false, null))
+        assertEquals("the wire is dead", 0, CarWire.beam(false, 0xC0))
+        assertEquals("flashed by day", 3, CarWire.beam(false, 0x20))
+        assertEquals(0, CarWire.beam(null, 0x00))
+        assertEquals("on, but the box has not said with what", 2, CarWire.beam(true, 0x10))
+    }
+
+    /** The orders that worked the owner's air conditioning, byte for byte, and the let-go that follows each. */
+    @Test fun theClimatesOrders() {
+        fun order(k: CarAir.Key) = CarWire.hex(CarWire.airOrder(k.at, k.bit)).replace(" ", "")
+        assertEquals("2E860600000000000073", CarWire.hex(CarWire.airOrder(0, 0)).replace(" ", ""))
+        assertEquals("2E860600020000000071", order(CarAir.Key.FAN_UP))
+        assertEquals("2E860600010000000072", order(CarAir.Key.FAN_DOWN))
+        assertEquals("2E860600000002000071", order(CarAir.Key.WARMER))
+        assertEquals("2E860600000001000072", order(CarAir.Key.COLDER))
+        assertEquals("2E860602000000000071", order(CarAir.Key.COOL))
+        assertEquals("2E86060400000000006F", order(CarAir.Key.INSIDE))
+        assertEquals("2E860610000000000063", order(CarAir.Key.FRONT))
+        assertEquals("2E860640000000000033", order(CarAir.Key.WAY))
+        assertEquals("2E8606800000000000F3", order(CarAir.Key.POWER))
+    }
+
     // --- frames ---
 
     @Test fun aDoorFrame() {

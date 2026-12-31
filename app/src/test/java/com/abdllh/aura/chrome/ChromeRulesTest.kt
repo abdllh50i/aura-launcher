@@ -14,6 +14,24 @@ class ChromeRulesTest {
         assertEquals("centred in x 292..1008", 650 * 2, x.first() + x.last())
     }
 
+    @Test fun sevenTilesEvenlyInTheCapsule() {
+        val x = (0 until 7).map { ChromeRules.tileX(it, 7) }
+        assertEquals(listOf(343, 445, 548, 650, 752, 855, 957), x)
+        assertEquals("centred in x 292..1008", 650 * 2, x.first() + x.last())
+    }
+
+    /** Next to each other without a gap, on whole pixels, and none reaches over the capsule's end by more than what rounding leaves. */
+    @Test fun theHitsFillTheCapsule() {
+        for (n in 6..7) {
+            val w = ChromeRules.tileW(n)
+            assertEquals(0, w % 2)
+            for (i in 1 until n) assertTrue(ChromeRules.tileX(i, n) - ChromeRules.tileX(i - 1, n) <= w)
+            assertTrue(ChromeRules.tileX(0, n) - w / 2 in 290..292)
+            assertTrue(ChromeRules.tileX(n - 1, n) + w / 2 in 1008..1010)
+        }
+        assertEquals(120, ChromeRules.tileW())
+    }
+
     @Test fun theSongCardOnMapsOnly() {
         assertTrue(ChromeRules.songCard(Screens.MAPS, true))
         assertFalse("no song", ChromeRules.songCard(Screens.MAPS, false))
