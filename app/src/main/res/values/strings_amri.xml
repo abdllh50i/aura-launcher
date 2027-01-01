@@ -27,6 +27,11 @@
     <string name="amri_date">Today is %1$s</string>
     <string name="amri_thanks">You\'re welcome</string>
     <string name="amri_who">I\'m %1$s, your car\'s assistant</string>
+    <string name="amri_hello_peace">And peace be upon you</string>
+    <string name="amri_hello_morning">Good morning</string>
+    <string name="amri_hello_evening">Good evening</string>
+    <string name="amri_hello_how">All good. What can I do for you?</string>
+    <string name="amri_hello_hi">Hello. What can I do for you?</string>
     <string name="amri_slow">That took too long</string>
 
     <!-- what the nearby search looks for (spoken in the answers) -->
@@ -53,6 +58,26 @@
     <string name="amri_air_way">Changed where the air goes</string>
     <string name="amri_air_ask">The car does not tell me its temperature. Say “cooler” or “warmer”</string>
     <string name="amri_air_none">I cannot reach the air conditioning from here</string>
+    <!-- what the car says of its climate after an order -->
+    <string name="amri_air_doing">On it…</string>
+    <string name="amri_air_at">It is set to %1$s</string>
+    <string name="amri_air_at_fan">It is set to %1$s, fan at %2$d</string>
+    <string name="amri_air_on_at">Air conditioning on, set to %1$s</string>
+    <string name="amri_air_is_off">The air conditioning is off</string>
+    <string name="amri_air_fan_at">Fan at %1$d</string>
+    <string name="amri_air_degrees">%1$s degrees</string>
+    <string name="amri_air_degrees_half">%1$s.5 degrees</string>
+    <string name="amri_air_coldest">the coldest</string>
+    <string name="amri_air_hottest">the hottest</string>
+    <string name="amri_air_cool_on">A/C on</string>
+    <string name="amri_air_cool_off">A/C off</string>
+    <string name="amri_air_inside_on">Air from inside the car</string>
+    <string name="amri_air_inside_off">Air from outside</string>
+    <string name="amri_air_front_on">Defrost on</string>
+    <string name="amri_air_front_off">Defrost off</string>
+    <string name="amri_air_way_at">Air to the %1$s</string>
+    <string name="amri_air_deaf">I pressed it, and nothing changed</string>
+    <string name="amri_air_unsure">I do not know its temperature yet. Say “cooler” or “warmer”</string>
     <string name="amri_call">Calling %1$s</string>
     <string name="amri_call_which">Call whom?</string>
     <string name="amri_call_none">No “%1$s” among the names</string>

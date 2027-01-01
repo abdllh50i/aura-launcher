@@ -87,6 +87,16 @@ class CarWireTest {
         assertEquals("2E8606800000000000F3", order(CarAir.Key.POWER))
     }
 
+    /** What the owner's box was asked on 2027-01-01, and what it said. */
+    @Test fun theClimateAsked() {
+        assertEquals("2E90022100 4C".replace(" ", ""), CarWire.hex(CarWire.question(CarWire.RAW_AIR)))
+        val a = CarWire.raw(CarWire.bytes("2E21040400000BCB")!!)!!.air!!
+        assertEquals(AirNow(temp = 11, fan = 0, way = 0, bits = ClimateRule.INSIDE), a)
+        assertEquals("23", ClimateRule.words(a.temp))
+        assertEquals("2E21040400000BCB", CarWire.hex(CarWire.makeRawAir(a)))
+        assertNull("cut short", CarWire.raw(CarWire.bytes("2E210304000BCC")!!))
+    }
+
     // --- frames ---
 
     @Test fun aDoorFrame() {
@@ -234,7 +244,7 @@ class CarWireTest {
         assertNull(raw("2E54020102"))
         assertNull(raw("2E22030102030000"))
         assertNull(raw("2E7D06060000000000"))     // only counted
-        assertNull(raw("2E2106000000000000D8"))   // (the air)
+        assertNull(raw("2E3106000000000000C8"))   // (the 360's)
         assertNotNull(raw("2E3A03200000"))        // without its check byte, by hand: enough
     }
 

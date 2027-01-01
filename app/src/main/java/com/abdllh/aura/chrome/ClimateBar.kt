@@ -12,6 +12,8 @@ import android.view.View
 import android.widget.FrameLayout
 import com.abdllh.aura.R
 import com.abdllh.aura.system.CarAir
+import com.abdllh.aura.system.CarClimate
+import com.abdllh.aura.system.ClimateRule
 import com.abdllh.aura.ui.EdgeLight
 import com.abdllh.aura.ui.Fonts
 import com.abdllh.aura.ui.Motion
@@ -27,14 +29,24 @@ import com.abdllh.aura.ui.Type
 import com.abdllh.aura.ui.at
 import com.abdllh.aura.ui.lp
 import com.abdllh.aura.ui.plateView
+import com.abdllh.aura.voice.ClimateTalk
 
 /**
  * The car's air conditioning, a low bar of glass right over the bottom row, from the driver's side on: power, warmer and colder, more and less fan, then the four buttons used in between. The buttons
- * of the car's own panel and no more ([CarAir]): the car does not say what it stands at, so there is no number here and nothing is shown as on. A press answers with its tick and a light in the button.
- * The same pixels in both languages. It goes at a touch outside, at a second tap on its tile, with the screen, or [IDLE_MS] after the last touch.
+ * of the car's own panel and no more ([CarAir]). What the car says it stands at ([CarClimate]) is in them: the degrees and the fan's level in place of their glyphs, a button that is on in the accent, where
+ * the air goes in its word; of what is not known nothing is claimed, and the glyph stays. A press answers with its tick and a light in the button. The same pixels in both languages. It goes at a touch
+ * outside, at a second tap on its tile, with the screen, or [IDLE_MS] after the last touch.
  */
 internal class ClimateBar(ctx: Context) : Sheet(ctx, low = Rect(X, Y, X + W, Y + H)) {
     private val idle = Runnable { close() }
+    private val power: Key
+    private val temp = middle(R.drawable.ic_therm, R.string.climate_temp)
+    private val fan = middle(R.drawable.ic_fan, R.string.climate_fan)
+    private val cool = switch(R.drawable.ic_snow, R.string.climate_cool, CarAir.Key.COOL)
+    private val inside = switch(R.drawable.ic_inside_air, R.string.climate_inside, CarAir.Key.INSIDE)
+    private val front = switch(R.drawable.ic_defrost, R.string.climate_front, CarAir.Key.FRONT)
+    private val way = switch(R.drawable.ic_airway, R.string.climate_way, CarAir.Key.WAY)
+    private val onClimate: (Int) -> Unit = { sync() }
 
     init {
         val row = FrameLayout(ctx)
@@ -43,24 +55,37 @@ internal class ClimateBar(ctx: Context) : Sheet(ctx, low = Rect(X, Y, X + W, Y +
             row.addView(v, at(x, PAD, w, KEY_H))
             x += w + GAP
         }
-        put(Key(ctx, R.drawable.ic_power, 0, R.string.climate_power, POWER_W, 32) { go(CarAir.Key.POWER) }, POWER_W)
-        put(rocker(R.drawable.ic_therm, R.string.climate_temp, CarAir.Key.COLDER, R.string.climate_colder, { Palette.accentInk }, CarAir.Key.WARMER, R.string.climate_warmer, { warm() }), ROCKER_W)
-        put(rocker(R.drawable.ic_fan, R.string.climate_fan, CarAir.Key.FAN_DOWN, R.string.climate_fan_down, { Palette.ink }, CarAir.Key.FAN_UP, R.string.climate_fan_up, { Palette.ink }), ROCKER_W)
-        for ((icon, word, key) in listOf(
-            Triple(R.drawable.ic_snow, R.string.climate_cool, CarAir.Key.COOL),
-            Triple(R.drawable.ic_inside_air, R.string.climate_inside, CarAir.Key.INSIDE),
-            Triple(R.drawable.ic_defrost, R.string.climate_front, CarAir.Key.FRONT),
-            Triple(R.drawable.ic_airway, R.string.climate_way, CarAir.Key.WAY)
-        )) put(Key(ctx, icon, word, word, KEY_W, 30) { go(key) }, KEY_W)
+        power = Key(ctx, R.drawable.ic_power, 0, R.string.climate_power, POWER_W, 32) { go(CarAir.Key.POWER) }
+        put(power, POWER_W)
+        put(rocker(temp, CarAir.Key.COLDER, R.string.climate_colder, { Palette.accentInk }, CarAir.Key.WARMER, R.string.climate_warmer, { warm() }), ROCKER_W)
+        put(rocker(fan, CarAir.Key.FAN_DOWN, R.string.climate_fan_down, { Palette.ink }, CarAir.Key.FAN_UP, R.string.climate_fan_up, { Palette.ink }), ROCKER_W)
+        for (k in listOf(cool, inside, front, way)) put(k, KEY_W)
         panel.addView(row, lp(W, H))
+    }
+
+    private fun middle(icon: Int, word: Int) = Key(context, icon, word, 0, ROCKER_W - 2 * STEP_W, 26, bare = true)
+
+    private fun switch(icon: Int, word: Int, key: CarAir.Key) = Key(context, icon, word, word, KEY_W, 30) { go(key) }
+
+    /** What the car says now; what it does not, as if there were nothing to say. */
+    private fun sync() {
+        val c = CarClimate
+        power.on = c.running == true
+        temp.number = c.temp?.let { ClimateRule.label(it) }
+        fan.number = c.fan?.takeIf { it > 0 }?.toString()
+        fan.dim = c.running == false
+        cool.on = c.on(ClimateRule.COOL) == true
+        inside.on = c.on(ClimateRule.INSIDE) == true
+        front.on = c.on(ClimateRule.FRONT) == true
+        way.word = context.getString(c.way?.let { ClimateTalk.WAYS[it] } ?: R.string.climate_way)
     }
 
     private fun go(key: CarAir.Key) = CarAir.press(context, key)
 
     /** Minus and plus on one plate, what they are of between them. */
-    private fun rocker(icon: Int, word: Int, less: CarAir.Key, lessWord: Int, lessInk: () -> Int, more: CarAir.Key, moreWord: Int, moreInk: () -> Int): View = FrameLayout(context).apply {
+    private fun rocker(middle: Key, less: CarAir.Key, lessWord: Int, lessInk: () -> Int, more: CarAir.Key, moreWord: Int, moreInk: () -> Int): View = FrameLayout(context).apply {
         addView(context.plateView(RADIUS, lit = true) { Palette.fill }, at(0, 0, ROCKER_W, KEY_H))
-        addView(Key(context, icon, word, 0, ROCKER_W - 2 * STEP_W, 26, bare = true), at(STEP_W, 0, ROCKER_W - 2 * STEP_W, KEY_H))
+        addView(middle, at(STEP_W, 0, ROCKER_W - 2 * STEP_W, KEY_H))
         addView(Key(context, R.drawable.ic_minus, 0, lessWord, STEP_W, 32, lessInk, bare = true, holds = true) { go(less) }, at(0, 0, STEP_W, KEY_H))
         addView(Key(context, R.drawable.ic_plus, 0, moreWord, STEP_W, 32, moreInk, bare = true, holds = true) { go(more) }, at(ROCKER_W - STEP_W, 0, STEP_W, KEY_H))
     }
@@ -68,9 +93,18 @@ internal class ClimateBar(ctx: Context) : Sheet(ctx, low = Rect(X, Y, X + W, Y +
     /** Amber as a glyph on glass: by day the token is too light for it. */
     private fun warm(): Int = if (Palette.dark) Palette.warn else 0xFFB26A00.toInt()
 
-    override fun onOpen() = stay()
+    override fun onOpen() {
+        CarClimate.addListener(onClimate)
+        CarClimate.watched = true
+        sync()
+        stay()
+    }
 
-    override fun onClose() { removeCallbacks(idle) }
+    override fun onClose() {
+        removeCallbacks(idle)
+        CarClimate.removeListener(onClimate)
+        CarClimate.watched = false
+    }
 
     private fun stay() {
         removeCallbacks(idle)
@@ -84,7 +118,7 @@ internal class ClimateBar(ctx: Context) : Sheet(ctx, low = Rect(X, Y, X + W, Y +
     }
 
     override fun onDetachedFromWindow() {
-        removeCallbacks(idle)
+        onClose()
         super.onDetachedFromWindow()
     }
 
@@ -93,24 +127,50 @@ internal class ClimateBar(ctx: Context) : Sheet(ctx, low = Rect(X, Y, X + W, Y +
 
     /**
      * One button, or with no [go] only the picture and the word of a rocker: its glyph over its word, in one view that is drawn in one go. [bare]: it has no plate of its own. [holds]: it answers when the
-     * finger comes down and goes on while it stays, as the volume does; the others when it is let go, so a slip can still be taken back.
+     * finger comes down and goes on while it stays, as the volume does; the others when it is let go, so a slip can still be taken back. [number] stands in the glyph's place.
      */
     private class Key(
         ctx: Context, icon: Int, word: Int, says: Int, private val w: Int, private val glyphPx: Int, private val ink: () -> Int = { Palette.ink },
         private val bare: Boolean = false, private val holds: Boolean = false, private val go: (() -> Unit)? = null
     ) : View(ctx), Recolours {
         private val glyph: Drawable = ctx.getDrawable(icon)!!.mutate()
-        private val plate = if (bare) null else Tint(ctx, Plates.res(RADIUS)) { Palette.fill }
+        private val plate = if (bare) null else Tint(ctx, Plates.res(RADIUS)) { if (on) Palette.selectedSoft else Palette.fill }
         private val edge = if (bare) null else EdgeLight(ctx, RADIUS)
         private val light = if (go == null) null else Tint(ctx, Plates.res(RADIUS)) { Palette.accent }
-        private val words = if (word == 0) "" else ctx.getString(word)
-        private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        private val text = written(ROLE)
+        private val figures = if (go == null) written(NUMBER) else null
+
+        var word: String = if (word == 0) "" else ctx.getString(word)
+            set(v) {
+                if (v == field) return
+                field = v
+                fit(text, ROLE, v)
+                invalidate()
+            }
+        var number: String? = null
+            set(v) {
+                if (v == field) return
+                field = v
+                if (v != null) figures?.let { fit(it, NUMBER, v) }
+                invalidate()
+            }
+        /** It is switched on. */
+        var on = false
+            set(v) { if (v != field) { field = v; onLook() } }
+        /** What it shows is off. */
+        var dim = false
+            set(v) { if (v != field) { field = v; onLook() } }
+
+        private fun written(role: Type.Role) = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
             Fonts.tune(this)
-            typeface = Fonts.of(ROLE)
-            textSize = ROLE.sp
-            val wide = measureText(words)
-            if (wide > w - 2 * SIDE) textSize = (ROLE.sp * (w - 2 * SIDE) / wide).coerceAtLeast(LEAST)
+            typeface = Fonts.of(role)
+        }
+
+        private fun fit(p: Paint, role: Type.Role, s: String) {
+            p.textSize = role.sp
+            val wide = p.measureText(s)
+            if (wide > w - 2 * SIDE) p.textSize = (role.sp * (w - 2 * SIDE) / wide).coerceAtLeast(LEAST)
         }
         private val gesture = PressGesture(this, PressGesture.CONTROL)
         private var glow = 0f
@@ -123,6 +183,7 @@ internal class ClimateBar(ctx: Context) : Sheet(ctx, low = Rect(X, Y, X + W, Y +
         }
 
         init {
+            fit(text, ROLE, this.word)
             if (go == null) importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
             else {
                 isClickable = true
@@ -148,8 +209,9 @@ internal class ClimateBar(ctx: Context) : Sheet(ctx, low = Rect(X, Y, X + W, Y +
             plate?.recolour()
             edge?.recolour()
             light?.recolour()
-            glyph.setTint(ink())
-            text.color = Palette.ink2
+            glyph.setTint(if (on) Palette.accentInk else if (dim) Palette.ink3 else ink())
+            text.color = if (on) Palette.ink else Palette.ink2
+            figures?.color = Palette.ink
             invalidate()
         }
 
@@ -163,10 +225,14 @@ internal class ClimateBar(ctx: Context) : Sheet(ctx, low = Rect(X, Y, X + W, Y +
                 alpha = (GLOW * glow * 255).toInt()
                 draw(c)
             }
-            val top = if (words.isEmpty()) (height - glyphPx) / 2 else GLYPH_MID - glyphPx / 2
-            glyph.setBounds((width - glyphPx) / 2, top, (width - glyphPx) / 2 + glyphPx, top + glyphPx)
-            glyph.draw(c)
-            if (words.isNotEmpty()) c.drawText(words, width / 2f, WORD_Y, text)
+            val n = number
+            if (n != null && figures != null) c.drawText(n, width / 2f, NUMBER_Y, figures)
+            else {
+                val top = if (word.isEmpty()) (height - glyphPx) / 2 else GLYPH_MID - glyphPx / 2
+                glyph.setBounds((width - glyphPx) / 2, top, (width - glyphPx) / 2 + glyphPx, top + glyphPx)
+                glyph.draw(c)
+            }
+            if (word.isNotEmpty()) c.drawText(word, width / 2f, WORD_Y, text)
         }
 
         override fun dispatchTouchEvent(e: MotionEvent): Boolean {
@@ -219,6 +285,7 @@ internal class ClimateBar(ctx: Context) : Sheet(ctx, low = Rect(X, Y, X + W, Y +
         private const val RADIUS = Tokens2.R_inner
         private const val GLYPH_MID = 30
         private const val WORD_Y = 69f
+        private const val NUMBER_Y = 41f
         private const val SIDE = 6
         private const val LEAST = 16f
         private const val IDLE_MS = 10_000L
@@ -227,5 +294,6 @@ internal class ClimateBar(ctx: Context) : Sheet(ctx, low = Rect(X, Y, X + W, Y +
         private const val GLOW_MS = 520L
         private const val GLOW = .34f
         private val ROLE = Type.Role("climateKey", 20, 500, 28, 19)
+        private val NUMBER = Type.Role("climateNumber", 32, 600, 40, 32)
     }
 }

@@ -2288,7 +2288,7 @@ writes (`CallName.near`: the letters recognisers mix up count as one, one may be
 do not show on the card, and the card goes without a word (`Command.strange`, `Amri.leave`).
 Who asks for something begins with it, and in talk the same word stands anywhere ("عندي شغل", "امس كان الجو حر"): without the name in the text a request counts only where it stands first, also after "ممكن", "لو سمحت" and the like; where the
 ear was sure, also behind two odd words, which may be what the recogniser made of the name ("برند زيزر ودني المطار"; `Command.passing`). Counted on the texts of 11,207 recordings of Saudi television (SADA, below), as if each had woken it: before this rule something would have been done on 113 of them
-where the ear was not sure and on 868 where it was; now on 17 and 361, every third of those a "خلاص" or a "شكرا". Something like a name is found in one sentence of a hundred.
+where the ear was not sure and on 868 where it was; now on 20 and 436 (since beta.26; 17 and 361 before it knew more everyday ways to ask), four in ten of those a "خلاص", a "شكرا" or a greeting. Something like a name is found in one sentence of a hundred.
 
 **The flow** (`Amri.kt`, `Hearing.kt`, `SpeechPipe.kt`). One recording (`Hearing`) feeds the ear for as long as the service runs. After the name:
 1. "سندباد برّد" in one breath: no chime, the ear answers a short request by itself .9 s after the name, with the internet or without.
@@ -4113,3 +4113,43 @@ The owner's words, once the box spoke: "المفروض اقدر اتحكم اف�
 **The Screen check** (`j_car`): `speed` (words, scale, whose it is now), `air` (is the tile there, did orders go out and which way, the last failure), `lamps.box`, `.beam`, `.blinks`.
 
 **Without a car** (debug builds): `setprop debug.aura.air 1` and a new start shows the tile, and the orders are only written to the log (`AuraCarAir`). The car's words: `am broadcast -a com.abdllh.aura.debug.CAR` with `--ei lamps 208` (the byte above, here dipped and left), `--ef kmh 60`, `--ei odo 45678`, `--ei esc 0`. A speed that proves itself needs the emulator's own receiver (`adb emu geo fix <lon> <lat> 0 10 17`, the last one in m/s) and the box's word about five times a second beside it for ten seconds.
+
+## The climate says what it stands at, and trips by voice (2.0.0-beta.26: `system/CarClimate.kt`, `ClimateRule.kt`, `chrome/ClimateBar.kt`, `voice/ClimateTalk.kt`, `voice/Commands.kt`, `link/PlaceInbox.kt`)
+**A box answers questions.** `2E 90 02 <type> <sub> <check>` is the maker's own form of one (its tool for setting the box up asks like that); it changes nothing in the car. On the owner's car, 2027-01-01: `90 02 52 <id>` gives one of the car's own settings (`52 02 <id> <value>`, `FF` where the box has none; sixteen have a value there), `90 02 3A 00` the doors, `90 02 7D <sub>` some of the numbers, and `90 02 21 00` the **air conditioning**, which the box never tells unasked: until then it looked as if it had nothing to say of it.
+
+| `21 04`, byte | What it is, by the firmware's code |
+|---|---|
+| 0 | bits: 80 heating, 40 rear lock, 20 full cold, 10 automatic, 08 A/C, 04 inside air, 02 front window, 01 rear window |
+| 1 | the fan; 0 is off |
+| 2 | where the air goes: 0 face, 1 face and feet, 2 feet, 3 glass, 4 feet and glass |
+| 3 | the temperature: 0 the coldest, 1E the hottest, else 18 degrees and half a degree for each step from 1 on |
+
+* **Nothing is shown that has not proved itself** (`ClimateRule`, with its tests). The bytes are known from the firmware's code only, and that is wrong for some cars. So every part (temperature, fan, direction, each bit) counts from the moment on when it was seen to change between two answers, once and for good (`airProved`); until then it is null and the bar has its glyphs as before. Five seconds after a start do not count: the box may still be filling in.
+* `CarClimate` asks once a second while the screen is on, four times a second while somebody turns it or the bar is open, and not at all after twelve questions without an answer.
+* The firmware answers such a message with a window of its own over the whole screen, ten seconds at each change. It is put away first (`car_config_air_switch`, in `CarPopup` like the doors' window) and given back where the box has no answer.
+* **The bar** shows the degrees, the fan and what is lit; the row's tile shows the degrees while it runs. A change on the car's own panel comes up in the volume's place.
+* **By voice**: "خل المكيف على 21", "ارفع المروحة", "وش حرارة المكيف". The car has buttons only, so `AirReach` presses, looks what came of it, presses the rest; how far one press goes is learnt (`airStep`). What is answered is what the car says afterwards, and "ضغطت الزر والمكيف ما تغيّر" when it says the same as before. A car that does not answer gets its buttons pressed, as in beta.25.
+* Without a car: `debug.aura.air 1` plays one that answers (`PlayedAir`); `debug.aura.air.dumb 1` one that does not move, `.step 2` one that goes by whole degrees, `.nopower 1` one whose power button does nothing. `am broadcast -a com.abdllh.aura.debug.CAR --es air WARMER` turns it on its own panel.
+
+**Trips by voice.** Said on the road, so no finger is needed any more: a place found starts by itself also when another trip runs (`PlaceInbox.voiceGo`: a moment to take it back, then it goes; from the phone the banner asks as before), "أقرب ..." picks the nearest good one instead of a list, "انهي المشوار", "وصلنا" and "وقف الطريق" end it, and where the search finds nothing under the recogniser's first guess its others are tried.
+
+**More everyday ways to ask** (`Commands.kt`): going home, hungry, a flat tyre, too quiet, too bright, the screen on again, "خله على 22" after the fan or the temperature, greetings and thanks. Windows, seats, lamps and locks are understood and answered with "هذي ما أقدر عليها للحين".
+
+## The way back, over the reversing camera (2.0.0-beta.26: `car/ReversePath.kt`, `ReverseView.kt`, `ReverseScreen.kt`, `car/CarPopup.kt`)
+The owner's words: "لو تقدر تضبط تصميم الشاشة اللي تجي لما احط ريوس وتشتغل كاميرا الريوس".
+
+**What the firmware does** (`com.nwd.backcar`, read from its code). `mcu_backcar_state` 1 brings its window up over everything; the picture is its own, straight from the camera, and there without AMRI. Over it lie guide lines: 91 pictures, one for each step of the steering wheel, the same for every car and every camera. Two switches, read each time the window comes up: `factory_backcar_track_switch` (the ones that bend), `factory_backcar_assist_line_switch` (fixed ones).
+
+**A window over it.** The framework of this firmware has seven window types of its own, `ro.nwd.first.window` (2401) and the six after it; the reversing camera is the third. Any app that may draw over others may use them, and the fourth lies over the third. So `ReverseScreen` takes `ro.nwd.first.window` + 3, never touchable: a long press on the picture still opens the firmware's sliders for brightness and contrast. Where there is no such property there is no overlay. In a debug build without the property an ordinary overlay stands in, with `files/reverse.png` in the camera's place.
+
+**Who draws the lines.** AMRI, where the car says how its steering wheel stands: then the two switches are off while the unit is awake, and back on when the screen goes off (a unit that slept may start cold, and then the camera is there half a minute before AMRI), when the box falls silent and when AMRI is not the home screen any more. Which of the two it is is looked at once, as the camera comes up; a switch that moved in the last .6 s counts for the firmware's. Never both.
+
+**The lines** (`ReversePath`, all of it in the unit tests). The car goes round a point on its rear axle's line; the radius follows from the steering wheel (15.5 turns of it to one of the front wheels, wheelbase 2.7 m, the bumper 1 m behind the axle). What the body sweeps, 1.96 m wide, is drawn 3.6 m back, as the camera sees the ground: a wide lens, equal angles equally long. Red up to .45 m, then amber, marks at 1.1 and 2.1 m. Triangles with a colour at each corner (`Canvas.drawVertices`): the colours go along the way however it bends. Nothing is made anew while it turns, and nothing is drawn while it stands.
+
+**Another camera.** Its height (m), how far it looks down (degrees), dots to a radian across and down, and where its axis meets the picture: `setprop persist.aura.eye 0.95,35,451,353,512,300` (the numbers it has without), from the next time the camera shows. The defaults are a guess at a 130 degree camera on a saloon's boot lid, **not yet fitted to the owner's**.
+
+**An open door** is said at the top, in red. **The parking sensors** are not: in a reverse on 2026-12-31 the box sent nothing of them, and the questions for them had no answer.
+
+**The indicators opened a camera that is not there.** With the right, left or hazard lights the firmware's CAN app puts a side camera over the screen, black and "no signal" on a car without one. Three switches decide it, `can_right_turn_light_onoff`, `can_left_turn_light_onoff`, `can_double_light_onoff` in Settings.System; on the owner's unit they were set to 0 by hand (2027-01-01). AMRI does not touch them: another car may have that camera. Choosing the CAN box again in the factory settings switches them on again.
+
+**The Screen check** (`j_car`): `climate`, `backLines` (what became of the two switches), `backScreen` (did the unit let the window in).

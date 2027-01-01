@@ -50,6 +50,13 @@ object Actions {
         false
     }
 
+    fun screenOn(ctx: Context): Boolean = try {
+        ctx.sendBroadcast(Intent("com.nwd.action.ACTION_SET_BACKLIGHT_SWITCH").putExtra("extra_backlight_switch", true))
+        true
+    } catch (_: Throwable) {
+        false
+    }
+
     fun car(ctx: Context): Boolean = AppRepo.launch(ctx, Known.MYCAR) || AppRepo.launch(ctx, Known.CAR_SETTING)
 
     fun phoneLink(ctx: Context): Boolean =

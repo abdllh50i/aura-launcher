@@ -53,6 +53,8 @@ private fun boostInk(): Int = Palette.reach(Palette.warn, Palette.cardFlat, 4.5,
  * firmware's mcu_mute_state may also move by itself, and the row's number says it anyway. Navigation (15) and phone-call
  * (16) levels show while a button was just pressed.
  *
+ * The climate's temperature and fan show in the same place when they are turned on the car's own panel ([CarClimate]).
+ *
  * The stock bar is turned off by disabling its service component through the unit's root shell (once; it stays off
  * across restarts) — only when Aura may draw over other apps, which the same shell allows; otherwise the stock bar
  * stays. The ROM's restore and Aura's kill switch ([release]) enable it again.
@@ -77,7 +79,7 @@ object VolumeHud {
     private var lastHeat = -1_000_000L
     private var hud: HudView? = null
 
-    enum class Kind { MEDIA, NAV, PHONE }
+    enum class Kind { MEDIA, NAV, PHONE, TEMP, FAN }
 
     fun init(ctx: Context) {
         if (app != null) return
@@ -89,6 +91,7 @@ object VolumeHud {
         lastHeat = CarAudio.hotAt()
         CarAudio.addListener(onAudio)
         CarAudio.addParamListener(onParam)
+        CarClimate.addListener(onClimate)
         try {
             c.registerReceiver(receiver, IntentFilter().apply {
                 addAction("com.nwd.action.ACTION_KEY_VALUE")
@@ -147,6 +150,15 @@ object VolumeHud {
     private val onParam: (Int, Int) -> Unit = { type, value ->
         if ((type == 15 || type == 16) && SystemClock.elapsedRealtime() - keyAt < KEY_WINDOW_MS) {
             show(if (type == 16) Kind.PHONE else Kind.NAV, value, false)
+        }
+    }
+
+    /** Turned on the car's own panel. (What was pressed on the climate's bar is seen there, and what the assistant was asked for it says.) */
+    private val onClimate: (Int) -> Unit = { moved ->
+        val off = CarClimate.running == false
+        if (!CarClimate.watched && !CarClimate.ours) when {
+            moved and ClimateRule.FAN != 0 && (off || moved and ClimateRule.TEMP == 0) -> CarClimate.fan?.let { show(Kind.FAN, it, off) }
+            moved and ClimateRule.TEMP != 0 -> CarClimate.temp?.let { show(Kind.TEMP, it, false) }
         }
     }
 
@@ -222,6 +234,8 @@ object VolumeHud {
         }
         // the media level on the whole scale (0..50 on his unit: the boost above the firmware's top); navigation and phone on theirs
         if (kind == Kind.MEDIA) v.bind(kind, value, CarAudio.maxLevel(), muted, CarAudio.max())
+        else if (kind == Kind.TEMP) v.bind(kind, value, ClimateRule.HOTTEST, false, ClimateRule.HOTTEST)
+        else if (kind == Kind.FAN) v.bind(kind, value, ClimateRule.FAN_TOP, muted, ClimateRule.FAN_TOP)
         else v.bind(kind, value, CarAudio.max(), muted, CarAudio.max())
         if (v.window.attached) v.stay() // pressed again while it was fading out
         else if (v.window.add()) v.enter() else return
@@ -272,6 +286,8 @@ object VolumeHud {
             icon.setImageResource(when {
                 kind == Kind.NAV -> R.drawable.ic_nav
                 kind == Kind.PHONE -> R.drawable.ic_phone
+                kind == Kind.TEMP -> R.drawable.ic_therm
+                kind == Kind.FAN -> R.drawable.ic_fan
                 muted || level <= 0 -> R.drawable.ic_vol_mute
                 f < 0.4f -> R.drawable.ic_vol_low
                 else -> R.drawable.ic_vol
@@ -287,6 +303,9 @@ object VolumeHud {
             boostWord.setText(if (hot) R.string.vol_hot else R.string.vol_boost)
             boostWord.visibility = if (boost || hot) View.VISIBLE else View.INVISIBLE
             boostWord.setTextColor(boostInk())
+            roomier(kind == Kind.TEMP || (kind == Kind.FAN && muted))
+            word.setText(if (kind == Kind.FAN) R.string.climate_off else R.string.ctl_mute)
+            word.setTextColor(if (kind == Kind.FAN) Palette.ink2 else Palette.redInk)
             if (muted) {
                 value.visibility = View.INVISIBLE
                 word.visibility = View.VISIBLE
@@ -294,8 +313,21 @@ object VolumeHud {
                 word.visibility = View.INVISIBLE
                 value.visibility = View.VISIBLE
                 value.setTextColor(if (boost) boostInk() else Palette.ink)
-                value.text = level.coerceIn(0, m).toString()
+                value.text = if (kind == Kind.TEMP) ClimateRule.label(level) else level.coerceIn(0, m).toString()
             }
+        }
+
+        private var wide = false
+
+        /** Degrees and "off" take more room than a level: the bar makes it. */
+        private fun roomier(on: Boolean) {
+            if (on == wide) return
+            wide = on
+            val x = CARD_X + 58 + SHORT_BAR
+            val w = CARD_W - 58 - SHORT_BAR
+            bar.layoutParams = at(CARD_X + 58, CARD_Y + 28, if (on) SHORT_BAR else Bar.W, Bar.H)
+            value.layoutParams = if (on) Type.hudNum.box(x, CARD_Y + 10, w) else Type.hudNum.box(CARD_X + 206, CARD_Y + 10, 50)
+            word.layoutParams = if (on) Type.button.box(x, CARD_Y + 16, w) else Type.button.box(CARD_X + 200, CARD_Y + 16, 60)
         }
 
         fun enter() {
@@ -329,6 +361,7 @@ object VolumeHud {
             const val CARD_Y = 440 - WINDOW_Y
             const val WINDOW_H = CARD_Y + CARD_H + SHADOW
             const val ABOVE_VOICE = -88f
+            const val SHORT_BAR = 100
             const val ENTER_DY = 12f
         }
     }

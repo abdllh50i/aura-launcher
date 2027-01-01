@@ -33,6 +33,13 @@
     <string name="climate_inside">Inside air</string>
     <string name="climate_front">Defrost</string>
     <string name="climate_way">Airflow</string>
+    <string name="climate_way_face">face</string>
+    <string name="climate_way_both">face and feet</string>
+    <string name="climate_way_feet">feet</string>
+    <string name="climate_way_glass">windscreen</string>
+    <string name="climate_way_feet_glass">feet and glass</string>
+    <string name="climate_off">Off</string>
+    <string name="climate_says">Climate, %1$s</string>
     <string name="climate_power">Air conditioning on or off</string>
     <string name="climate_warmer">Warmer</string>
     <string name="climate_colder">Colder</string>

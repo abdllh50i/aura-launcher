@@ -15,6 +15,8 @@ object CarWire {
     const val FRAME_STEER = 6
 
     // the box's raw messages: 2E, kind, length, data, a check byte
+    /** What the air conditioning stands at. The box never says it by itself: it has to be asked ([question]). */
+    const val RAW_AIR = 0x21
     const val RAW_RADAR_BACK = 0x22
     const val RAW_RADAR_FRONT = 0x23
     const val RAW_STEER = 0x29
@@ -40,6 +42,9 @@ object CarWire {
 
     /** What goes to the box for the air conditioning: six bytes with one button's bit in them, and the same with none when it is let go. */
     const val ORDER_AIR = 0x86
+
+    /** What goes to the box as a question: the kind of message that is to be the answer, and which of its sort. It changes nothing in the car. */
+    const val QUESTION = 0x90
 
     /** The top bit of the six door bits in a frame and in a raw message. */
     private const val FRAME_DOOR_TOP = 0x80
@@ -69,6 +74,8 @@ object CarWire {
         val odoKm: Int? = null,
         /** The car keeps itself from skidding (its ESC): false when that is switched off. */
         val esc: Boolean? = null,
+        /** The air conditioning, in answer to a question. */
+        val air: AirNow? = null,
     )
 
     private fun u(b: ByteArray, i: Int) = b[i].toInt() and 0xFF
@@ -116,6 +123,7 @@ object CarWire {
                 BASIC_ODOMETER -> if (n < 4) null else (d(1) + d(2) * 256 + d(3) * 65536).let { if (it in 1..KM_MAX) Said(odoKm = it) else null }
                 else -> null
             }
+            RAW_AIR -> if (n < 4) null else Said(air = AirNow(temp = d(3), fan = d(1), way = d(2), bits = d(0)))
             RAW_SETTING -> if (n < 2 || d(0) != SETTING_ESC) null else when (d(1)) { 1 -> Said(esc = true); 2 -> Said(esc = false); else -> null }
             else -> null
         }
@@ -213,6 +221,11 @@ object CarWire {
 
     /** One button of the air conditioning held: [bit] in the byte [at] of the six. No bit: let go. */
     fun airOrder(at: Int, bit: Int) = makeRaw(ORDER_AIR, *IntArray(6) { if (it == at) bit else 0 })
+
+    /** "What is your [kind]?", of a kind that has several: of its [which]. */
+    fun question(kind: Int, which: Int = 0) = makeRaw(QUESTION, kind, which)
+
+    fun makeRawAir(a: AirNow) = makeRaw(RAW_AIR, a.bits, a.fan, a.way, a.temp)
 
     fun makeRawSteer(degrees: Float) = (-degrees * 10).roundToInt().let { makeRaw(RAW_STEER, it shr 8 and 0xFF, it and 0xFF) }
 

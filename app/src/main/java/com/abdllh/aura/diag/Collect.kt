@@ -735,7 +735,10 @@ internal object Collect {
         o.put("lamps", com.abdllh.aura.system.CarLamps.report())
         o.put("speed", com.abdllh.aura.system.CarSpeed.report()) // (is the car's own speed believed yet, and how far is it from the GPS's)
         o.put("air", com.abdllh.aura.system.CarAir.report(c)) // (did the climate's orders go out)
+        o.put("climate", com.abdllh.aura.system.CarClimate.report()) // (does the box answer what it stands at, and what of that is believed)
         o.put("doorWindow", com.abdllh.aura.car.CarPopup.last) // (the firmware's own window for a door, put away or not)
+        o.put("backLines", com.abdllh.aura.car.CarPopup.lastLines) // (and its lines over the reversing camera)
+        o.put("backScreen", com.abdllh.aura.car.ReverseScreen.last) // (AMRI's own there: did the unit let it)
         o.put("volume", try { volume(c) } catch (t: Throwable) { JSONObject().put("error", t.toString()) })
         return o
     }

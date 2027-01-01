@@ -8,7 +8,6 @@
     <string name="msg_listen">Listen</string>
     <string name="amri_read_message">Message from %1$s: %2$s</string>
     <string name="amri_go">Go</string>
-    <string name="amri_replace_q">%1$s: change your trip?</string>
     <string name="controls_day">Day</string>
     <string name="controls_night">Night</string>
     <string name="controls_hotspot">Hotspot</string>

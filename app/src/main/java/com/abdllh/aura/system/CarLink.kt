@@ -167,7 +167,11 @@ object CarLink {
     private fun quick() {
         CarLamps.silent()
         CarSpeed.silent()
+        CarClimate.silent()
     }
+
+    /** Does what the box says come through at all just now? Who wants to ask it something waits for that. */
+    internal val hears: Boolean get() = live && stream != null
 
     private val tell = Runnable {
         val n = synchronized(state) {
@@ -278,6 +282,7 @@ object CarLink {
         live = true
         switchSent = try {
             app?.sendBroadcast(Intent(ACTION_SWITCH).setPackage(PKG).putExtra("ext_appkey", "canapp").putExtra("ext_cmd", "business_debug").putExtra("ext_cmd_data", "1"))
+            CarClimate.begin()
             "sent"
         } catch (t: Throwable) {
             t.toString()
@@ -298,6 +303,7 @@ object CarLink {
         }
         said?.lamps?.let(CarLamps::heard)
         said?.kmh?.let(CarSpeed::heard)
+        said?.air?.let(CarClimate::heard)
     }
 
     // --- for the Screen check ---
@@ -352,6 +358,9 @@ object CarLink {
 
     // --- an emulator without a car ---
 
+    /** A message of a part of the car that is only played ([PlayedAir]). */
+    internal fun asIfSaid(m: ByteArray) { if (BuildConfig.DEBUG) rawMessage(m) }
+
     private val playedTyres = IntArray(8)
     private val playedStatus = IntArray(4)
 
@@ -360,7 +369,7 @@ object CarLink {
      * --ei doors <bits, -1 not known>, --es tyres "2.3,2.3,2.2,1.8" (bar), --es temps "31,31,33,34", --ei tyrewarn <bits: 1 front
      * left, 2 front right, 4 back left, 8 back right>, --ef steer <degrees>, --ei fuel <percent>, --ef volts <volts>, --ei service
      * <km>, --es radar "0,0,0,0,0,0,0,0", --ei lamps <the box's bits>, --ef kmh <the car's own speed>, --ei odo <km>, --ei esc 0|1,
-     * --es hex <a raw message of the box>, --es frame <a frame of the CAN app>.
+     * --es air <a button of the climate's own panel, [CarAir.Key]>, --es hex <a raw message of the box>, --es frame <a frame of the CAN app>.
      */
     private fun play(i: Intent) {
         fun numbers(key: String) = i.getStringExtra(key)?.split(',')?.map { it.trim().toFloatOrNull() }
@@ -390,6 +399,7 @@ object CarLink {
         if (i.hasExtra("kmh")) box(CarWire.makeRawSpeed(i.getFloatExtra("kmh", 0f)))
         if (i.hasExtra("odo")) box(CarWire.makeRawOdometer(i.getIntExtra("odo", 1)))
         if (i.hasExtra("esc")) box(CarWire.makeRaw(CarWire.RAW_SETTING, CarWire.SETTING_ESC, if (i.getIntExtra("esc", 1) == 0) 2 else 1))
+        i.getStringExtra("air")?.let { k -> CarAir.Key.values().firstOrNull { it.name == k }?.let(PlayedAir::press) }
         i.getStringExtra("hex")?.let { box(it) }
         i.getStringExtra("frame")?.let { f -> CarWire.bytes(f)?.let { ear.frame(it) } }
     }

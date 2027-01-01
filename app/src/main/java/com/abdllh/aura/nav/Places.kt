@@ -50,7 +50,7 @@ object Places {
     private const val PARTLY = 0.4
     /** Words that say what kind of place and not which ([TextMatch.norm]ed, without "ال"): alone they are a list to choose from. */
     private val KIND_WORDS = setOf("شارع", "طريق", "حي", "دوار", "جسر", "كوبري", "سوق", "مول", "مجمع", "مركز", "مدرسه", "جامعه", "كليه", "مطار",
-        "ميناء", "نادي", "حديقه", "منتزه", "شاطي", "كورنيش", "شركه", "محل", "مكتبه", "مستوصف", "عياده", "street", "road", "mall", "market",
+        "ميناء", "نادي", "حديقه", "منتزه", "ملعب", "مواقف", "موقف", "مخبز", "حلاق", "استراحه", "شاطي", "كورنيش", "شركه", "محل", "مكتبه", "مستوصف", "عياده", "street", "road", "mall", "market",
         "airport", "school", "university", "park", "beach", "station")
     private val generation = AtomicInteger()
     const val USER_AGENT = "Aura/${BuildConfig.VERSION_NAME} (car head unit; github.com/abdllh50i/aura-launcher)"
@@ -194,11 +194,14 @@ object Places {
      * nearest). Beyond the region only a name that is exactly what was said: the namesake of a street or a shop 500 km
      * away is not where a driver asks to be taken. A word for a kind of place alone ([KIND_WORDS]) never is: "ودني
      * المطار" must not end in the district called Al Matar, or "شارع" in the nearest Street 9.
+     *
+     * [nearest]: he said "the nearest ...": of all that answer to the name the nearest one, and of a kind the one the search puts first, which is the nearest good one.
      */
-    fun clearWinner(query: String, list: List<Place>, near: LatLon?): Place? {
+    fun clearWinner(query: String, list: List<Place>, near: LatLon?, nearest: Boolean = false): Place? {
         if (near == null || TextMatch.norm(query).length < 3) return null
+        fun band(p: Place) = (Geo.distance(near, p.pos) / 1000.0).let { when { it < 5 -> 0; it < 30 -> 1; it < 150 -> 2; else -> 3 } }
         val bare = TextMatch.norm(query).split(' ').joinToString(" ") { it.removePrefix("ال").ifEmpty { it } }
-        if (bare in KIND_WORDS) return null
+        if (bare in KIND_WORDS) return if (nearest) list.firstOrNull { band(it) < 2 } else null
         val latin = ArabicQuery.latin(query)
         fun score(p: Place): Double {
             val name = TextMatch.norm(p.name)
@@ -206,13 +209,13 @@ object Places {
             return maxOf(TextMatch.score(query, p.name), latin?.let { TextMatch.score(it, p.name) } ?: 0.0,
                 TextMatch.score(bare, p.name) - 0.01)
         }
-        fun band(p: Place) = (Geo.distance(near, p.pos) / 1000.0).let { when { it < 5 -> 0; it < 30 -> 1; it < 150 -> 2; else -> 3 } }
         val strong = list.map { it to score(it) }.filter { it.second >= STRONG_NAME }
-        val nearest = strong.minOfOrNull { band(it.first) } ?: return null
-        val here = strong.filter { band(it.first) == nearest }
+        val closest = strong.minOfOrNull { band(it.first) } ?: return null
+        if (nearest && closest < 3) return strong.minByOrNull { Geo.distance(near, it.first.pos) }?.first
+        val here = strong.filter { band(it.first) == closest }
         val best = here.maxOf { it.second }
         // (and only when nothing nearer answers even partly: "مكتبة جرير" in another city, with "Jarir Bookstore" down the road, is a list)
-        if (nearest == 3 && (best < 0.99 || list.any { band(it) < 3 && score(it) >= PARTLY })) return null
+        if (closest == 3 && (best < 0.99 || list.any { band(it) < 3 && score(it) >= PARTLY })) return null
         val rivals = here.filter { it.second >= best - SAME_ANSWER }.map { it.first }
         val winner = rivals.minByOrNull { Geo.distance(near, it.pos) } ?: return null
         // (another spelling of the name, or the map data's second entry for the same spot, is no rival)

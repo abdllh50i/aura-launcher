@@ -33,6 +33,13 @@
     <string name="climate_inside">هواء داخلي</string>
     <string name="climate_front">بخار الزجاج</string>
     <string name="climate_way">اتجاه الهواء</string>
+    <string name="climate_way_face">الوجه</string>
+    <string name="climate_way_both">الوجه والقدم</string>
+    <string name="climate_way_feet">القدم</string>
+    <string name="climate_way_glass">الزجاج</string>
+    <string name="climate_way_feet_glass">القدم والزجاج</string>
+    <string name="climate_off">مطفي</string>
+    <string name="climate_says">المكيف، %1$s</string>
     <string name="climate_power">تشغيل المكيف وإطفاؤه</string>
     <string name="climate_warmer">أدفأ</string>
     <string name="climate_colder">أبرد</string>

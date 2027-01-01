@@ -30,8 +30,9 @@ import java.util.Locale
  * section 6.3: the card is [com.abdllh.aura.nav.BrowseCards]'s, the count [Trips]'). Unpaired, a place that is only a guess, or another
  * app in front: the banner asks first. On a trip: the banner asks, and if nobody answers in [REPLACE_MS] the trip goes on; a
  * route never changes silently. In a call or in reverse: it waits, then the banner asks. No route: the place stays on the
- * map with its retry and Go. Without a fix: the route's start waits for the first one. The voice's place starts at once, with the
- * banner's Cancel for [CANCEL_MS] after it.
+ * map with its retry and Go. Without a fix: the route's start waits for the first one. The voice's place starts by itself, on a trip
+ * too (he has just asked for it, and his eyes are on the road): [VOICE_GO_MS] to take it back before, and the banner's Cancel for
+ * [CANCEL_MS] after.
  *
  * The phone hears each step as it really happens ([tell], the "nav" events), "started" only once [NavSession] runs. Only
  * one place at a time: a newer one replaces one still waiting. The voice's "ودني ..." comes through here too. Main
@@ -69,6 +70,8 @@ internal object PlaceInbox {
     private var shownPhase: Trips.Phase? = null
     /** The card of a route being found, put away for a call or for reverse. */
     private var cardAway = false
+    /** The trip on its way takes the place of one that ran. */
+    private var replaces = false
     private var watching = false
     /** A place whose route failed (or that waits for Go on the map): told "started" if the driver starts it there. */
     private var onMap: Incoming? = null
@@ -145,7 +148,7 @@ internal object PlaceInbox {
         val busy = blocker()
         when {
             busy != null -> hold(x, busy)
-            NavSession.state == NavSession.State.NAVIGATING -> replaceCard(c, x)
+            NavSession.state == NavSession.State.NAVIGATING && !x.voice -> replaceCard(c, x)
             // (another app in front: a banner over it, and a touch brings AMRI to Maps: section 6.0's table)
             afterHold || !x.paired || x.ask || (!x.voice && HomeActivity.current?.resumedNow != true) -> askCard(c, x)
             x.voice -> voiceGo(c, x)
@@ -163,7 +166,8 @@ internal object PlaceInbox {
         val bidi = android.text.BidiFormatter.getInstance(arabic)
         val far = CarLocation.lastKnown()?.let { Units.distance(Geo.distance(it, x.place.pos), arabic) }
         val line = listOfNotNull(x.place.name, far).joinToString(" · ") { bidi.unicodeWrap(it) }
-        val shown = AmriOverlay.ask(c, line, listOf(AmriOverlay.Action(words(c).getString(R.string.amri_go), R.drawable.ic_nav) { if (current === x) begin(c, x) }), VOICE_GO_MS) {
+        val go = if (NavSession.state == NavSession.State.NAVIGATING) R.string.link_replace else R.string.amri_go
+        val shown = AmriOverlay.ask(c, line, listOf(AmriOverlay.Action(words(c).getString(go), R.drawable.ic_nav) { if (current === x) begin(c, x) }), VOICE_GO_MS) {
             if (current === x) begin(c, x)
         }
         if (!shown) { begin(c, x); return }
@@ -251,12 +255,7 @@ internal object PlaceInbox {
         val keep = { if (current === x) { tell(x, "ignored", JSONObject().put("kept", true)); note(x, "ignored"); finishWith(x) } }
         // nobody answered: the trip goes on
         val nobody = { if (current === x) { tell(x, "ignored", JSONObject().put("kept", true).put("by", "timeout")); note(x, "ignored"); finishWith(x) } }
-        // (asked for by voice: the voice card's yes or no; from the phone: the banner)
-        val shown = if (x.voice) AmriOverlay.ask(c, w.getString(R.string.amri_replace_q, x.place.name), listOf(
-            AmriOverlay.Action(w.getString(R.string.link_replace)) { replace() },
-            AmriOverlay.Action(w.getString(R.string.link_keep), primary = false) { keep() }
-        ), REPLACE_MS) { nobody() }
-        else TripCard.show(c, caption(c, x), x.place.name, null, listOf(
+        val shown = TripCard.show(c, caption(c, x), x.place.name, null, listOf(
             TripCard.Action(w.getString(R.string.link_replace), true) { replace() },
             TripCard.Action(w.getString(R.string.link_keep), false) { keep() }
         ), REPLACE_MS, { nobody() }, icon(x))
@@ -301,6 +300,7 @@ internal object PlaceInbox {
     /** [holdMs]: nobody has said yes to it: once its route is there it counts down that long on its card ([Trips.Phase.READY]). */
     private fun begin(c: Context, x: Incoming, holdMs: Long = 0L) {
         stage = Stage.TRIP
+        replaces = NavSession.state == NavSession.State.NAVIGATING
         cardAway = false
         main.removeCallbacks(tick)
         main.postDelayed(tick, 1000L)
@@ -338,10 +338,11 @@ internal object PlaceInbox {
         tell(x, "started", trip())
         val w = words(c)
         val line = w.getString(R.string.link_started, x.place.name)
-        if (!x.voice) {
-            note(x, "started")
+        if (!x.voice || replaces) {
+            if (!x.voice) note(x, "started")
             NavSession.announce(line)
-            // (its card counted down, or he said yes on the banner: there is nothing to take back but the trip, and End is there)
+            // (its card counted down, or he said yes on the banner: there is nothing to take back but the trip, and End is there. So it is when the voice has changed the trip he was on: a Cancel now would
+            // leave him with none)
             current = null
             TripCard.hide()
             return

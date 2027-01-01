@@ -6,6 +6,8 @@ import com.abdllh.aura.voice.Command.Again
 import com.abdllh.aura.voice.Command.Brightness
 import com.abdllh.aura.voice.Command.Call
 import com.abdllh.aura.voice.Command.DayNight
+import com.abdllh.aura.voice.Command.Greeting
+import com.abdllh.aura.voice.Command.Hello
 import com.abdllh.aura.voice.Command.Navigate
 import com.abdllh.aura.voice.Command.Nearby
 import com.abdllh.aura.voice.Command.Open
@@ -49,9 +51,15 @@ class CommandTest {
         all("نزل الحرارة ثلاث درجات" to Air(COLDER, 3), "ارفع الحرارة 4" to Air(WARMER, 4), "نزل الحرارة للاخير" to Air(COLDER, 8), "حر مرة اليوم" to Air(COLDER, 4))
     }
 
-    /** The car never says what it stands at: nothing can be set to a number. */
     @Test fun aTemperatureByItsNumber() {
-        each(Air(ASK), "خل الحرارة على عشرين", "حط المكيف على 22", "حط المكيف على اثنين وعشرين", "نزل المكيف على ١٨", "كم درجة المكيف", "المكيف", "خل المروحة على ثلاثة", "كم الحرارة")
+        each(Air(SET, to = 22f), "حط المكيف على 22", "حط المكيف على اثنين وعشرين", "خل المكيف على 22 درجة", "خله على 22 المكيف", "المكيف 22", "ممكن تخلي المكيف على اثنين وعشرين", "ارفع الحرارة إلى 22", "set the temperature to 22")
+        all("خل الحرارة على عشرين" to Air(SET, to = 20f), "نزل المكيف على ١٨" to Air(SET, to = 18f), "خل المكيف على اثنين وعشرين ونص" to Air(SET, to = 22.5f), "الحرارة على 22.5" to Air(SET, to = 22.5f))
+        each(Air(ASK), "كم درجة المكيف", "المكيف", "كم الحرارة", "على كم المكيف", "كم حرارة المكيف", "المكيف على 72")
+        each(Air(FAN_SET, to = 3f), "خل المروحة على ثلاثة", "المروحة على 3", "خل المكيف على ثلاثة")
+        all("المروحة على صفر" to Air(OFF), "زود المروحة 3" to Air(FAN_UP, 3))
+        // the units may go on to the tens: not done before the end is heard
+        assertFalse(Command.parse("خل المكيف على اثنين")!!.closed)
+        assertTrue(Command.parse("برد")!!.closed)
     }
 
     @Test fun theFan() {
@@ -62,10 +70,13 @@ class CommandTest {
     }
 
     @Test fun whereTheAirGoes() {
-        each(Air(INSIDE), "هوا داخلي", "شغل الهوا الداخلي", "الهواء الداخلي", "سكر الهوا الخارجي", "دور الهوا")
-        each(Air(FRONT), "شيل البخار", "امسح البخار", "بخار الزجاج", "شغل بخار الزجاج", "الزجاج مغبش", "حط الهوا على الزجاج", "شيل الضباب")
-        each(Air(WAY), "غير اتجاه الهوا", "اتجاه الهوا", "الهوا على وجهي", "الهوا على رجولي")
-        each(Air(COOL), "شغل التبريد", "طف الكمبروسر")
+        each(Air(INSIDE, to = 1f), "هوا داخلي", "شغل الهوا الداخلي", "الهواء الداخلي", "سكر الهوا الخارجي", "دور الهوا")
+        each(Air(INSIDE, to = 0f), "هوا خارجي", "شغل الهوا الخارجي", "طف الهوا الداخلي")
+        each(Air(FRONT, to = 1f), "شيل البخار", "امسح البخار", "بخار الزجاج", "شغل بخار الزجاج", "الزجاج مغبش", "حط الهوا على الزجاج", "شيل الضباب")
+        each(Air(FRONT, to = 0f), "طف بخار الزجاج")
+        each(Air(WAY), "غير اتجاه الهوا", "اتجاه الهوا")
+        all("الهوا على وجهي" to Air(WAY, to = 0f), "الهوا على رجولي" to Air(WAY, to = 2f), "حط الهوا على الوجه والرجول" to Air(WAY, to = 1f))
+        all("شغل التبريد" to Air(COOL, to = 1f), "طف الكمبروسر" to Air(COOL, to = 0f), "التبريد" to Air(COOL), "زود التبريد" to Air(COLDER, 2), "خفف التبريد" to Air(WARMER, 2))
     }
 
     /** What only sounds like the air, and was asked of something else. */
@@ -93,10 +104,16 @@ class CommandTest {
     @Test fun placesAndTrips() {
         each(Navigate(true), "ودني البيت", "وديني البيت", "خذني البيت", "روح البيت", "ودنا البيت", "ودني للبيت")
         each(Navigate(false), "ودني الدوام", "وديني الدوام", "خذني الدوام", "ودني الشغل")
-        each(Nearby(Place.FUEL), "أقرب محطة", "أقرب محطة بنزين", "وين أقرب محطة", "ودني أقرب محطة", "ابي محطة بنزين")
-        each(Command.StopTrip, "وقف الملاحة", "ألغ الرحلة", "سكر الملاحة", "طف الملاحة", "وقف الرحلة")
+        each(Nearby(Place.FUEL), "أقرب محطة", "أقرب محطة بنزين", "وين أقرب محطة", "ابي محطة بنزين", "فيه محطة قريبة", "وين أقرب محطة بنزين لي")
+        each(Nearby(Place.FUEL, go = true), "ودني أقرب محطة", "وديني اقرب محطه", "ودي لي اقرب محطه", "خذني لأقرب محطة بنزين", "ودني محطة قريبة", "ودني لمحطة بنزين")
+        each(Command.StopTrip, "وقف الملاحة", "ألغ الرحلة", "سكر الملاحة", "طف الملاحة", "وقف الرحلة", "انهي المشوار", "إنهاء المشوار", "أنهِ المشوار", "خلاص انهي المشوار", "الغ المشوار", "وقف المشوار", "كنسل المشوار", "خلص المشوار",
+            "انتهى المشوار", "انهي الرحلة", "وقف التوجيه", "الغي المسار", "ممكن تنهي المشوار", "ممكن تلغي الرحلة", "end the trip", "stop navigation")
         each(Command.OpenMaps, "افتح الخريطة", "الخريطة", "وريني الخريطة", "افتح الخرايط")
         each(Command.Eta, "كم باقي ونوصل", "متى نوصل", "كم الساعة نوصل", "كم باقي")
+        // which one of that name: the nearest
+        each(SearchPlace("بنده", near = true), "ودني أقرب بنده", "وين أقرب بنده", "ودني بنده القريب", "ودني بنده الأقرب", "وين اقرب بنده لي", "ودني أقرب بنده هنا")
+        all("وديني محطة الدريس الأقرب" to SearchPlace("محطه الدريس", near = true), "ودني أقرب محطة الدريس" to SearchPlace("محطه الدريس", near = true), "وديني اقرب حي حمراء" to SearchPlace("حي حمراء", near = true),
+            "ودي لي اقرب حي حمراء" to SearchPlace("حي حمراء", near = true), "ودني محطة الدريس" to SearchPlace("محطه الدريس"), "ودني مطعم قريب من الجامعة" to Nearby(Place.RESTAURANT, go = true))
         all("ودني المطار" to SearchPlace("المطار"), "سندباد وادمي المطار" to SearchPlace("المطار") /* as the recogniser wrote it once */, "وديني كورنيش الدمام" to SearchPlace("كورنيش الدمام"), "خذني شارع التحلية" to SearchPlace("شارع التحليه"))
     }
 
@@ -124,13 +141,44 @@ class CommandTest {
         each(Command.Fuel, "كم باقي بنزين", "كم البنزين", "باقي بنزين")
         each(Command.Doors, "فيه باب مفتوح", "الشنطة مفتوحة", "الباب مسكر")
         each(Command.Help, "وش تقدر تسوي", "ساعدني", "ايش تعرف تسوي")
-        each(Command.Who, "وش اسمك", "مين انت")
+        each(Command.Who, "وش اسمك", "مين انت", "ما اسمك", "اش اسمك", "شو اسمك", "وشو اسمك", "ايش اسمك", "من انت", "انت مين", "منو انت", "اسمك ايش", "وش يسمونك")
         each(Command.Date, "كم تاريخ اليوم", "وش اليوم", "كم التاريخ")
         each(Command.Cancel, "خلاص", "لا خلاص", "ولا شي", "لا شي", "انسى", "لا")
     }
 
     @Test fun whatTheCarDoesNotLetItDo() =
         each(Command.NotYet, "افتح الشباك", "نزل الشباك", "سكر الشباك", "افتح فتحة السقف", "شغل الماسحات", "شغل الأنوار", "طف الأنوار", "افتح الباب", "طف السيارة", "نزل القزاز")
+
+    /** As people talk to one who drives with them. */
+    @Test fun inHisOwnWords() {
+        each(Navigate(true), "ابي اروح البيت", "رجعني البيت", "ارجع للبيت", "ابي البيت", "ابغى ارجع البيت الحين", "وين البيت")
+        each(Navigate(false), "ابي اروح الدوام")
+        each(null, "البيت", "وش الشغل", "اسمع وينك", "اسمع يا خوي")
+        each(PlaySong("محمد عبده"), "سمعني محمد عبده", "ابي اسمع محمد عبده", "ودي اسمع محمد عبده", "سمعنا محمد عبده")
+        each(Command.Play, "سمعني شي حلو", "ابي اسمع شي")
+        each(Hello(Greeting.PEACE), "السلام عليكم", "السلام عليكم ورحمة الله وبركاته", "السلام عليكم يا سندباد")
+        all("صباح الخير" to Hello(Greeting.MORNING), "مساء الخير" to Hello(Greeting.EVENING), "كيف حالك" to Hello(Greeting.HOW), "شلونك" to Hello(Greeting.HOW), "هلا والله" to Hello(Greeting.HI), "هلا سندباد" to Hello(Greeting.HI))
+        all("السلام عليكم شغل المكيف" to Air(ON), "الله يعافيك شغل المكيف" to Air(ON), "الله يعافيك" to Command.Thanks, "ما قصرت" to Command.Thanks, "يا" to null)
+        each(Command.StopTrip, "خلاص وصلنا", "وصلنا")
+        each(Nearby(Place.RESTAURANT), "انا جوعان", "جوعان")
+        each(Command.OpenMaps, "وين انا", "وين حنا فيه")
+        each(Command.Eta, "كم يبعد")
+        each(Command.NowPlaying, "من يغني")
+        each(Command.Previous, "عيد الاغنية", "كررها")
+        each(VolumeStep(true), "ما اسمع", "ما أسمع شي")
+        each(Command.ScreenOn, "شغل الشاشة")
+        all("الشاشة ساطعة" to Brightness(false), "نور الشاشة" to Brightness(true), "خفف نور الشاشة" to Brightness(false))
+        all("شغل الاف ام" to OpenApp("الراديو"), "شغل الكاميرا" to OpenApp("الكاميرا"), "ودني لمطار الملك خالد" to SearchPlace("مطار الملك خالد"), "ودني لولو هايبر" to SearchPlace("لولو هايبر"))
+    }
+
+    /** What was spoken of, set to a number. */
+    @Test fun setIt() {
+        each(Again(null, 22f), "خله على 22", "خلها على اثنين وعشرين", "على 22", "نزله لاثنين وعشرين درجة")
+        all("نزلها لعشرين ونص" to Again(null, 20.5f), "خليه على 21.5" to Again(null, 21.5f), "حطه على ثلاثة" to Again(null, 3f))
+        each(null, "خله على راحته", "على البيت", "على")
+        assertFalse(Command.parse("خله على اثنين")!!.closed)
+        assertTrue(Command.parse("كمان")!!.closed)
+    }
 
     @Test fun onceMore() {
         each(Again(null), "كمان", "بعد", "بعد شوي", "مرة ثانية", "أكثر", "كمان شوي")
@@ -146,6 +194,7 @@ class CommandTest {
         several("برّد المكيف وشغل أغنية الليل", Air(COLDER, 2), PlaySong("الليل"))
         several("برد السيارة وودني البيت", Air(COLDER, 2), Navigate(true))
         several("نزل الحرارة والصوت", Air(COLDER, 2), VolumeStep(false))
+        several("شغل المكيف وخله على 22", Air(SET, to = 22f))
         several("شغل المكيف ونزل الحرارة درجتين وشغل أغنية الليل", Air(ON), Air(COLDER, 2), PlaySong("الليل"))
         several("شغل أغنية الليل وقصر الصوت", PlaySong("الليل"), VolumeStep(false))
         several("غرندايزر طف المكيف وافتح الشباك", Air(OFF), Command.NotYet)

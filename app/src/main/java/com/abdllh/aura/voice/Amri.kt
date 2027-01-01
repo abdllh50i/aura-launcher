@@ -49,12 +49,16 @@ object Amri {
     /** "ودني ...": how long the internet's answer is waited for once the offline map has given one, and at most. */
     private const val PLACE_WAIT_MS = 2500L
     private const val PLACE_LIMIT_MS = 10_000L
+    /** So many of the recogniser's guesses at a place's name are looked for. */
+    private const val MOST_NAMES = 3
     /** A fault the card offers a way out of stays up for this long (ms). */
     private const val FAULT_MS = 6000
     /** How long a message read out may take, at most (ms). */
     private const val READ_MS = 6000L
     /** "كمان" goes on with what was done this long ago at most. */
     private const val STEP_MS = 120_000L
+    /** A bigger number said of the air is a temperature. */
+    private const val FAN_MOST = 8f
     /** A call is announced this long before it goes out: a tap on the card takes it back. */
     private const val CALL_MS = 1800L
     /** What was written down is whole when it has not changed for this long. */
@@ -757,6 +761,7 @@ object Amri {
             finish(c, AmriOverlay.Mode.ERROR, c.getString(R.string.amri_not_understood), said.ifBlank { null })
             return
         }
+        otherNames = if (cmds.any { it is Command.SearchPlace }) guesses.mapNotNull { (Command.parse(it) as? Command.SearchPlace)?.query } else emptyList()
         act(c, cmds, said)
     }
 
@@ -801,20 +806,26 @@ object Amri {
     private class Answer(val text: String, val speak: Boolean = true, val error: Boolean = false,
                          val later: (((Answer) -> Unit) -> Unit)? = null)
 
-    /** Several answers as one: in the order they were asked for, and what takes a moment when it is there. */
+    /** Several answers as one, in the order they were asked for; what takes a moment one after the other, so that "شغّل المكيف ونزّل الحرارة" is done in that order too. */
     private fun together(all: List<Answer>): Answer {
-        val now = all.filter { it.later == null }
-        val slow = all.lastOrNull { it.later != null }
-        fun joined(more: String?) = (now.map { it.text } + listOfNotNull(more)).joinToString(" · ")
-        for (a in all) if (a !== slow) a.later?.invoke { }
-        val wait = slow?.later ?: return Answer(joined(null), all.any { it.speak }, all.all { it.error })
-        return Answer(joined(slow.text)) { give -> wait { a -> give(Answer(joined(a.text), a.speak, a.error && now.isEmpty())) } }
+        fun whole(of: List<Answer>, later: (((Answer) -> Unit) -> Unit)? = null) = Answer(of.map { it.text }.distinct().joinToString(" · "), of.any { it.speak }, of.all { it.error }, later)
+        if (all.none { it.later != null }) return whole(all)
+        return whole(all) { give ->
+            val done = all.toMutableList()
+            fun on(i: Int) {
+                val wait = (all.getOrNull(i) ?: return give(whole(done))).later ?: return on(i + 1)
+                var given = false
+                wait { a -> main.post { if (!given) { given = true; done[i] = a; on(i + 1) } } }
+            }
+            on(0)
+        }
     }
 
     /** Does [cmd]; the answer to show (and to say). */
     private fun run(c: Context, cmd: Command): Answer {
         fun s(id: Int, vararg a: Any) = digits(c, id, *a)
-        if (cmd is Command.Air || cmd is Command.VolumeStep || cmd is Command.Brightness && cmd.level == null) { lastStep = cmd; lastStepAt = SystemClock.elapsedRealtime() }
+        if (cmd is Command.Air && turned(cmd.ask, true) != turned(cmd.ask, false) || cmd is Command.VolumeStep || cmd is Command.Brightness && cmd.level == null) { lastStep = cmd; lastStepAt = SystemClock.elapsedRealtime() }
+        if (cmd is Command.Air || cmd is Command.VolumeStep || cmd is Command.VolumeSet || cmd is Command.Brightness) { lastThing = cmd; lastThingAt = SystemClock.elapsedRealtime() }
         return when (cmd) {
             Command.Next -> { media(c, MediaMonitor.Key.NEXT); Answer(s(R.string.amri_next)) }
             Command.Previous -> { media(c, MediaMonitor.Key.PREV); Answer(s(R.string.amri_previous)) }
@@ -869,9 +880,10 @@ object Amri {
             Command.Eta -> eta(c)
             Command.Date -> Answer(s(R.string.amri_date, today()))
             is Command.Brightness -> brightness(c, cmd)
+            Command.ScreenOn -> { com.abdllh.aura.home.Actions.screenOn(c); Answer(s(R.string.amri_cancel), speak = false) }
             Command.ScreenOff -> { com.abdllh.aura.home.Actions.screenOff(c); Answer(s(R.string.amri_cancel), speak = false) }
-            is Command.Nearby -> nearby(c, cmd.place)
-            is Command.SearchPlace -> searchPlace(c, cmd.query)
+            is Command.Nearby -> nearby(c, cmd.place, cmd.go)
+            is Command.SearchPlace -> searchPlace(c, cmd)
             Command.StopTrip -> {
                 if (com.abdllh.aura.link.PlaceInbox.stop("voice")) Answer(s(R.string.amri_trip_stopped))
                 else Answer(s(R.string.amri_eta_none), error = true)
@@ -879,6 +891,7 @@ object Amri {
             is Command.OpenApp -> openApp(c, cmd.name)
             is Command.PlaySong -> playSong(c, cmd.query)
             Command.Thanks -> Answer(s(R.string.amri_thanks))
+            is Command.Hello -> Answer(s(cmd.how.answer))
             Command.Who -> Answer(c.getString(R.string.amri_who, c.getString(call.label)))
             is Command.Air -> air(c, cmd)
             is Command.Call -> call(c, cmd.who)
@@ -901,21 +914,35 @@ object Amri {
                 }
                 Answer(s(R.string.amri_cancel), speak = false)
             }
-            is Command.Again -> again(c, cmd.up)
+            is Command.Again -> if (cmd.to != null) setTo(c, cmd.to) else again(c, cmd.up)
             Command.Help -> Answer(s(R.string.amri_help), speak = false)
             Command.NotYet -> Answer(s(R.string.amri_not_yet), error = true)
         }
     }
 
-    /** The last thing that went up or down, for "كمان" ([Command.Again]), and when. */
+    /** The last thing that went up or down, for "كمان" ([Command.Again]), and when; and the last one that can be set to a number, for "خله على 22". */
     private var lastStep: Command? = null
     private var lastStepAt = 0L
+    private var lastThing: Command? = null
+    private var lastThingAt = 0L
+
+    /** What was spoken of a moment ago, set to [to]. Nothing of the kind: a temperature is the air's. */
+    private fun setTo(c: Context, to: Float): Answer {
+        val cmd = when (lastThing?.takeIf { SystemClock.elapsedRealtime() - lastThingAt < STEP_MS }) {
+            is Command.VolumeStep, is Command.VolumeSet -> Command.VolumeSet(to.toInt())
+            is Command.Brightness -> Command.Brightness(true, level = to.toInt().coerceIn(0, 100))
+            is Command.Air -> if (to > FAN_MOST) Command.Air(Command.AirAsk.SET, to = to) else Command.Air(Command.AirAsk.FAN_SET, to = to)
+            else -> if (to in 16f..30f && com.abdllh.aura.system.CarAir.here(c)) Command.Air(Command.AirAsk.SET, to = to) else return Answer(c.getString(R.string.amri_not_understood), error = true)
+        }
+        return run(c, cmd)
+    }
 
     /** The same step once more; "زود" and "نزّل" alone turn it the way they say. Nothing of the kind a moment ago: the sound. */
     private fun again(c: Context, up: Boolean?): Answer {
         val last = lastStep?.takeIf { SystemClock.elapsedRealtime() - lastStepAt < STEP_MS }
         val cmd = when (last) {
-            is Command.Air -> last.copy(ask = if (up == null) last.ask else turned(last.ask, up))
+            is Command.Air -> if (up == null && last.to != null) return Answer(c.getString(R.string.amri_not_understood), error = true) // ("كمان" after "على 22")
+                else Command.Air(if (up == null) last.ask else turned(last.ask, up), if (last.to != null) 1 else last.times)
             is Command.Brightness -> Command.Brightness(up ?: last.up, last.by)
             is Command.VolumeStep -> Command.VolumeStep(up ?: last.up, last.by)
             else -> if (up == null) return Answer(c.getString(R.string.amri_not_understood), error = true) else Command.VolumeStep(up)
@@ -924,31 +951,21 @@ object Amri {
     }
 
     private fun turned(a: Command.AirAsk, up: Boolean): Command.AirAsk = when (a) {
-        Command.AirAsk.WARMER, Command.AirAsk.COLDER -> if (up) Command.AirAsk.WARMER else Command.AirAsk.COLDER
-        Command.AirAsk.FAN_UP, Command.AirAsk.FAN_DOWN -> if (up) Command.AirAsk.FAN_UP else Command.AirAsk.FAN_DOWN
+        Command.AirAsk.WARMER, Command.AirAsk.COLDER, Command.AirAsk.SET -> if (up) Command.AirAsk.WARMER else Command.AirAsk.COLDER
+        Command.AirAsk.FAN_UP, Command.AirAsk.FAN_DOWN, Command.AirAsk.FAN_SET -> if (up) Command.AirAsk.FAN_UP else Command.AirAsk.FAN_DOWN
         else -> a
     }
 
-    /** The car's air: its buttons, pressed as often as was asked ([com.abdllh.aura.system.CarAir]). */
+    /** The car's air ([ClimateTalk]). */
     private fun air(c: Context, cmd: Command.Air): Answer {
-        val car = com.abdllh.aura.system.CarAir
-        if (!car.here(c)) return Answer(c.getString(R.string.amri_air_none), error = true)
-        val (key, said) = when (cmd.ask) {
-            // (its power button turns it off when it runs; a stronger fan brings it on and never takes it off)
-            Command.AirAsk.ON -> com.abdllh.aura.system.CarAir.Key.FAN_UP to R.string.amri_air_on
-            Command.AirAsk.OFF -> com.abdllh.aura.system.CarAir.Key.POWER to R.string.amri_air_off
-            Command.AirAsk.WARMER -> com.abdllh.aura.system.CarAir.Key.WARMER to R.string.amri_air_warmer
-            Command.AirAsk.COLDER -> com.abdllh.aura.system.CarAir.Key.COLDER to R.string.amri_air_colder
-            Command.AirAsk.FAN_UP -> com.abdllh.aura.system.CarAir.Key.FAN_UP to R.string.amri_air_fan_up
-            Command.AirAsk.FAN_DOWN -> com.abdllh.aura.system.CarAir.Key.FAN_DOWN to R.string.amri_air_fan_down
-            Command.AirAsk.COOL -> com.abdllh.aura.system.CarAir.Key.COOL to R.string.amri_air_cool
-            Command.AirAsk.INSIDE -> com.abdllh.aura.system.CarAir.Key.INSIDE to R.string.amri_air_inside
-            Command.AirAsk.FRONT -> com.abdllh.aura.system.CarAir.Key.FRONT to R.string.amri_air_front
-            Command.AirAsk.WAY -> com.abdllh.aura.system.CarAir.Key.WAY to R.string.amri_air_way
-            Command.AirAsk.ASK -> return Answer(c.getString(R.string.amri_air_ask), error = true)
+        if (!com.abdllh.aura.system.CarAir.here(c)) return Answer(c.getString(R.string.amri_air_none), error = true)
+        if (!com.abdllh.aura.system.CarClimate.open) return ClimateTalk.blind(c, cmd).let { (text, no) -> Answer(text, error = no) }
+        if (cmd.ask == Command.AirAsk.ASK) { // (known, and said at once)
+            var now = Answer("")
+            ClimateTalk.ask(c, cmd) { text, no -> now = Answer(text, error = no) }
+            return now
         }
-        car.press(c, key, cmd.times)
-        return Answer(c.getString(said))
+        return Answer(c.getString(R.string.amri_air_doing)) { give -> ClimateTalk.ask(c, cmd) { text, no -> give(Answer(text, error = no)) } }
     }
 
     /** A call the card has announced and that has not gone out yet ([CALL_MS] to take it back). */
@@ -1035,9 +1052,9 @@ object Amri {
     }
 
     /**
-     * The nearest place of a kind: searched near the car and the nearest one said, then the map's search opened on it.
+     * The nearest place of a kind: searched near the car and the nearest one said, then the map's search opened on it; [go]: "ودني أقرب محطة", and the trip to it starts.
      */
-    private fun nearby(c: Context, place: Command.Place): Answer {
+    private fun nearby(c: Context, place: Command.Place, go: Boolean): Answer {
         val kind = c.getString(place.label)
         val query = if (arabic) place.ar else place.en
         val car = com.abdllh.aura.nav.CarLocation.lastKnown()
@@ -1053,6 +1070,7 @@ object Amri {
                 told = true
                 val b = best
                 if (b == null) give(Answer(c.getString(R.string.amri_nearby_none, kind), error = true))
+                else if (go) voiceTrip(c, b, car, give)
                 else {
                     openMapSearch(c, query)
                     val far = com.abdllh.aura.nav.Units.spokenDistance(com.abdllh.aura.nav.Geo.distance(car, b.pos), arabic)
@@ -1061,9 +1079,9 @@ object Amri {
             }
             // the offline map's answer may come first and the internet's later (the list grows): the nearest of all
             // that came within a moment of the first
-            com.abdllh.aura.nav.Places.search(query, car, arabic) { list ->
-                if (told) return@search
-                if (list == null) { tell(); return@search }
+            com.abdllh.aura.nav.Places.lookup(query, car, arabic) { list, _ ->
+                if (told) return@lookup
+                if (list == null) { tell(); return@lookup }
                 list.minByOrNull { com.abdllh.aura.nav.Geo.distance(car, it.pos) }?.let { p ->
                     val b = best
                     if (b == null || com.abdllh.aura.nav.Geo.distance(car, p.pos) < com.abdllh.aura.nav.Geo.distance(car, b.pos)) best = p
@@ -1080,10 +1098,11 @@ object Amri {
     /**
      * "ودني المطار": the search runs here, and when it gives one clear place ([com.abdllh.aura.nav.Places.
      * clearWinner]) the trip to it starts: it says what it chose, the card offers to cancel ([com.abdllh.aura.link.PlaceInbox],
-     * which also asks first during another trip). A weak or an ambiguous answer, or no position to judge it from: the
-     * map's search on it, as it always was.
+     * during another trip as well). A weak or an ambiguous answer, or no position to judge it from: the map's search on it, as it always was.
+     * When the recogniser's first guess names no place, its next ones are looked for ([otherNames]).
      */
-    private fun searchPlace(c: Context, query: String): Answer {
+    private fun searchPlace(c: Context, asked: Command.SearchPlace): Answer {
+        val query = asked.query
         val places = com.abdllh.aura.nav.Places
         val near = com.abdllh.aura.nav.CarLocation.lastKnown()
         if (near == null) {
@@ -1092,39 +1111,54 @@ object Amri {
         }
         val ask = ++placeSearch
         placeSearching = true
+        val names = (listOf(query) + otherNames).distinct().take(MOST_NAMES)
+        val from = SystemClock.elapsedRealtime()
         return Answer(c.getString(R.string.amri_song_looking, query)) { give ->
-            var latest: List<com.abdllh.aura.nav.Place>? = null
-            var decided = false
-            val decide = decide@{
-                if (decided || ask != placeSearch) return@decide
-                decided = true
-                placeSearching = false
-                val winner = latest?.let { places.clearWinner(query, it, near) }
-                Log.i(TAG, "place '$query': ${winner?.name ?: "no clear one"} of ${latest?.size ?: -1}")
-                if (winner == null) {
-                    openMapSearch(c, query)
-                    give(Answer(c.getString(R.string.amri_search_place, query)))
-                } else {
-                    val far = com.abdllh.aura.nav.Units.spokenDistance(com.abdllh.aura.nav.Geo.distance(near, winner.pos), arabic)
-                    com.abdllh.aura.link.PlaceInbox.receive(c, com.abdllh.aura.link.PlaceInbox.Incoming(
-                        "voice-$ask", winner, com.abdllh.aura.nav.Trips.VOICE, null, true, "", ask = false, voice = true) { step ->
-                        when (step) {
-                            "chosen", "routing", "waiting_fix" -> give(Answer(c.getString(R.string.amri_place_chosen, winner.name, far)))
-                            "card", "held" -> give(Answer(c.getString(R.string.amri_place_card, winner.name)))
-                            "failed" -> give(Answer(c.getString(R.string.link_failed, winner.name), error = true))
-                        }
-                    })
+            fun look(i: Int) {
+                var latest: List<com.abdllh.aura.nav.Place>? = null
+                var decided = false
+                val decide = decide@{
+                    if (decided || ask != placeSearch) return@decide
+                    decided = true
+                    val winner = latest?.let { places.clearWinner(names[i], it, near, asked.near) }
+                    Log.i(TAG, "place '${names[i]}'${if (asked.near) " (nearest)" else ""}: ${winner?.name ?: "no clear one"} of ${latest?.size ?: -1}")
+                    val more = winner == null && i + 1 < names.size && SystemClock.elapsedRealtime() - from < PLACE_LIMIT_MS - PLACE_WAIT_MS
+                    if (more) { look(i + 1); return@decide }
+                    placeSearching = false
+                    if (winner != null) voiceTrip(c, winner, near, give)
+                    else {
+                        openMapSearch(c, query)
+                        give(Answer(c.getString(R.string.amri_search_place, query)))
+                    }
                 }
+                places.lookup(names[i], near, arabic) { list, last ->
+                    latest = list
+                    // the offline map answers first: the internet's answer gets a moment before it is decided on that
+                    if (last) decide() else main.postDelayed({ decide() }, PLACE_WAIT_MS)
+                }
+                // (before the 12 s "that took too long": a late answer must not start a trip after that was said)
+                main.postDelayed({ decide() }, PLACE_LIMIT_MS - (SystemClock.elapsedRealtime() - from))
             }
-            places.lookup(query, near, arabic) { list, last ->
-                latest = list
-                // the offline map answers first: the internet's answer gets a moment before it is decided on that
-                if (last) decide() else main.postDelayed({ decide() }, PLACE_WAIT_MS)
-            }
-            // (before the 12 s "that took too long": a late answer must not start a trip after that was said)
-            main.postDelayed({ decide() }, PLACE_LIMIT_MS)
+            look(0)
         }
     }
+
+    /** What the recogniser's other guesses at the request just heard call the place. */
+    private var otherNames = emptyList<String>()
+
+    /** The trip to [to], which was asked for by voice: said, and on its way in a moment unless he takes it back on the card. */
+    private fun voiceTrip(c: Context, to: com.abdllh.aura.nav.Place, from: com.abdllh.aura.nav.LatLon, give: (Answer) -> Unit) {
+        val far = com.abdllh.aura.nav.Units.spokenDistance(com.abdllh.aura.nav.Geo.distance(from, to.pos), arabic)
+        com.abdllh.aura.link.PlaceInbox.receive(c, com.abdllh.aura.link.PlaceInbox.Incoming("voice-${++trips}", to, com.abdllh.aura.nav.Trips.VOICE, null, true, "", ask = false, voice = true) { step ->
+            when (step) {
+                "chosen", "routing", "waiting_fix" -> give(Answer(c.getString(R.string.amri_place_chosen, to.name, far)))
+                "card", "held" -> give(Answer(c.getString(R.string.amri_place_card, to.name)))
+                "failed" -> give(Answer(c.getString(R.string.link_failed, to.name), error = true))
+            }
+        })
+    }
+
+    private var trips = 0
 
     /** AMRI Maps with its search open on [query] and its results showing (MapsActivity's "q"). */
     private fun openMapSearch(c: Context, query: String) {
@@ -1237,8 +1271,8 @@ object Amri {
             null -> if (text == c.getString(R.string.amri_not_understood) || text == c.getString(R.string.amri_not_heard) || text == c.getString(R.string.amri_offline_short)) VoiceLight.Tile(R.drawable.ic_mic, Hue.QUIET) else return null
             is Command.Air -> VoiceLight.Tile(when (cmd.ask) {
                 Command.AirAsk.COLDER, Command.AirAsk.COOL -> R.drawable.ic_snow
-                Command.AirAsk.WARMER, Command.AirAsk.ASK -> R.drawable.ic_therm
-                Command.AirAsk.FAN_UP, Command.AirAsk.FAN_DOWN, Command.AirAsk.ON -> R.drawable.ic_fan
+                Command.AirAsk.WARMER, Command.AirAsk.SET, Command.AirAsk.ASK -> R.drawable.ic_therm
+                Command.AirAsk.FAN_UP, Command.AirAsk.FAN_DOWN, Command.AirAsk.FAN_SET, Command.AirAsk.ON -> R.drawable.ic_fan
                 Command.AirAsk.OFF -> R.drawable.ic_power
                 Command.AirAsk.INSIDE -> R.drawable.ic_inside_air
                 Command.AirAsk.FRONT -> R.drawable.ic_defrost
@@ -1265,7 +1299,7 @@ object Amri {
             is Command.Brightness -> VoiceLight.Tile(R.drawable.ic_sun, Hue.BLUE)
             is Command.DayNight -> VoiceLight.Tile(if (cmd.dark == null) R.drawable.ic_auto else R.drawable.ic_sun, Hue.BLUE)
             is Command.Open, is Command.OpenApp, Command.HomeScreen -> VoiceLight.Tile(R.drawable.ic_apps, Hue.BLUE)
-            Command.Thanks, Command.Who, Command.Help -> VoiceLight.Tile(R.drawable.ic_mic, Hue.VIOLET)
+            Command.Thanks, Command.Who, Command.Help, is Command.Hello -> VoiceLight.Tile(R.drawable.ic_mic, Hue.VIOLET)
             else -> return null
         }
         return if (mode == AmriOverlay.Mode.ERROR) VoiceLight.Tile(t.icon, Hue.QUIET) else t

@@ -27,6 +27,11 @@
     <string name="amri_date">اليوم %1$s</string>
     <string name="amri_thanks">العفو، تامر أمر</string>
     <string name="amri_who">أنا %1$s، مساعدك في السيارة</string>
+    <string name="amri_hello_peace">وعليكم السلام ورحمة الله</string>
+    <string name="amri_hello_morning">صباح النور</string>
+    <string name="amri_hello_evening">مساء النور</string>
+    <string name="amri_hello_how">بخير دامك بخير، آمرني</string>
+    <string name="amri_hello_hi">هلا والله، آمرني</string>
     <string name="amri_slow">طوّلت عليك، جرّب مرة ثانية</string>
 
     <!-- اللي يدوّر عليه البحث القريب (يقولها في الرد) -->
@@ -53,6 +58,26 @@
     <string name="amri_air_way">غيّرت اتجاه الهواء</string>
     <string name="amri_air_ask">السيارة ما تقول لي درجتها. قل «برّد» أو «دفّي»</string>
     <string name="amri_air_none">المكيف ما يوصله أمر من هنا</string>
+    <!-- وش تقول السيارة عن المكيف بعد الأمر -->
+    <string name="amri_air_doing">أبشر…</string>
+    <string name="amri_air_at">المكيف على %1$s</string>
+    <string name="amri_air_at_fan">المكيف على %1$s، والمروحة على %2$d</string>
+    <string name="amri_air_on_at">شغّلت المكيف على %1$s</string>
+    <string name="amri_air_is_off">المكيف مطفي</string>
+    <string name="amri_air_fan_at">المروحة على %1$d</string>
+    <string name="amri_air_degrees">%1$s درجة</string>
+    <string name="amri_air_degrees_half">%1$s درجة ونص</string>
+    <string name="amri_air_coldest">أبرد شي</string>
+    <string name="amri_air_hottest">أدفى شي</string>
+    <string name="amri_air_cool_on">التبريد شغال</string>
+    <string name="amri_air_cool_off">التبريد مطفي</string>
+    <string name="amri_air_inside_on">الهواء الحين من داخل السيارة</string>
+    <string name="amri_air_inside_off">الهواء الحين من برا</string>
+    <string name="amri_air_front_on">مزيل البخار شغال</string>
+    <string name="amri_air_front_off">مزيل البخار مطفي</string>
+    <string name="amri_air_way_at">الهواء على %1$s</string>
+    <string name="amri_air_deaf">ضغطت الزر والمكيف ما تغيّر</string>
+    <string name="amri_air_unsure">ما أعرف درجته للحين. قل «برّد» أو «دفّي»</string>
     <string name="amri_call">أتصل على %1$s</string>
     <string name="amri_call_which">على مين؟</string>
     <string name="amri_call_none">ما لقيت «%1$s» في الأسماء</string>

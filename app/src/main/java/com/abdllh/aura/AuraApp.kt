@@ -126,6 +126,8 @@ class AuraApp : Application() {
             com.abdllh.aura.car.CarDay.init() // how far and how long he drives today
             com.abdllh.aura.car.CarBanner.init(this) // a door that opens while another screen is in front
             com.abdllh.aura.car.CarPopup.init(this) // and the firmware's own window for it away
+            com.abdllh.aura.car.ReverseScreen.init(this) // the way back, over the reversing camera
+            com.abdllh.aura.system.CarClimate.start(this) // what the air conditioning stands at, asked of the car (after CarLink, which hears the answers)
             com.abdllh.aura.system.Notices.apply(this) // Android's notifications off the screen, the phone's messages on it
             BootAnim.ensure(this) // this build's boot animation, also after an update from the screen
             com.abdllh.aura.system.DexCompile.ensure(this) // this build's code compiled, once, with the car parked

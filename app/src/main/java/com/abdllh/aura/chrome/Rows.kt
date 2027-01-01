@@ -14,6 +14,8 @@ import com.abdllh.aura.home.Screens
 import com.abdllh.aura.media.MediaMonitor
 import com.abdllh.aura.music.Backdrop
 import com.abdllh.aura.system.CarAir
+import com.abdllh.aura.system.CarClimate
+import com.abdllh.aura.system.ClimateRule
 import com.abdllh.aura.ui.AText
 import com.abdllh.aura.ui.Asked
 import com.abdllh.aura.ui.Capsule
@@ -66,6 +68,22 @@ internal class Row(ctx: Context, open: (String) -> Unit) : FrameLayout(ctx) {
         lens.goTo(if (i < 0) null else ChromeRules.tileX(i, tiles.size).toFloat(), animate)
     }
 
+    private val climate = tiles.firstOrNull { it.panel == ChromeRules.CLIMATE }
+    /** The degrees stand on the climate's tile while it runs, as far as the car says them ([CarClimate]). */
+    private val onClimate: (Int) -> Unit = { climate?.number = CarClimate.temp?.takeIf { CarClimate.running != false }?.let { ClimateRule.label(it) } }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (climate == null) return
+        CarClimate.addListener(onClimate)
+        onClimate(0)
+    }
+
+    override fun onDetachedFromWindow() {
+        CarClimate.removeListener(onClimate)
+        super.onDetachedFromWindow()
+    }
+
     override fun hasOverlappingRendering() = false
 
     override fun onTouchEvent(e: MotionEvent): Boolean = e.y >= SOLID || e.actionMasked != MotionEvent.ACTION_DOWN
@@ -80,7 +98,7 @@ internal class Row(ctx: Context, open: (String) -> Unit) : FrameLayout(ctx) {
 
 /**
  * A tile of the row: 60 x 60, its bitmap and white glyph, in a [hit] as wide as its cell with the row's centre at its own centre line. One view with no children, drawn in one go, so its alpha needs no layer.
- * [current]: the screen he is on is this one's, and a touch does nothing.
+ * [current]: the screen he is on is this one's, and a touch does nothing. [number]: what stands on it in the glyph's place, in the same white.
  */
 internal class Tile(ctx: Context, val panel: String, val hit: Int) : View(ctx), Recolours {
     private val art: Bitmap? = Surfaces.res(ctx, when (panel) {
@@ -94,6 +112,29 @@ internal class Tile(ctx: Context, val panel: String, val hit: Int) : View(ctx), 
     })
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val gesture = PressGesture(this, PressGesture.ICON)
+    private var bare: Bitmap? = null
+    private var figures: Paint? = null
+
+    internal var number: String? = null
+        set(v) {
+            if (v == field) return
+            field = v
+            contentDescription = if (v == null) context.getString(ChromeWords.nameOf(panel)) else context.getString(R.string.climate_says, v)
+            if (v != null) {
+                if (bare == null) bare = Surfaces.res(context, R.drawable.tile_climate_bare)
+                val p = figures ?: Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    textAlign = Paint.Align.CENTER
+                    Fonts.tune(this)
+                    typeface = Fonts.of(NUMBER)
+                    color = 0xFFFFFFFF.toInt()
+                    setShadowLayer(4f, 0f, 1.5f, 0x8C04465F.toInt()) // (the glyphs' own: tools/icons/tiles.mjs)
+                }.also { figures = it }
+                p.textSize = NUMBER.sp
+                val wide = p.measureText(v)
+                if (wide > NUMBER_W) p.textSize = NUMBER.sp * NUMBER_W / wide
+            }
+            invalidate()
+        }
 
     /** How large it is drawn, while the [Lens] goes over it: 1 at rest, on whole pixels. */
     internal var swell = 1f
@@ -130,7 +171,9 @@ internal class Tile(ctx: Context, val panel: String, val hit: Int) : View(ctx), 
 
     override fun onDraw(c: Canvas) {
         if (swell != 1f) c.scale(swell, swell, hit / 2f, CY)
-        art?.let { c.drawBitmap(it, (hit - ART) / 2f, 10f, paint) }
+        val n = number
+        ((if (n != null) bare else null) ?: art)?.let { c.drawBitmap(it, (hit - ART) / 2f, 10f, paint) }
+        if (n != null) figures?.let { c.drawText(n, hit / 2f, CY + it.textSize * .36f, it) }
     }
 
     override fun dispatchTouchEvent(e: MotionEvent): Boolean {
@@ -152,6 +195,8 @@ internal class Tile(ctx: Context, val panel: String, val hit: Int) : View(ctx), 
         private const val ART = 60
         /** The row's centre line, y 556, in a view from y 516. */
         private const val CY = 40f
+        private const val NUMBER_W = 50f
+        private val NUMBER = Type.Role("tileNumber", 27, 600, 32, 27)
     }
 }
 

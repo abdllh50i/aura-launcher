@@ -131,7 +131,7 @@ object CrashGuard {
         try {
             if (enabled) {
                 VolumeHud.init(ctx); MusicKeys.init(ctx); HomeGuard.init(ctx); Gear.init(ctx); CarLink.start(ctx); VolumeHud.apply(ctx)
-                com.abdllh.aura.car.CarDay.init(); com.abdllh.aura.car.CarBanner.init(ctx); com.abdllh.aura.car.CarPopup.init(ctx)
+                com.abdllh.aura.car.CarDay.init(); com.abdllh.aura.car.CarBanner.init(ctx); com.abdllh.aura.car.CarPopup.init(ctx); CarClimate.start(ctx)
                 com.abdllh.aura.phone.Calls.init(ctx); com.abdllh.aura.phone.Calls.apply(ctx); MusicKeys.applyRules()
                 Notices.apply(ctx)
             } else {

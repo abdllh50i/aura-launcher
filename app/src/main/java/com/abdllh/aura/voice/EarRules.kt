@@ -163,7 +163,7 @@ internal class EarRules(
         /** The short requests, in the order of the network's numbers (asks.py). */
         val LOCAL: List<Command> = listOf(
             Command.Air(Command.AirAsk.ON), Command.Air(Command.AirAsk.OFF), Command.Air(Command.AirAsk.COLDER, 2), Command.Air(Command.AirAsk.WARMER, 2), Command.Air(Command.AirAsk.FAN_UP, 2),
-            Command.Air(Command.AirAsk.FAN_DOWN, 2), Command.Air(Command.AirAsk.INSIDE), Command.Air(Command.AirAsk.FRONT), Command.Air(Command.AirAsk.WAY), Command.Next, Command.Previous, Command.Pause,
+            Command.Air(Command.AirAsk.FAN_DOWN, 2), Command.Air(Command.AirAsk.INSIDE, to = 1f), Command.Air(Command.AirAsk.FRONT, to = 1f), Command.Air(Command.AirAsk.WAY), Command.Next, Command.Previous, Command.Pause,
             Command.Play, Command.VolumeStep(true), Command.VolumeStep(false), Command.Mute, Command.Navigate(true), Command.Navigate(false), Command.Nearby(Command.Place.FUEL), Command.StopTrip, Command.OpenMaps,
             Command.ScreenOff, Command.HomeScreen, Command.Time, Command.NowPlaying, Command.Cancel
         )

@@ -8,7 +8,6 @@
     <string name="msg_listen">اسمعها</string>
     <string name="amri_read_message">رسالة من %1$s: %2$s</string>
     <string name="amri_go">انطلق</string>
-    <string name="amri_replace_q">%1$s: تبدّل رحلتك؟</string>
     <string name="controls_day">نهار</string>
     <string name="controls_night">ليل</string>
     <string name="controls_hotspot">نقطة اتصال</string>

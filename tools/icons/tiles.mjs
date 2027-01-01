@@ -25,7 +25,9 @@ const plates = {
 };
 const jobs = [
   ['tile_home', 60, C.home, 'home', 36], ['tile_map', 60, null], ['tile_music', 60, C.music, 'music', 36], ['tile_phone', 60, C.phone, 'phone', 34], ['tile_apps', 60, C.apps, 'apps', 31],
-  ['tile_settings', 60, C.settings, 'gear', 37], ['tile_climate', 60, C.climate, 'fan', 39], ['apptile_ink', 104, plates.ink], ['apptile_white', 104, plates.white],
+  ['tile_settings', 60, C.settings, 'gear', 37], ['tile_climate', 60, C.climate, 'fan', 39],
+  ['tile_climate_bare', 60, C.climate], // (for the degrees, which the app writes on it: chrome/Rows.kt)
+  ['apptile_ink', 104, plates.ink], ['apptile_white', 104, plates.white],
   ...[['yt', 'red'], ['radio', 'orange'], ['video', 'violet'], ['car', 'blue'], ['steering', 'grey'], ['tools', 'teal'], ['files', 'orange'], ['globe', 'blue'], ['clock', 'ink'], ['link', 'green'],
     ['camera_app', 'ink'], ['gallery', 'violet'], ['cam360', 'ink'], ['phone', 'green'], ['gear', 'grey']].map(([g, c]) => ['app_' + g.replace('_app', ''), 104, plates[c], g, 56]),
   // (what lies over an app's own picture when it fills the tile: the light of the others, or a hairline round a white one by day)

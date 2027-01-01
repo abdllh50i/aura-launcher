@@ -37,10 +37,11 @@ internal sealed class Command {
     /** The screen brighter or dimmer by [by] percent, or set to [level] percent. */
     data class Brightness(val up: Boolean, val by: Int = 20, val level: Int? = null) : Command()
     object ScreenOff : Command()
-    /** "وين أقرب محطة بنزين": the nearest place of a kind. */
-    data class Nearby(val place: Place) : Command()
-    /** "ودني المطار": a place by name, on the map. */
-    data class SearchPlace(val query: String) : Command()
+    object ScreenOn : Command()
+    /** "وين أقرب محطة بنزين": the nearest place of a kind; [go]: "ودني أقرب محطة", and there at once. */
+    data class Nearby(val place: Place, val go: Boolean = false) : Command()
+    /** "ودني المطار": a place by name; [near]: "ودني أقرب ...", "... القريب", the nearest of that name and no list to choose from. */
+    data class SearchPlace(val query: String, val near: Boolean = false) : Command()
     /** "وقف الملاحة": the trip ends. */
     object StopTrip : Command()
     /** "افتح يوتيوب": an app by its name. */
@@ -49,9 +50,14 @@ internal sealed class Command {
     data class PlaySong(val query: String) : Command()
     object Thanks : Command()
     object Who : Command()
+    /** "السلام عليكم", and nothing else: a greeting, and what is said to it. */
+    data class Hello(val how: Greeting) : Command()
     // 2.0.0-beta.23
-    /** [ask] of the car's air conditioning, its button pressed [times] times. */
-    data class Air(val ask: AirAsk, val times: Int = 1) : Command()
+    /**
+     * [ask] of the car's air conditioning: its button, pressed [times] times. [to]: what it is to come to, where the car says what it stands at ([com.abdllh.aura.system.CarClimate]): degrees
+     * ([AirAsk.SET]), a level of the fan ([AirAsk.FAN_SET]), where the air goes ([AirAsk.WAY]: 0 the face, 1 face and feet, 2 the feet), and of what is switched 1 on and 0 off. Null: only the button.
+     */
+    data class Air(val ask: AirAsk, val times: Int = 1, val to: Float? = null) : Command()
     /** "اتصل على أبوي": somebody in the phone's names, or a number said. */
     data class Call(val who: String) : Command()
     /** "متى الصلاة؟": the next prayer, or [which] of them was named. */
@@ -66,17 +72,25 @@ internal sealed class Command {
     data class DayNight(val dark: Boolean?) : Command()
     /** One of AMRI's own screens by its name. */
     data class Open(val what: Panel) : Command()
-    /** "بعد", "كمان", "زود": the last step once more; [up]: the way, when it was said. */
-    data class Again(val up: Boolean?) : Command()
+    /** "بعد", "كمان", "زود": the last step once more; [up]: the way, when it was said. [to]: "خله على 22", that same thing set to a number. */
+    data class Again(val up: Boolean?, val to: Float? = null) : Command()
     /** "وش تقدر تسوي؟" */
     object Help : Command()
     /** What the car takes no orders for from here: the windows, the lamps, the wipers. */
     object NotYet : Command()
 
-    /** What can be asked of the air conditioning: its own buttons ([com.abdllh.aura.system.CarAir]). [ASK]: its temperature, which the car keeps to itself. */
-    enum class AirAsk { ON, OFF, WARMER, COLDER, FAN_UP, FAN_DOWN, COOL, INSIDE, FRONT, WAY, ASK }
+    /** What can be asked of the air conditioning: its own buttons ([com.abdllh.aura.system.CarAir]), a temperature and a level of its fan. [ASK]: what it stands at. */
+    enum class AirAsk { ON, OFF, WARMER, COLDER, FAN_UP, FAN_DOWN, COOL, INSIDE, FRONT, WAY, SET, FAN_SET, ASK }
 
     enum class Panel { SETTINGS, APPS, PHONE }
+
+    enum class Greeting(val answer: Int, vararg val words: String) {
+        PEACE(R.string.amri_hello_peace, "السلام", "عليكم", "ورحمه", "الله", "وبركاته"),
+        MORNING(R.string.amri_hello_morning, "صباح", "الخير", "النور", "يا", "good", "morning"),
+        EVENING(R.string.amri_hello_evening, "مساء", "مسا", "الخير", "النور", "يا", "good", "evening"),
+        HOW(R.string.amri_hello_how, "كيف", "حالك", "الحال", "كيفك", "شلونك", "اخبارك", "شخبارك", "وش", "علومك", "انت", "how", "are", "you"),
+        HI(R.string.amri_hello_hi, "هلا", "والله", "هلابك", "مرحبا", "اهلا", "وسهلا", "حياك", "هاي", "يا", "hi", "hello", "hey")
+    }
 
     /** In the day's order, as [com.abdllh.aura.system.PrayerTimes] has them. */
     enum class Salah(vararg val keys: String) {
@@ -87,7 +101,7 @@ internal sealed class Command {
     enum class Place(val label: Int, val ar: String, val en: String, vararg val keys: String) {
         FUEL(R.string.place_fuel, "محطة بنزين", "petrol station", "بنزين", "البنزين", "بانزين", "البانزين", "محطه", "المحطه", "محطات", "وقود", "الوقود", "petrol", "gas station", "fuel"),
         PHARMACY(R.string.place_pharmacy, "صيدلية", "pharmacy", "صيدليه", "الصيدليه", "صيدليات", "pharmacy", "drugstore"),
-        RESTAURANT(R.string.place_restaurant, "مطعم", "restaurant", "مطعم", "المطعم", "مطاعم", "restaurant"),
+        RESTAURANT(R.string.place_restaurant, "مطعم", "restaurant", "مطعم", "المطعم", "مطاعم", "جوعان", "جوعانه", "جوعانين", "restaurant"),
         CAFE(R.string.place_cafe, "كوفي", "cafe", "كوفي", "الكوفي", "قهوه", "القهوه", "مقهى", "المقهى", "كافيه", "cafe", "coffee"),
         HOSPITAL(R.string.place_hospital, "مستشفى", "hospital", "مستشفى", "المستشفى", "مستشفيات", "طوارئ", "الطوارئ", "hospital", "emergency"),
         MOSQUE(R.string.place_mosque, "مسجد", "mosque", "مسجد", "المسجد", "جامع", "الجامع", "مصلى", "mosque"),
@@ -95,16 +109,17 @@ internal sealed class Command {
         SUPERMARKET(R.string.place_supermarket, "سوبرماركت", "supermarket", "سوبرماركت", "السوبرماركت", "سوبر ماركت", "بقاله", "البقاله", "تموينات", "supermarket", "grocery"),
         HOTEL(R.string.place_hotel, "فندق", "hotel", "فندق", "الفندق", "فنادق", "hotel"),
         CARWASH(R.string.place_carwash, "مغسلة سيارات", "car wash", "مغسله", "المغسله", "غسيل سيارات", "car wash"),
-        GARAGE(R.string.place_garage, "ورشة سيارات", "car repair", "ورشه", "الورشه", "ميكانيكي", "بنشر", "البنشر", "garage", "mechanic");
+        GARAGE(R.string.place_garage, "ورشة سيارات", "car repair", "ورشه", "الورشه", "ميكانيكي", "بنشر", "البنشر", "مبنشر", "مبنشره", "garage", "mechanic");
     }
 
     /** What people talk of among themselves: on a name the ear was not sure of, none of these is done. */
-    val talkedOf: Boolean get() = this is Call || this is SearchPlace || this is Nearby || this is PlaySong || this is OpenApp || this is Open || this === Thanks || this === Help || this === NotYet || this === Cancel
+    val talkedOf: Boolean get() = this is Call || this is SearchPlace || this is Nearby || this is PlaySong || this is OpenApp || this is Open || this is Hello || (this is Again && to != null) || this === Thanks || this === Help || this === NotYet || this === Cancel
 
     /** Nothing could follow it that made it another request ("شغّل" may go on with a song's name, "ودني" with a place): it is done as soon as its words stand still ([Amri]), before the recogniser says it has heard the end. */
     val closed: Boolean get() = when (this) {
-        Play, OpenMusic, OpenMaps, Cancel, NotYet, is SearchPlace, is OpenApp, is PlaySong, is Call, is Open -> false
-        is Air -> ask != AirAsk.ASK
+        Play, OpenMusic, OpenMaps, Cancel, NotYet, is SearchPlace, is OpenApp, is PlaySong, is Call, is Open, is Hello -> false
+        is Again -> to == null
+        is Air -> ask != AirAsk.ASK && ask != AirAsk.SET && ask != AirAsk.FAN_SET // ("على ثنين" may go on: "وعشرين")
         else -> true
     }
 
@@ -151,7 +166,7 @@ internal sealed class Command {
 
         /** What a second request begins with, after its "and". */
         private val VERBS = listOf("ارفع", "نزل", "قصر", "وطي", "خفف", "زود", "زيد", "قوي", "علي", "برد", "دفي", "سخن", "شغل", "طف", "طفي", "سكر", "وقف", "افتح", "وديني", "ودني", "خذني",
-            "اتصل", "دق", "غير", "اكتم", "حط", "شيل").map { normalize(it) }
+            "اتصل", "دق", "غير", "اكتم", "حط", "شيل", "خل", "انهي", "الغ").map { normalize(it) }
 
         private fun verb(word: String): Boolean = VERBS.any { word == it || (word.startsWith(it) && word.length <= it.length + 2) }
 
@@ -197,6 +212,22 @@ internal sealed class Command {
         private val LEADING = setOf("لو", "سمحت", "سمحتي", "ممكن", "ان", "ابي", "ابغي", "ابيك", "ابغاك", "ودي", "تكفي", "طيب", "يلا", "يا", "بس", "من", "فضلك", "الله", "يعافيك", "وش", "ايش", "شو", "كم", "متي", "وين",
             "please", "can", "could", "you", "what", "how", "when", "where")
 
+        /** What a recogniser writes in two words and is one, "ودي لي" for "ودني", and the other way round, "لأقرب", "لمحطة". */
+        private fun tidy(words: List<String>): List<String> {
+            val out = ArrayList<String>(words.size)
+            for ((i, wd) in words.withIndex()) {
+                val last = out.lastOrNull()
+                if (last == "ودي" && (wd == "لي" || wd == "لنا")) out[out.size - 1] = "ودني"
+                else out.add(if (i > 0 && wd.length > 2 && wd[0] == 'ل' && wd.substring(1).let { it in NEAREST_WORDS || it in KINDS || it in PLACE_HEADS }) wd.substring(1) else wd)
+            }
+            return out
+        }
+
+        private val KINDS by lazy { Place.values().flatMap { p -> p.keys.map { normalize(it) } }.toSet() }
+
+        /** What a place's name begins with ("ودني لبيت أبوي"). */
+        private val PLACE_HEADS = setOf("بيت", "مطار", "شارع", "حي", "جامعه", "مدرسه", "مول", "سوق", "طريق", "دوار", "محل", "شقه", "استراحه", "برج")
+
         /** "ممكن تشغل ...", "ابيك تنزل ...": asked politely it is the same request, "شغل ...", "نزل ..." ([words] as [normalize] leaves them). Only before the verbs that are requests here. */
         private fun plainly(words: List<String>): List<String> {
             for (i in 1 until words.size) {
@@ -210,13 +241,13 @@ internal sealed class Command {
 
         private val POLITE = setOf("ممكن", "ان", "ابيك", "ابغاك", "تقدر", "تكفي", "يا", "ليت", "ياليت", "ليتك", "لو", "سمحت", "سمحتي", "طيب", "ودي", "من", "فضلك")
         private val ASKED = setOf("شغل", "وقف", "طفي", "طف", "سكر", "قفل", "رفع", "نزل", "زيد", "زود", "قصر", "خفض", "خفف", "قلل", "علي", "وطي", "كتم", "برد", "دفي", "سخن", "فتح", "غير", "رجع", "كمل", "حط", "ودي", "وصل", "خذني", "خذنا",
-            "كلم", "دق", "اتصل", "كبر", "صغر", "هدي", "قوي")
+            "كلم", "دق", "اتصل", "كبر", "صغر", "هدي", "قوي", "نهي", "لغي")
 
         /** What he said without the name before it, as it was written; empty while there is only the name. */
         fun withoutName(heard: String): String = heard.trim().split(' ').let { w -> w.drop(CallName.lead(w.map { normalize(it) })) }.joinToString(" ")
 
         fun parse(text: String): Command? {
-            val t = plainly(CallName.uncalled(normalize(text).split(' '))).joinToString(" ")
+            val t = plainly(tidy(CallName.uncalled(normalize(text).split(' ')))).joinToString(" ")
             if (t.isBlank()) return null
             val words = t.split(' ')
             // each word also without a joined "و" (and), and "لل" (to the) read as "ال": "للبيت" is "البيت"
@@ -240,15 +271,20 @@ internal sealed class Command {
 
             // "شغّل أغنية ...": all that follows is its name, whatever it has in it
             songNamed(words)?.let { return PlaySong(it) }
+            heardOf(words)?.let { return it }
+            val greeted = words.filter { CallName.lead(listOf(it)) == 0 } // ("هلا سندباد")
+            Greeting.values().firstOrNull { g -> greeted.all { it in g.words } && greeted.any { it != "يا" && it != "الله" && it != "انت" && it != "وش" && it != "you" } }?.let { return Hello(it) }
             // "الغ الكتم" takes the mute away (and does not cancel)
             if (has("الكتم") && has("فك", "الغ", "الغاء", "شيل", "وقف", "رجع")) return Unmute
             // the trip, not this request: "وقف الملاحة", "الغ الرحلة"
-            if (has("الملاحه", "ملاحه", "الرحله", "الاتجاهات", "navigation", "directions", "trip") &&
-                (stop || word("الغ", "الغي", "الغاء", "cancel", "end"))) return StopTrip
-            if (word("خلاص", "الغاء", "الغ", "cancel", "انسى", "انساها") || t == "لا" || t.contains("ولا شي") || t.contains("لا شي") ||
+            if ((has("الملاحه", "ملاحه", "الرحله", "رحله", "رحلتي", "الاتجاهات", "المشوار", "مشوار", "التوجيه", "المسار", "navigation", "directions", "trip", "route") || word("الطريق")) &&
+                (stop || word("الغ", "الغي", "الغيها", "الغاء", "لغي", "انه", "انهي", "انهيها", "انهاء", "نهي", "انتهي", "خلص", "خلصنا", "خلاص", "كنسل", "كنسلي", "اقفل", "قفل", "cancel", "end", "finish"))) return StopTrip
+            if (t == "وصلنا" || t == "خلاص وصلنا" || t == "وصلنا خلاص") return StopTrip
+            if (word("خلاص", "الغاء", "الغ", "cancel", "انسى", "انساها") || t == "لا" || t == "بس" || t.contains("ولا شي") || t.contains("لا شي") ||
                 t.contains("مابي شي") || t.contains("ما ابي شي") || t.contains("لا شكرا") || t.contains("never mind")) return Cancel
+            if (t in THANKED) return Thanks
             if (words.size <= 4 && (word("شكرا", "مشكور", "تسلم", "thanks") || t.contains("يعطيك العافيه") || t.contains("thank you"))) return Thanks
-            if (t.contains("مين انت") || t.contains("وش اسمك") || t.contains("ايش اسمك") || t.contains("who are you") || t.contains("your name")) return Who
+            if (words.size <= 4 && (word("اسمك", "يسمونك") || (word("انت") && word("مين", "من", "منو", "منهو"))) || t.contains("who are you") || t.contains("your name")) return Who
             if (t.contains("تقدر تسوي") || t.contains("تقدر عليه") || t.contains("وش تعرف") || t.contains("تعرف تسوي") || word("ساعدني", "مساعده", "help") || t.contains("what can you")) return Help
             again(words, up, down)?.let { return it }
 
@@ -268,12 +304,15 @@ internal sealed class Command {
             if (has("سرعتي", "السرعه", "سرعه", "speed") && (much || words.size <= 2)) return Speed
             if (has("البنزين", "بنزين", "البانزين", "بانزين", "التانكي", "التنك", "fuel", "petrol") && (word("كم", "how") || t.contains("باقي")) && !has("محطه", "المحطه", "اقرب")) return Fuel
             if (has("الباب", "باب", "الابواب", "ابواب", "الشنطه", "door") && has("مفتوح", "مسكر", "مقفل", "مقفول", "open", "closed")) return Doors
-            if (ask && has("الاغنيه", "اغنيه", "هالاغنيه", "يغني", "يغنيها", "المغني", "المطرب", "الفنان", "شغال", "song", "singer", "sings", "playing")) return NowPlaying
+            if (ask && has("الاغنيه", "اغنيه", "هالاغنيه", "يغني", "يغنيها", "المغني", "المطرب", "الفنان", "شغال", "song", "singer", "sings", "playing") || has("من يغني", "من المغني", "من الفنان", "من المطرب")) return NowPlaying
             if (much && has("نوصل", "اوصل", "بنوصل", "بوصل", "الوصول")) return Eta
-            if (has("كم باقي", "كم بقي", "كم باقي على", "متى اوصل", "متى نوصل", "متى بنوصل", "متى بوصل", "وقت الوصول", "كم المسافه",
+            if (has("كم باقي", "كم بقي", "كم باقي على", "متى اوصل", "متى نوصل", "متى بنوصل", "متى بوصل", "وقت الوصول", "كم المسافه", "كم يبعد", "كم تبعد",
                     "how far", "how long", "eta", "when will", "arrive")) return Eta
             if (has("التاريخ", "تاريخ", "date") || t.contains("وش اليوم") || t.contains("اليوم كم") || t.contains("اي يوم") || t.contains("what day")) return Date
 
+            // (its seats are no air)
+            if (words.any { it in SEATS } && has("شغل", "طف", "سكر", "وقف", "تدفي", "تبريد", "التدفي", "التبريد", "سخن", "دف", "برد", "heat", "cool")) return NotYet
+            if (words.size <= 3 && (t.contains("ما اسمع") || t.contains("ما نسمع") || word("مااسمع", "مانسمع"))) return VolumeStep(true)
             air(t, words, ::has, ::word, up, down, stop)?.let { return it }
 
             // the screen
@@ -283,14 +322,16 @@ internal sealed class Command {
                 if (has("تلقائي", "التلقائي", "اوتو", "auto")) return DayNight(null)
             }
             if (has("الشاشه", "screen") && has("طف", "سكر", "اقفل", "off")) return ScreenOff
+            if (has("الشاشه", "screen") && has("شغل", "افتح", "فتح", "ولع", "on") && words.size <= 3) return ScreenOn
+            val glaring = has("الشاشه", "screen") && word("ساطعه", "ساطع", "عاليه", "قويه", "مزعجه", "bright")
             if (has("الاضاءه", "اضاءه", "الاضائه", "اضائه", "الاضاه", "السطوع", "سطوع", "brightness", "brighter", "dimmer", "dim") ||
-                (has("الشاشه", "screen") && (up || down))) {
+                (has("الشاشه", "screen") && (up || down || glaring || has("نور", "خافت", "ضعيفه", "باهت")))) {
                 val n = number(words)
                 return when {
                     has("للاخر", "للاخير", "على الاخر", "اعلى شي", "full", "max") -> Brightness(true, level = 100)
                     has("نص", "half") -> Brightness(true, level = 50)
                     n != null -> Brightness(true, level = n.coerceIn(0, 100))
-                    down || has("dimmer", "dim", "غامق", "اغمق") -> Brightness(false)
+                    down || glaring || has("dimmer", "dim", "غامق", "اغمق") -> Brightness(false)
                     else -> Brightness(true) // "ارفع الإضاءة", "brighter", "الإضاءة ضعيفة"
                 }
             }
@@ -318,24 +359,33 @@ internal sealed class Command {
 
             // places and screens
             val go = has("ودن", "وادني", "وادمي", "ودمي", "وديني", "ودينا", "خذني", "خذنا", "وصلني", "وصلنا", "روح", "نروح", "رح", "طريق", "go", "take", "navigate")
-            if (has("البيت", "بيتي", "المنزل", "home") && go && !has("home screen")) return Navigate(true)
-            if (has("الدوام", "الشغل", "العمل", "work") && go) return Navigate(false)
+            // ("أبي أروح البيت", "رجعني البيت", "أبي البيت")
+            val back = word("اروح", "بروح", "ارجع", "برجع", "نرجع", "رجعني", "رجعنا", "ارجعني")
+            if (has("البيت", "بيتي", "المنزل", "home") && !has("home screen") && (go || back || (words.size > 1 && words.filter { it !in LEADING }.size == 1))) return Navigate(true)
+            if (has("الدوام", "الشغل", "العمل", "work") && (go || back)) return Navigate(false)
             val dest = if (!go) null else after(words, "ودني", "وادني", "وادمي", "ودمي", "وديني", "ودنا", "ودينا", "خذني", "خذنا", "وصلني", "وصلنا", "روح", "نروح", "رح", "take", "go", "navigate",
                 drop = setOf("على", "الى", "الي", "لين", "عند", "me", "to", "the", "يا", "لي"))
             // (a university is no mosque: "جامعة" starts like "جامع")
+            // "ودني محطة الدريس الأقرب", "وين أقرب بنده": which one is said already, and what is left is the name
+            val near = word(*NEAREST)
+            val sought = (dest ?: if (near) after(words, "اقرب", "nearest", "closest", drop = NEAR_FILLERS) else null)?.let { d ->
+                if (!near) d else d.split(' ').filter { it !in NEAREST_WORDS }.dropLastWhile { it in NEAR_FILLERS }.dropWhile { it in NEAR_FILLERS }.joinToString(" ").ifEmpty { null }
+            }
             Place.values().firstOrNull { p -> has(*p.keys) && !(p == Place.MOSQUE && word("جامعه", "الجامعه") && !has("مسجد", "المسجد")) }?.let { p ->
                 // "ودني مستشفى الموسى" names a place, which is not the nearest of its kind: that goes on below as a place
                 val kind = p.keys.flatMap { normalize(it).split(' ') } + KIND_FILLERS
-                val named = dest != null && !has("اقرب", "قريب", "nearest", "nearby") && dest.split(' ').any { d -> kind.none { d.startsWith(it) } }
+                val named = sought != null && !has("قريب من", "قريبه من") && sought.split(' ').any { d -> d !in NEAR_FILLERS && kind.none { d.startsWith(it) } }
                 // "وين أقرب محطة"; also the kind alone ("صيدلية؟"), or with "أبي" / "ودني"
-                if (!named && (go || words.size <= 3 || has("اقرب", "قريب", "وين", "دور", "ابي", "ابغى", "ابغي", "فيه", "find", "nearest", "nearby", "where", "need"))) return Nearby(p)
+                if (!named && (go || words.size <= 3 || has("اقرب", "قريب", "وين", "دور", "ابي", "ابغى", "ابغي", "فيه", "find", "nearest", "nearby", "where", "need"))) return Nearby(p, go)
             }
-            if (dest != null && !mapsWord(dest)) return SearchPlace(dest)
+            if (sought != null && !mapsWord(sought)) return SearchPlace(sought, near)
             // ("ماب" only as a whole word: "مابي" is "I don't want")
             val maps = has("الملاحه", "ملاحه", "الخريطه", "خريطه", "الخرايط", "الخرائط", "خرائط", "navigation", "maps", "gps") ||
                 word("الماب", "ماب", "map")
             if (maps) return if (stop) null else OpenMaps // "طف الخريطة": not a request it knows, and not "open the map"
-            if (has("الرئيسيه", "الشاشه الرئيسيه", "home screen")) return HomeScreen
+            if (t in WHERE) return OpenMaps
+            if (has("الرئيسيه", "الشاشه الرئيسيه", "home screen") || t == "رجوع" || t == "ارجع") return HomeScreen
+            if (word("الكلمات", "كلمات", "lyrics") && words.size <= 3) return OpenMusic // (they are on its screen)
             if (words.size <= 2) ownScreen(words.last())?.let { return it } // "الإعدادات", "وريني التطبيقات"
             if (has("كم الساعه", "الساعه كم", "كم الوقت", "الوقت", "what time")) return Time
 
@@ -348,7 +398,7 @@ internal sealed class Command {
             }
 
             // ("طف الأنوار", "سكر الشباك", "نزل القزاز")
-            if ((stop || up || down) && words.any { carWord(it) }) return NotYet
+            if ((stop || up || down || has("قفل", "اقفل")) && words.any { carWord(it) }) return NotYet
 
             // music: stopping first ("طف الموسيقى" stops it, it does not open it)
             if (stop) return Pause
@@ -356,19 +406,39 @@ internal sealed class Command {
             if (has("الموسيقى", "موسيقى", "الموسيقي", "موسيقي", "الاغاني", "اغاني", "ميوزك", "music") && !has("الاغنيه", "اغنيه")) return OpenMusic
             if (has("غير") && words.drop(1).any { it !in SONG_WORDS }) return null // "غيّر لغة الشاشة": not the song
             if (has("غير", "غيرها", "التاليه", "التالي", "الجايه", "الجاي", "اللي بعد", "الي بعد", "بعدها", "طوفها", "next", "skip")) return Next
-            if (has("اللي قبل", "الي قبل", "قبلها", "السابقه", "السابق", "اللي فاتت", "رجعها", "previous", "back") || (has("رجع") && has("الاغنيه", "اغنيه"))) return Previous
+            if (has("اللي قبل", "الي قبل", "قبلها", "السابقه", "السابق", "اللي فاتت", "رجعها", "previous", "back") || (has("رجع") && has("الاغنيه", "اغنيه")) ||
+                (words.size <= 4 && (word("عيدها", "كررها", "اعدها") || (word("عيد", "كرر", "اعد") && has("الاغنيه", "اغنيه", "المقطع"))))) return Previous // (it starts again)
             val on = words.indexOfFirst { it in CARRY_ON || it.removePrefix("و") in CARRY_ON }
             if (has("شغل", "play") || word("حط", "حطي", "حطلي", "حطيلي") || (on >= 0 && words.drop(on + 1).all { it in SONG_WORDS || it in FILLERS })) {
-                val q = after(words, "شغل", "شغلي", "شغللي", "حط", "حطي", "play", drop = FILLERS)
-                return when {
-                    q == null -> Play
-                    carWord(q) -> NotYet // "شغل الماسحات": not a song, and nothing the unit can do
-                    APPS.any { TextMatch.score(it, q) >= 0.9 } -> OpenApp(q) // "شغل يوتيوب", "شغل الراديو"
-                    else -> PlaySong(q)
-                }
+                return played(after(words, "شغل", "شغلي", "شغللي", "حط", "حطي", "play", drop = FILLERS))
             }
             return null
         }
+
+        /** What "play [q]" means. */
+        private fun played(q: String?): Command = when {
+            q == null -> Play
+            carWord(q) -> NotYet // "شغل الماسحات": not a song, and nothing the unit can do
+            q in RADIO -> OpenApp("الراديو")
+            APPS.any { TextMatch.score(it, q) >= 0.9 } -> OpenApp(q) // "شغل يوتيوب", "شغل الراديو"
+            else -> PlaySong(q)
+        }
+
+        /** "سمعني عبادي", "أبي أسمع عبادي". ("اسمع" alone is how one begins to talk.) */
+        private fun heardOf(words: List<String>): Command? {
+            val i = words.indexOfFirst { it in LET_HEAR || it in HEAR }
+            if (i !in 0..3 || !words.take(i).all { it in LEADING || it in WANT }) return null
+            if (words[i] in HEAR && words.take(i).none { it in WANT }) return null
+            return played(words.drop(i + 1).dropWhile { it in FILLERS }.dropLastWhile { it in FILLERS }.joinToString(" ").ifEmpty { null })
+        }
+
+        private val LET_HEAR = setOf("سمعني", "سمعنا", "سمعيني")
+        private val HEAR = setOf("اسمع", "نسمع")
+        private val WANT = setOf("ابي", "ابغي", "ودي", "نبي", "نبغي", "ودنا", "حاب")
+        private val RADIO = setOf("الاف ام", "اف ام", "الافم", "fm")
+        private val THANKED = setOf("الله يعافيك", "ما قصرت", "ماقصرت", "كفو", "كفو عليك", "احسنت", "الله يسلمك")
+        private val WHERE = setOf("وين انا", "انا وين", "وين حنا", "وين احنا", "وين انا فيه", "وين حنا فيه", "وين احنا فيه", "وين موقعي", "موقعي", "where am i")
+        private val SEATS = setOf("المقعد", "مقعد", "المقاعد", "مقاعد", "المرتبه", "مرتبه", "المراتب", "مراتب", "الكرسي", "كرسي", "الكراسي", "seat", "seats")
 
         private fun songNamed(words: List<String>): String? {
             val i = words.indexOfFirst { it in setOf("اغنيه", "الاغنيه", "اغاني", "الاغاني", "song") }
@@ -393,23 +463,36 @@ internal sealed class Command {
             "يا", "song", "the", "some", "something", "music", "me", "us", "a")
 
         /**
-         * The car's air, or null when the words are about something else. The car takes presses of its buttons and never says what it stands at: a temperature by its number cannot be set ([AirAsk.ASK]
-         * says so). "المكيف" up and down is its strength, the fan, unless degrees are named.
+         * The car's air, or null when the words are about something else. "المكيف" up and down is its strength, the fan, unless degrees are named; "على" a small number is a level of the fan, a big one the
+         * temperature.
          */
         private fun air(t: String, words: List<String>, has: (Array<out String>) -> Boolean, word: (Array<out String>) -> Boolean, up: Boolean, down: Boolean, stop: Boolean): Command? {
             fun h(vararg k: String) = has(k)
             fun w(vararg k: String) = word(k)
             if (h("انوار", "الانوار", "نور", "النور", "لمبات", "اللمبات", "كشاف", "الكشاف")) return null // (the fog's lamps are no fog on the glass)
-            val unit = h("المكيف", "مكيف", "التكييف", "تكييف", "التكيف", "الكنديشن", "كنديشن", "air con", "aircon", "climate") || w("ac", "a/c")
+            val unit = h("المكيف", "مكيف", "التكييف", "تكييف", "التكيف", "الكنديشن", "كنديشن", "البراد", "air con", "aircon", "climate") || w("ac", "a/c")
             val fan = h("المروحه", "مروحه", "المراوح", "fan")
             val blow = w("الهوا", "هوا", "الهواء", "هواء", "الهوي") // (whole words: "هواوي", "هواتف")
             val heat = h("الحراره", "حراره", "temperature") && !h("المحرك", "المكينه", "المويه", "الماي", "الزيت", "برا", "بره", "الجو", "outside", "engine")
+            val off = stop || h("اقفل", "قفل", "off")
+            /** Of what is switched: which way was said, if one was. */
+            fun which(on: Boolean): Float? = if (off) 0f else if (on) 1f else null
 
+            if ((unit || fan) && w("اوتو", "تلقائي", "التلقائي", "اوتوماتيك", "auto")) return NotYet
             if (!unit && !fan && !blow && h("اغنيه", "الاغنيه", "اغاني", "الاغاني", "song")) return null // "شغل أغنية بردان"
-            if (h("بخار", "البخار", "ضباب", "الضباب", "غباش", "الغباش", "مغبش", "مضبب", "defrost", "defog", "demist") || ((blow || unit) && h("الزجاج", "القزاز", "الجام"))) return Air(AirAsk.FRONT)
-            if ((blow || unit) && h("داخلي", "الداخلي", "خارجي", "الخارجي", "تدوير", "دور", "inside", "outside", "recirculat")) return Air(AirAsk.INSIDE)
-            if ((blow || unit || fan) && h("اتجاه", "وجه", "الوجه", "رجول", "الرجول", "رجل", "قدم", "القدم", "feet", "face", "direction")) return Air(AirAsk.WAY)
-            if (h("التبريد", "تبريد", "الكمبروسر", "كمبروسر", "الكمبرسر", "الكمبريسر", "compressor", "cooling")) return if (up) Air(AirAsk.COLDER, FEW) else Air(AirAsk.COOL)
+            if (h("بخار", "البخار", "ضباب", "الضباب", "غباش", "الغباش", "مغبش", "مضبب", "defrost", "defog", "demist") || ((blow || unit) && h("الزجاج", "القزاز", "الجام"))) return Air(AirAsk.FRONT, to = which(true))
+            if (blow || unit) {
+                // ("سكر الهوا الخارجي" is the same as "شغل الهوا الداخلي")
+                if (h("خارجي", "الخارجي", "outside")) return Air(AirAsk.INSIDE, to = if (off) 1f else 0f)
+                if (h("داخلي", "الداخلي", "تدوير", "دور", "inside", "recirculat")) return Air(AirAsk.INSIDE, to = which(true))
+            }
+            if ((blow || unit || fan) && h("اتجاه", "وجه", "الوجه", "رجول", "الرجول", "رجل", "قدم", "القدم", "feet", "face", "direction")) {
+                val face = h("وجه", "الوجه", "face")
+                val feet = h("رجول", "الرجول", "رجل", "قدم", "القدم", "feet")
+                return Air(AirAsk.WAY, to = if (face && feet) 1f else if (face) 0f else if (feet) 2f else null)
+            }
+            if (h("التبريد", "تبريد", "الكمبروسر", "كمبروسر", "الكمبرسر", "الكمبريسر", "compressor", "cooling"))
+                return if (up) Air(AirAsk.COLDER, FEW) else if (down) Air(AirAsk.WARMER, FEW) else Air(AirAsk.COOL, to = which(h("شغل", "افتح", "فتح", "ولع", "on", "start")))
 
             val n = number(words)
             val most = h("للاخر", "للاخير", "على الاخر", "على الاخير", "اخر شي", "اعلى شي", "اقل شي", "ادنى شي", "فل", "full", "max")
@@ -424,7 +507,8 @@ internal sealed class Command {
                 h("كثير", "واجد", "مره", "بزياده", "lot") -> MUCH
                 else -> FEW
             }
-            val set = n != null && n > MOST
+            // ("على اثنين وعشرين ونص"; "22.5" comes as two numbers)
+            val set = n?.takeIf { it in MOST + 1..HOTTEST }?.let { d -> if (h("نص", "ونص", "نصف", "ونصف") || words.zipWithNext().any { (a, b) -> b == "5" && a.endsWith("$d") }) d + .5f else d.toFloat() }
             // (the recognisers lose the end of "برّد" said alone: "بر", "برا")
             val cool = w("برد", "ابرد", "بردي", "بردها", "بردنا", "بردلي", "بردوا", "cooler", "colder") || (words[0] == "بر" && (words.size == 1 || unit)) || t == "برا" || t.contains("cool down")
             val warm = w("دف", "دفي", "ادفى", "دفيها", "دفينا", "دفيني", "دفوا", "سخن", "سخنها", "سخني", "warmer") || t.contains("warm up")
@@ -437,13 +521,14 @@ internal sealed class Command {
                 if (down || tooMuch) return Air(AirAsk.FAN_DOWN, steps)
                 if (most || tooLittle) return Air(AirAsk.FAN_UP, steps)
                 if (fan && h("شغل", "افتح", "on")) return Air(AirAsk.ON)
-                if (fan && n != null) return Air(AirAsk.ASK)
+                if (fan && n != null) return if (n == 0) Air(AirAsk.OFF) else Air(AirAsk.FAN_SET, to = n.coerceAtMost(MOST).toFloat())
             }
-            if (heat || (unit && (degrees || set))) {
-                if (set || (!up && !down)) return Air(AirAsk.ASK)
+            if (heat || (unit && (degrees || set != null))) {
+                if (set != null) return Air(AirAsk.SET, to = set)
+                if (!up && !down) return Air(AirAsk.ASK)
                 return Air(if (up) AirAsk.WARMER else AirAsk.COLDER, steps)
             }
-            if (unit && !set) {
+            if (unit) {
                 if (cool) return Air(AirAsk.COLDER, steps)
                 if (warm) return Air(AirAsk.WARMER, steps)
             }
@@ -454,11 +539,12 @@ internal sealed class Command {
                 if (most || tooLittle) return Air(AirAsk.FAN_UP, steps)
                 if (w("بارد", "بارده", "cold") && !h("شغل", "افتح")) return Air(AirAsk.WARMER, FEW)
                 if (w("حار", "حاره", "hot") && !h("شغل", "افتح")) return Air(AirAsk.COLDER, FEW)
+                if (n != null && n in 1..MOST) return Air(AirAsk.FAN_SET, to = n.toFloat()) // "خل المكيف على ثلاثة"
                 if (h("شغل", "افتح", "فتح", "ولع", "on", "start")) return Air(AirAsk.ON)
                 return if (words.size <= 3) Air(AirAsk.ASK) else null
             }
             // how he feels, and the verbs: "حرّان", "الجو بارد", "برّد السيارة"
-            if (w("حران", "حرانه", "حرانين", "محتر", "محتره", "محترين") || (words.size <= 4 && w("حر", "الحر", "حاره", "hot"))) return Air(AirAsk.COLDER, steps.coerceAtLeast(FEW))
+            if (w("حران", "حرانه", "حرانين", "محتر", "محتره", "محترين") || (words.size <= 4 && (w("حر", "الحر", "حاره", "hot") || t == "حار" || (w("حار") && h("الجو", "المكان", "السياره", "هنا"))))) return Air(AirAsk.COLDER, steps.coerceAtLeast(FEW))
             if (w("بردان", "بردانه", "بردانين", "متجمد", "متجمده", "متجمدين", "صقيع") || (words.size <= 4 && (w("بارد", "بارده", "cold", "freezing") || t.contains("الجو برد") || t.contains("برد مره") || t.contains("فيه برد")))) return Air(AirAsk.WARMER, steps.coerceAtLeast(FEW))
             if (cool) return Air(AirAsk.COLDER, steps)
             if (warm) return Air(AirAsk.WARMER, steps)
@@ -469,14 +555,32 @@ internal sealed class Command {
         private const val FEW = 2
         private const val MUCH = 4
         private const val MOST = 8
+        /** More is no temperature one asks a car for. */
+        private const val HOTTEST = 40
 
         /** "بعد", "كمان شوي", "زود": nothing but more of what was. */
         private fun again(words: List<String>, up: Boolean, down: Boolean): Command? {
+            setIt(words)?.let { return it }
             if (words.size > 3) return null
             if (words.all { it in MORE } && words.any { it !in LITTLE }) return Again(null)
             if ((up || down) && words.all { w -> w in MORE || STEP.any { w == it || w == it + "ه" || w == it + "ها" } }) return Again(up)
             return null
         }
+
+        /** "خله على 22", "نزلها لعشرين", "على 21 ونص": no word of what, and it is what was spoken of. */
+        private fun setIt(words: List<String>): Command? {
+            if (words.size !in 2..7 || (words[0] !in IT && words[0] != "علي")) return null
+            val rest = words.filter { it !in IT && it !in IT_FILLERS }
+            val half = rest.any { it in HALF }
+            val said = rest.filter { it !in HALF }
+            if (said.isEmpty() || said.any { number(listOf(it)) == null }) return null
+            val n = number(said) ?: return null
+            return Again(null, if (half || (said.size == 2 && said[1] == "5" && said[0] == "$n")) n + .5f else n.toFloat())
+        }
+
+        private val IT = listOf("خل", "خلي", "حط", "نزل", "ارفع", "رفع", "زود", "قصر", "وطي", "سو").flatMap { listOf(it + "ه", it + "ها") }.toSet()
+        private val IT_FILLERS = setOf("علي", "الي", "لين", "لي", "درجه", "درجات", "شوي", "يا")
+        private val HALF = setOf("نص", "ونص", "نصف", "ونصف")
 
         private val LITTLE = setOf("شوي", "شويه", "ايه", "اي")
         private val MORE = LITTLE + setOf("بعد", "كمان", "اكثر", "زياده", "ثاني", "ثانيه", "مره", "again", "more", "once")
@@ -487,12 +591,18 @@ internal sealed class Command {
 
         /** What one asks a car for that this one does not let the unit do. */
         private val CAR = listOf("السياره", "المحرك", "المكينه", "الباب", "الابواب", "الشباك", "شباك", "الشبابيك", "النوافذ", "القزاز", "الزجاج", "فتحه السقف", "السقف", "البانوراما", "الدفايه", "الدفايات", "الماسحات", "المساحات", "الانوار", "النور", "الفلاشر",
-            "الفلشر", "الكشافات", "القفل", "الشنطه", "المراتب", "المرايا", "windows", "window", "sunroof", "wipers", "lights").map { normalize(it) }
+            "الفلشر", "الليتات", "ليتات", "الليت", "الليتين", "اللمبات", "الكشافات", "القفل", "الشنطه", "المراتب", "المرايا", "windows", "window", "sunroof", "wipers", "lights").map { normalize(it) }
 
         private fun carWord(s: String) = s in CAR || CAR.any { s.startsWith("$it ") }
 
         /** Apps one "plays" ("شغل يوتيوب"). */
-        private val APPS = listOf("يوتيوب", "youtube", "الراديو", "راديو", "radio", "انغامي", "anghami", "سبوتيفاي", "spotify", "شاهد", "نتفلكس", "netflix")
+        private val APPS = listOf("يوتيوب", "youtube", "الراديو", "راديو", "radio", "انغامي", "anghami", "سبوتيفاي", "spotify", "شاهد", "نتفلكس", "netflix", "الكاميرا", "كاميرا", "camera")
+
+        private val NEAREST = arrayOf("اقرب", "الاقرب", "قريب", "قريبه", "القريب", "القريبه", "nearest", "closest", "nearby")
+        private val NEAREST_WORDS = NEAREST.toSet()
+
+        /** Words round "the nearest ..." that are no part of its name. */
+        private val NEAR_FILLERS = setOf("لي", "لنا", "مني", "منا", "من", "هنا", "هني", "عندي", "عندنا", "حولي", "حولنا", "الحين", "واحد", "وحده", "على", "علي", "طريقي", "طريقنا", "الطريق", "to", "me", "us", "the", "here", "a", "an", "around")
 
         /** Words beside a kind that name no place: "محطة بنزين", "مغسلة سيارات", "a hospital". */
         private val KIND_FILLERS = listOf("سيار", "السيار", "اي", "a", "an", "car", "gas", "station")
