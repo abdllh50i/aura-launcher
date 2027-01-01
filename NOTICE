@@ -40,6 +40,13 @@ Map data © OpenStreetMap contributors, available under the Open Database Licens
   The offline map is downloaded on the unit itself: OpenFreeMap tiles and fonts, and BRouter's routing data
   (segments4, built from OpenStreetMap, https://brouter.de); its search index is built on the unit from those tiles.
 
+The assistant's ear (app/src/main/assets/voice/amri.ear): its first part, which turns sound into numbers, is Google's speech_embedding model
+  (https://tfhub.dev/google/speech_embedding/1, Apache License 2.0), by way of the ONNX files of openWakeWord (David Scripka, https://github.com/dscripka/openWakeWord, code under the Apache License 2.0);
+  modified: rewritten into the format tools/ear reads. The parts after it, which know the name and the requests, were trained for AMRI OS. The Apache License: https://www.apache.org/licenses/LICENSE-2.0
+  What everyday talk sounds like, so that it is not taken for the name, those parts also learnt from some 14 hours of SADA (Saudi Audio Dataset for Arabic, by the National Center for Artificial Intelligence at
+  SDAIA and the Saudi Broadcasting Authority), in the edition https://huggingface.co/datasets/MohamedRashad/SADA22, licensed CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/). amri.ear is
+  therefore for non-commercial use only and may be passed on under that same licence. None of the recordings or their texts are in the app or in this repository.
+
 Car images (app/src/main/assets/car/**/*.webp) are renders of a 3D model of the owner's car, supplied by the owner of the unit.
   The model itself is not part of this repository.
 

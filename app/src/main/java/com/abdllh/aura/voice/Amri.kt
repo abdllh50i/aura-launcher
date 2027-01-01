@@ -554,7 +554,8 @@ object Amri {
                 // a whole request that has stood still for a moment: nothing more is coming, and the recogniser takes a second to say so
                 val n = ++partial
                 val cmds = if (' ' in text.trim()) Command.parseAll(listOf(text)) else emptyList()
-                if (cmds.isNotEmpty() && cmds.all { it.closed } && !(asks && Command.strange(listOf(text)))) main.postDelayed({
+                val talk = p != null && p.named > 0 && (if (asks) Command.strange(listOf(text)) else Command.passing(listOf(text)))
+                if (cmds.isNotEmpty() && cmds.all { it.closed } && !talk) main.postDelayed({
                     if (n == partial && session == s && state == State.LISTENING && !Hearing.speech && EarRules.enough(Command.withoutName(text), Hearing.talked)) {
                         Log.i(TAG, "heard so far, and no more: ${forLog(cmds, text)}")
                         release()
@@ -751,7 +752,7 @@ object Amri {
         // only called again: he still waits to be asked
         if (!simulated && asked < 2 && Command.onlyName(guesses)) { ask(c, session); return }
         val cmds = Command.parseAll(guesses)
-        if (named && doubtful && Command.strange(guesses)) { leave(c, "no name in it"); return }
+        if (named && (if (doubtful) Command.strange(guesses) else Command.passing(guesses))) { leave(c, "no name in it"); return }
         if (cmds.isEmpty()) {
             finish(c, AmriOverlay.Mode.ERROR, c.getString(R.string.amri_not_understood), said.ifBlank { null })
             return

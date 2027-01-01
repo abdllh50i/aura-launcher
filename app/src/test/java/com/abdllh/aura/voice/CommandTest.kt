@@ -20,6 +20,7 @@ import com.abdllh.aura.voice.Command.VolumeSet
 import com.abdllh.aura.voice.Command.VolumeStep
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -222,5 +223,40 @@ class CommandTest {
         for (t in listOf("برد", "زيد الصوت شوي", "التالي", "ودني البيت")) assertFalse(t, Command.strange(listOf(t)))
         for (t in listOf("اتصل على ابوي", "ودني المطار", "شغل اغنية هادئه", "طيب", "", "قلت له يشغل المكيف لين يبرد المكان")) assertTrue(t, Command.strange(listOf(t)))
         for (t in listOf("سندباد اتصل على ابوي", "غريندايزر ودني المطار", "سنابات شغل اغنية هادئه", "سندباد وش ذا الكلام اللي ما له داعي")) assertFalse(t, Command.strange(listOf(t)))
+    }
+
+    /** Asked politely it is the same request. */
+    @Test fun politely() {
+        for ((polite, plain) in listOf(
+            "ممكن تشغل لي اغنية فيروز" to "شغل لي اغنية فيروز", "لو سمحت ممكن تقصر الصوت" to "قصر الصوت", "ابيك تنزل الحراره درجتين" to "نزل الحراره درجتين", "تقدر توديني المطار" to "وديني المطار",
+            "يا ليت تبرد شوي" to "برد شوي", "ممكن تتصل على ابوي" to "اتصل على ابوي", "ابغاك تفتح يوتيوب" to "افتح يوتيوب", "ممكن توقف الاغنيه" to "وقف الاغنيه", "سندباد ممكن تطفي المكيف" to "طفي المكيف", "ممكن تاخذني البيت" to "خذني البيت",
+            "سندباد ممكن ان تشغلوا لي اغنيه هادئه" to "شغلوا لي اغنيه هادئه", "ممكن تبرد سوا" to "برد سوا",
+            "برند زيزر لو سمحت ممكن تقصر الصوت" to "قصر الصوت"
+        )) { assertTrue(plain, Command.parse(plain) != null); assertEquals(polite, Command.parse(plain), Command.parse(polite)) }
+        // no verb of a request behind it: as it was
+        for (t in listOf("ممكن تجي بكره", "تقدر تروح عنه", "ممكن تاكل شي")) assertNull(t, Command.parse(t))
+    }
+
+    /** A request stands at the beginning; in talk the same words stand anywhere. */
+    @Test fun requestOrTalk() {
+        // the ear was not sure, and the name is not in it: what begins with a request is one
+        for (t in listOf("برد", "برد المكيف", "نزل الحراره درجتين", "زيد الصوت شوي", "ارفع صوت الاغنيه", "وقف الاغنيه", "غير الاغنيه", "كمل", "كمل الاغنيه", "شغلها", "طف المكيف", "لو سمحت قصر الصوت", "ممكن تبرد شوي", "كم الساعه", "وش الوقت", "متى الصلاه", "كم باقي ونوصل", "نزل الحراره وارفع الصوت"))
+            assertFalse(t, Command.strange(listOf(t)))
+        // and these are said to somebody else
+        for (t in listOf("عندنا شغل", "هذا شغل", "امس كان الجو حر", "لا قهوه سوداء", "يجيب لك الشاي والقهوه", "مغسله من يومين", "تسلم يا خوي", "شكرا", "افتحي الباب", "خلاص لازم امشي", "ضيعت الوقت", "يا زين القهوه", "مساعده المحتاجين"))
+            assertTrue(t, Command.strange(listOf(t)))
+        // the ear was sure, the recogniser lost the name: his own requests go on
+        for (t in listOf("ودني المطار", "شغل اغنيه هاديه", "اتصل على ابوي", "وين اقرب محطه بنزين", "ابي اروح السوق", "وقف الاغنيه ونزل الحراره", "افتح يوتيوب", "ودني البيت", "برد"))
+            assertFalse(t, Command.passing(listOf(t)))
+        // also behind two odd words, which is what may have become of his name
+        for (t in listOf("برند زيزر لو سمحت ممكن تقصر الصوت", "ورق دفتر ودني المطار")) { assertFalse(t, Command.passing(listOf(t))); assertTrue(t, Command.strange(listOf(t))) }
+        // talk does not, and with the name in it it is no matter where the request stands
+        for (t in listOf("والله اليوم ما عندي شغل", "قلنا نطلع بدري نروح السوق", "هو قال لي انسى الموضوع خلاص")) assertTrue(t, Command.parse(t) != null && Command.passing(listOf(t)))
+        for (t in listOf("سندباد والله اليوم ما عندي شغل", "يا غرندايزر انا تعبان ودني البيت")) assertFalse(t, Command.passing(listOf(t)))
+        // no music where somebody breaks something, puts it down or goes on with a story
+        for (t in listOf("حطمه", "حطيه هنا", "كمل قصه الجيران", "كمل السالفه")) assertNull(t, Command.parse(t))
+        for (t in listOf("كمل", "كملها", "كمل الاغنيه", "كمل التشغيل", "طيب كمل")) assertEquals(t, Command.Play, Command.parse(t))
+        assertEquals(Command.PlaySong("فيروز"), Command.parse("حط فيروز"))
+        assertEquals(Command.PlaySong("فيروز"), Command.parse("حطلي فيروز"))
     }
 }

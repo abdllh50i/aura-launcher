@@ -98,6 +98,9 @@ internal sealed class Command {
         GARAGE(R.string.place_garage, "ورشة سيارات", "car repair", "ورشه", "الورشه", "ميكانيكي", "بنشر", "البنشر", "garage", "mechanic");
     }
 
+    /** What people talk of among themselves: on a name the ear was not sure of, none of these is done. */
+    val talkedOf: Boolean get() = this is Call || this is SearchPlace || this is Nearby || this is PlaySong || this is OpenApp || this is Open || this === Thanks || this === Help || this === NotYet || this === Cancel
+
     /** Nothing could follow it that made it another request ("شغّل" may go on with a song's name, "ودني" with a place): it is done as soon as its words stand still ([Amri]), before the recogniser says it has heard the end. */
     val closed: Boolean get() = when (this) {
         Play, OpenMusic, OpenMaps, Cancel, NotYet, is SearchPlace, is OpenApp, is PlaySong, is Call, is Open -> false
@@ -131,7 +134,7 @@ internal sealed class Command {
                 val bare = if (wd.length > 3 && wd[0] == 'و') wd.substring(1) else null
                 when {
                     i > 0 && wd in THEN -> parts.add(ArrayList())
-                    i > 0 && bare != null && VERBS.any { bare == it || (bare.startsWith(it) && bare.length <= it.length + 2) } -> parts.add(arrayListOf(bare))
+                    i > 0 && bare != null && verb(bare) -> parts.add(arrayListOf(bare))
                     i > 0 && wd == "and" -> parts.add(ArrayList())
                     i > 0 && bare != null && THINGS.any { bare == it } -> parts.add(arrayListOf(parts.last().firstOrNull() ?: return null, bare))
                     else -> parts.last().add(wd)
@@ -150,6 +153,8 @@ internal sealed class Command {
         private val VERBS = listOf("ارفع", "نزل", "قصر", "وطي", "خفف", "زود", "زيد", "قوي", "علي", "برد", "دفي", "سخن", "شغل", "طف", "طفي", "سكر", "وقف", "افتح", "وديني", "ودني", "خذني",
             "اتصل", "دق", "غير", "اكتم", "حط", "شيل").map { normalize(it) }
 
+        private fun verb(word: String): Boolean = VERBS.any { word == it || (word.startsWith(it) && word.length <= it.length + 2) }
+
         private val THINGS = listOf("الصوت", "الحراره", "المروحه", "الاضاءه", "المكيف").map { normalize(it) }
 
         /** Nothing but the name: called again, and the request is still to come. */
@@ -163,15 +168,55 @@ internal sealed class Command {
 
         /**
          * Is [heard] nothing for the assistant? Asked where the ear was not sure of the name ([EarRules.SURELY]) and the recogniser had the same sound: when it has no name in it either, only a short and plain
-         * request counts ("زيد الصوت شوي"). People talk of calls, trips and songs; none begins on that.
+         * request counts, and only when that is how it begins ("زيد الصوت شوي", not "عندنا شغل"). People talk of calls, trips, songs, coffee and doors, and thank each other; nothing begins on that.
          */
-        fun strange(heard: List<String>): Boolean = !called(heard) && (heard.isEmpty() || talk(heard[0]) || parseAll(heard).let { c -> c.isEmpty() || c.any { it is Call || it is SearchPlace || it is PlaySong || it is OpenApp || it is Open } })
+        fun strange(heard: List<String>): Boolean = !called(heard) && (heard.isEmpty() || talk(heard[0]) || late(heard[0], 1) || parseAll(heard).let { c -> c.isEmpty() || c.any { it.talkedOf } })
+
+        /** And where the ear was sure of the name, but it is not in [heard]: does it only look like a request somewhere in the middle of talk? (Two odd words before it may be what became of the name.) */
+        fun passing(heard: List<String>): Boolean = heard.isNotEmpty() && !called(heard) && late(heard[0], 3)
+
+        /**
+         * Who asks for something begins with it; in talk the word that looks like a request stands anywhere. Is all that [text] asks for still there without its first [n] words (those that only lead up
+         * to a request not counted)? Measured on eleven thousand sentences from Saudi television (docs/DEV.md).
+         */
+        private fun late(text: String, n: Int): Boolean {
+            if (several(text) != null) return false
+            val w = CallName.uncalled(normalize(text).split(' ')).dropWhile { it in LEADING }
+            val c = parse(w.joinToString(" ")) ?: return false
+            if (c is Nearby && w[0].startsWith("اقرب")) return false // ("وين أقرب محطة بنزين" names what it asks for twice)
+            fun from(i: Int) = parse(w.drop(i).joinToString(" ")) == c
+            var at = 0
+            var others = 0
+            while (at < w.size && others < n) {
+                if (n > 1 && verb(w[at]) && from(at)) return false // "ودني المطار": here it begins, though the place alone would ask for the same
+                if (w[at++] !in LEADING) others++
+            }
+            return at < w.size && from(at)
+        }
+
+        private val LEADING = setOf("لو", "سمحت", "سمحتي", "ممكن", "ان", "ابي", "ابغي", "ابيك", "ابغاك", "ودي", "تكفي", "طيب", "يلا", "يا", "بس", "من", "فضلك", "الله", "يعافيك", "وش", "ايش", "شو", "كم", "متي", "وين",
+            "please", "can", "could", "you", "what", "how", "when", "where")
+
+        /** "ممكن تشغل ...", "ابيك تنزل ...": asked politely it is the same request, "شغل ...", "نزل ..." ([words] as [normalize] leaves them). Only before the verbs that are requests here. */
+        private fun plainly(words: List<String>): List<String> {
+            for (i in 1 until words.size) {
+                if (words[i - 1] !in POLITE || !words[i].startsWith("ت")) continue
+                val verb = when (val v = words[i].drop(1)) { "تصل" -> "اتصل"; "اخذني", "اخذنا" -> v.drop(1); else -> v }
+                // (what else stands before it stays: a name that was written down oddly)
+                if (ASKED.any { verb == it || (verb.startsWith(it) && verb.length <= it.length + 2) }) return words.take(i).dropLastWhile { it in POLITE } + verb + words.drop(i + 1)
+            }
+            return words
+        }
+
+        private val POLITE = setOf("ممكن", "ان", "ابيك", "ابغاك", "تقدر", "تكفي", "يا", "ليت", "ياليت", "ليتك", "لو", "سمحت", "سمحتي", "طيب", "ودي", "من", "فضلك")
+        private val ASKED = setOf("شغل", "وقف", "طفي", "طف", "سكر", "قفل", "رفع", "نزل", "زيد", "زود", "قصر", "خفض", "خفف", "قلل", "علي", "وطي", "كتم", "برد", "دفي", "سخن", "فتح", "غير", "رجع", "كمل", "حط", "ودي", "وصل", "خذني", "خذنا",
+            "كلم", "دق", "اتصل", "كبر", "صغر", "هدي", "قوي")
 
         /** What he said without the name before it, as it was written; empty while there is only the name. */
         fun withoutName(heard: String): String = heard.trim().split(' ').let { w -> w.drop(CallName.lead(w.map { normalize(it) })) }.joinToString(" ")
 
         fun parse(text: String): Command? {
-            val t = CallName.uncalled(normalize(text).split(' ')).joinToString(" ")
+            val t = plainly(CallName.uncalled(normalize(text).split(' '))).joinToString(" ")
             if (t.isBlank()) return null
             val words = t.split(' ')
             // each word also without a joined "و" (and), and "لل" (to the) read as "ال": "للبيت" is "البيت"
@@ -312,7 +357,8 @@ internal sealed class Command {
             if (has("غير") && words.drop(1).any { it !in SONG_WORDS }) return null // "غيّر لغة الشاشة": not the song
             if (has("غير", "غيرها", "التاليه", "التالي", "الجايه", "الجاي", "اللي بعد", "الي بعد", "بعدها", "طوفها", "next", "skip")) return Next
             if (has("اللي قبل", "الي قبل", "قبلها", "السابقه", "السابق", "اللي فاتت", "رجعها", "previous", "back") || (has("رجع") && has("الاغنيه", "اغنيه"))) return Previous
-            if (has("شغل", "شغلها", "شغلي", "حط", "حطي", "كمل", "play", "resume")) {
+            val on = words.indexOfFirst { it in CARRY_ON || it.removePrefix("و") in CARRY_ON }
+            if (has("شغل", "play") || word("حط", "حطي", "حطلي", "حطيلي") || (on >= 0 && words.drop(on + 1).all { it in SONG_WORDS || it in FILLERS })) {
                 val q = after(words, "شغل", "شغلي", "شغللي", "حط", "حطي", "play", drop = FILLERS)
                 return when {
                     q == null -> Play
@@ -331,7 +377,9 @@ internal sealed class Command {
             return rest.joinToString(" ").takeIf { it.isNotEmpty() && rest.any { w -> w !in FILLERS } }
         }
 
-        private val SONG_WORDS = setOf("الاغنيه", "اغنيه", "هالاغنيه", "الاغاني", "هذي", "هذه", "ذي", "لي", "المقطع", "مقطع", "اللي", "الي", "بعدها", "شوي", "يا", "عمري")
+        private val CARRY_ON = setOf("كمل", "كملي", "كملها", "كمله", "resume")
+
+        private val SONG_WORDS = setOf("التشغيل", "تشغيل", "الموسيقي", "وين", "وقفت", "الاغنيه", "اغنيه", "هالاغنيه", "الاغاني", "هذي", "هذه", "ذي", "لي", "المقطع", "مقطع", "اللي", "الي", "بعدها", "شوي", "يا", "عمري")
 
         private fun ownScreen(name: String): Command? = when (name) {
             "الاعدادات", "اعدادات", "الاعداد", "settings" -> Open(Panel.SETTINGS)

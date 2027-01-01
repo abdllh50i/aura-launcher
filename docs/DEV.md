@@ -2283,9 +2283,12 @@ asked for ("شغل أغنية سندباد"). The system's own name stays AMRI, 
 A request counts from .8, and not while he still speaks. Whether he speaks on after the name is asked in each of the next five steps, and less is enough each time (`EarRules.ON`): a short word straight after it
 ("غرندايزر وقف") was taken for silence when the first steps were left out. `WakeGuard`: every wake he did not mean (nothing asked, tapped away, "خلاص") raises the limit by .8, at most 2.4, fading over ten minutes each; one that was
 meant takes it back. `WakeDiary` keeps the last sixty wakes as numbers for the Screen check: no sound, no words.
-**A second opinion:** the recogniser gets the name's own sound too. Where the ear was not sure (`EarRules.SURELY`: four real calls in a hundred, and two in three of the false ones) and there is nothing like a name in what it
+**A second opinion:** the recogniser gets the name's own sound too. Where the ear was not sure (`EarRules.SURELY`: two to four real calls in a hundred, and more than half of the false ones) and there is nothing like a name in what it
 writes (`CallName.near`: the letters recognisers mix up count as one, one may be wrong), only a short plain request counts; no call, trip or song begins on it, talk that goes on past five words is left alone after half a second, its words
 do not show on the card, and the card goes without a word (`Command.strange`, `Amri.leave`).
+Who asks for something begins with it, and in talk the same word stands anywhere ("عندي شغل", "امس كان الجو حر"): without the name in the text a request counts only where it stands first, also after "ممكن", "لو سمحت" and the like; where the
+ear was sure, also behind two odd words, which may be what the recogniser made of the name ("برند زيزر ودني المطار"; `Command.passing`). Counted on the texts of 11,207 recordings of Saudi television (SADA, below), as if each had woken it: before this rule something would have been done on 113 of them
+where the ear was not sure and on 868 where it was; now on 17 and 361, every third of those a "خلاص" or a "شكرا". Something like a name is found in one sentence of a hundred.
 
 **The flow** (`Amri.kt`, `Hearing.kt`, `SpeechPipe.kt`). One recording (`Hearing`) feeds the ear for as long as the service runs. After the name:
 1. "سندباد برّد" in one breath: no chime, the ear answers a short request by itself .9 s after the name, with the internet or without.
@@ -2307,25 +2310,40 @@ a little. Each name is also taught that its pieces ("باد", "دايزر") and 
 taught on it as it is there (rounding it afterwards moved a head's numbers by up to .7).
 
 **What made it wake so rarely** was the last step, and it took a measurement to see it: on the 37 hours of films the heads had been taught with, they never woke once, and on films they had not met every other hour. So it was not the size of the net but how
-much talk it had heard. What the ear makes of some 150 hours of films, series, songs and talk is kept as its 96 numbers (each two to four times, quieter and at another speed), a head then learns on all of it in a minute, and every 500 steps everything is searched for
+much talk it had heard. What the ear makes of some 170 hours of films, series, songs and talk is kept as its 96 numbers (each two to four times, quieter and at another speed), a head then learns on all of it in a minute, and every 500 steps everything is searched for
 what comes nearest to the name. Several heads taught like that from different beginnings agree on the name and not on their mistakes: three of them make half the mistakes of one.
 More foreign films helped with talk nearby and hardly with the dubbed Arabic films it is examined on, so eight more hours of those went in, and twenty-four of everyday sentences that nobody ever said: made by chance from how
-Arabic words follow one another, with the words people use here thrown in, read by the computer voices, a sixth of them in Egyptian, which most dubs speak and whose g is the one "غرندايزر" begins with. Eight heads a name came out of two such lessons.
+Arabic words follow one another, with the words people use here thrown in, read by the computer voices, a sixth of them in Egyptian, which most dubs speak and whose g is the one "غرندايزر" begins with. Those were the heads of beta.24.
+**Real talk of this country** was still missing, and beta.24 shows how far one comes without it: in 14.6 hours of Saudi television (part of SADA22: 11,207 recordings with a pause after each) "سندباد" woke twice and "غرندايزر" ten times at the normal
+setting. So that the next number would be worth something the talk was cut in two: four heads a name were taught with one part and examined on the other, and the other way round. At the same share of calls heard, on talk they had never met
+(wakes in the 14.6 hours as they are / from far away / over a motorway at 10 dB):
+
+| | beta.24 | taught with the other part |
+| --- | --- | --- |
+| سندباد, strict | 0 / 0 / 2 | 0 / 0 / 1 |
+| سندباد, **normal** | 2 / 1 / 3 | 1 / 1 / 4 |
+| سندباد, relaxed | 7 / 5 / 6 | 6 / 2 / 7 |
+| غرندايزر, strict | 2 / 2 / 1 | 2 / 2 / 1 |
+| غرندايزر, **normal** | 10 / 8 / 6 | 6 / 6 / 6 |
+| غرندايزر, relaxed | 23 / 19 / 26 | 15 / 13 / 16 |
+
+"غرندايزر" gained from it, "سندباد" was rare already. Since beta.25 "غرندايزر" has eight heads taught with both parts; "سندباد" has the five of that test that came first and three of beta.24's lessons, which together did best on the films below. That talk
+can no longer examine them (they wake once in the three times 14.6 hours, which says only that they learnt it); the films no lesson has seen still can: at 92, 93, 94 and 95 heard of 100 "غرندايزر" wakes 5, 12, 21 and 30 times in the 18.8 hours below, where beta.24 woke 15, 21, 29 and 33 times.
 Reading the number over two to six steps instead of one brought nothing, nor did a limit that goes with the noise.
 Seven voices, eleven hours of films and series and twenty songs were kept out of all that. Counted on those, at the three settings (calls: ten kinds of sound, from a quiet car to a motorway as loud as the voice):
 
 | | limit | calls heard of 100 | 6.3 h of Arabic films, loud and again quiet | 5 h of other series | 1.1 h of songs | near words, an hour |
 | --- | --- | --- | --- | --- | --- | --- |
-| سندباد, strict | 2.4 | 88 | 0 | 2 | 0 | .5 |
-| سندباد, **normal** | 1.5 | 92 | 1 | 3 | 0 | .5 |
-| سندباد, relaxed | .5 | 94 | 12 | 4 | 0 | .7 |
-| غرندايزر, strict | 3.0 | 88 | 0 | 0 | 0 | 0 |
-| غرندايزر, **normal** | 1.5 | 92 | 6 | 2 | 0 | 0 |
-| غرندايزر, relaxed | .2 | 95 | 23 | 5 | 0 | 1.2 |
+| سندباد, strict | 2.4 | 89 | 0 | 2 | 0 | .2 |
+| سندباد, **normal** | 1.5 | 92 | 2 | 3 | 0 | .5 |
+| سندباد, relaxed | .5 | 95 | 9 | 5 | 0 | 1.2 |
+| غرندايزر, strict | 3.0 | 89 | 0 | 1 | 0 | 0 |
+| غرندايزر, **normal** | 1.5 | 92 | 4 | 1 | 0 | 0 |
+| غرندايزر, relaxed | .6 | 95 | 18 | 6 | 1 | 1.4 |
 | عمري (beta.23), normal | 1.9 | 95 | 1 in the loud ones | - | 1 | 7.5 |
 
-At the normal setting, سندباد / غرندايزر: quiet 100 / 100, town at 15 dB 99 / 98, motorway at 10 dB 98 / 96, at 5 dB 89 / 88, at 0 dB 61 / 57, music at 10 dB 96 / 97, at 5 dB 90 / 92. Talk that begins with a near word (سندان، امتداد، من دبي، جراند مول، رايزر ...:
-320 recordings, eight voices, four loudnesses of road) stayed under that setting's limit; with the sound moved against the ear's 80 ms steps the closest of them (رايزر) passed it at one place in eight.
+At the normal setting, سندباد / غرندايزر: quiet 100 / 100, town at 15 dB 98 / 98, motorway at 10 dB 98 / 97, at 5 dB 90 / 90, at 0 dB 63 / 58, music at 10 dB 96 / 98, at 5 dB 91 / 93. Talk that begins with a near word (سندان، امتداد، من دبي، جراند مول، رايزر ...:
+sixteen sentences, each at eight places against the ear's 80 ms steps) stays under that setting's limit; the plain name, said by a voice no lesson had, passes it at all eight.
 The streams are made of the words that come closest to a name, far denser than a drive: they compare versions, they are not what the car will see. Requests at .8, right / wrong: quiet 99 / .5 %, motorway at 10 dB 91 / 1.7, at 5 dB 65 / 2.6, music at 10 dB 89 / .8;
 what is not sure goes to the recogniser. **Not known until it runs on the unit:** his own voice, the real cabin, the
 engine's time on the A53, and whether the Google app there reads the sound it is given. The cartoons' own songs have these names in them and may wake it.
