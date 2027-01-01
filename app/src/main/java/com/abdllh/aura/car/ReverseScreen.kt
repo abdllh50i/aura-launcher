@@ -16,7 +16,9 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
 import com.abdllh.aura.BuildConfig
+import com.abdllh.aura.system.CarAir
 import com.abdllh.aura.system.CarLink
+import com.abdllh.aura.system.CarSpeed
 import com.abdllh.aura.system.Gear
 import com.abdllh.aura.system.SystemProps
 import com.abdllh.aura.ui.AText
@@ -30,14 +32,15 @@ import com.abdllh.aura.ui.enter
 import com.abdllh.aura.ui.exit
 import com.abdllh.aura.ui.label
 import com.abdllh.aura.util.LocaleHelper
+import com.abdllh.aura.util.Prefs
 import java.io.File
 
 /**
  * What lies over the reversing camera: the way back ([ReverseView]) and, if something stands open, a word of that. The picture itself stays the firmware's own: it is there without AMRI, and at once.
  *
  * The firmware shows it in a window of a kind of its own, over everything ([FIRST_WINDOW]); AMRI's lies one above, takes no touch (a long press on the picture still opens the firmware's sliders) and goes
- * the moment the car is out of reverse. Only one of the two draws lines. Theirs are switched off ([CarPopup.linesAway]) while the unit is awake and the car tells how its steering wheel stands; who it is
- * is settled as the camera comes up, and stays so until it goes.
+ * the moment the car is out of reverse. Only one of the two draws lines. Theirs are switched off ([CarPopup.linesAway]) while the unit is awake and AMRI knows how the steering wheel stands ([WheelLeft]);
+ * who it is is settled as the camera comes up, and stays so until it goes.
  */
 internal object ReverseScreen {
     private const val TAG = "AuraReverse"
@@ -50,11 +53,16 @@ internal object ReverseScreen {
     private const val EYE = "persist.aura.eye"
     /** Emulator: this picture of [Context.getFilesDir] in the camera's place. */
     private const val PLAYED = "reverse.png"
+    /** How the steering wheel was left. */
+    private const val LEFT = "carWheelLeft"
 
     private val main = Handler(Looper.getMainLooper())
     private var app: Context? = null
     private var stage: Stage? = null
     private var asleep = false
+    private val left by lazy {
+        WheelLeft(if (Prefs.raw.contains(LEFT)) Prefs.raw.getFloat(LEFT, 0f) else null) { v -> Prefs.raw.edit().apply { if (v == null) remove(LEFT) else putFloat(LEFT, v) }.apply() }
+    }
     /** The last time nothing could be laid over the camera: the lines stay the firmware's until it can. */
     private var refused = false
     /** For the Screen check: what came of the last time. */
@@ -67,10 +75,12 @@ internal object ReverseScreen {
         app = c
         Gear.addListener { main.post { sync() } }
         CarLink.addListener { heard() }
+        CarSpeed.addListener { if (CarLink.steer == null) left.heard(null, CarSpeed.kmh) }
         // (asleep the unit may be let go cold, and a cold start has the camera long before AMRI)
         c.registerReceiver(object : BroadcastReceiver() {
             override fun onReceive(r: Context, i: Intent) {
                 asleep = i.action == Intent.ACTION_SCREEN_OFF
+                left.asleep(asleep, CarLink.steer)
                 if (asleep && !backing) CarPopup.linesBack(c) else heard()
             }
         }, IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_SCREEN_OFF) })
@@ -82,12 +92,16 @@ internal object ReverseScreen {
     private val kind: Int? get() = SystemProps.get(FIRST_WINDOW).toIntOrNull()?.takeIf { it > WindowManager.LayoutParams.FIRST_SYSTEM_WINDOW }?.plus(OVER_CAMERA)
         ?: if (BuildConfig.DEBUG) WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY else null
 
-    /** The car said something: the lines are AMRI's while that has the steering wheel in it. */
+    /** How the steering wheel stands; null: nobody knows. (It is told at its every movement where AMRI knows the car's box, and hears it.) */
+    private val wheel: Float? get() = app?.let { left.now(CarLink.steer, CarLink.hears && CarAir.here(it)) }
+
+    /** The car said something: the lines are AMRI's while that is known. */
     private fun heard() {
         val c = app ?: return
+        left.heard(CarLink.steer, CarSpeed.kmh)
         stage?.sync(true)
         if (backing || asleep || kind == null) return
-        if (CarLink.steer != null && !refused) CarPopup.linesAway(c) else CarPopup.linesBack(c)
+        if (wheel != null && !refused) CarPopup.linesAway(c) else CarPopup.linesBack(c)
     }
 
     private fun sync() {
@@ -109,7 +123,11 @@ internal object ReverseScreen {
             return false
         }
         stage = s
-        last = if (s.ours) "shown" else "shown, with the firmware's lines"
+        last = when {
+            !s.ours -> "shown, with the firmware's lines"
+            CarLink.steer != null -> "shown"
+            else -> "shown, not turned yet: $wheel"
+        }
         s.sync(false)
         s.root.postDelayed(s.enter, PICTURE_MS)
         return true
@@ -158,7 +176,7 @@ internal object ReverseScreen {
         /** As the car says it now. */
         fun sync(glide: Boolean) {
             val seen = lines.visibility == View.VISIBLE
-            val steer = CarLink.steer
+            val steer = wheel
             if (steer != null) lines.turn(steer, glide && seen)
             val show = entered && ours && steer != null
             if (show != seen) {

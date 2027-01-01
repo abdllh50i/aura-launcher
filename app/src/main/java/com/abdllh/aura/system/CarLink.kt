@@ -79,8 +79,6 @@ object CarLink {
     private const val PID = "pid "
     private const val NO_PROCESS = "the CAN app has no process"
     private const val SILENT = "the log had gone silent"
-    private const val STEER_ASKS = 5
-    private const val STEER_ASK_MS = 2_000L
     /**
      * The CAN app's lines under the tag of its raw messages, bare, from this second on. logd picks the process: nothing else of the unit's log is read. From a time and not "from the last line on"
      * (-T 1): for that logd counts the app's lines and then counts them off again, and Android 10's never gets to the end of it if one of them was cleared away between the two. (A clock that is set
@@ -182,7 +180,7 @@ object CarLink {
         CarClimate.silent()
     }
 
-    /** Does what the box says come through at all just now? Who wants to ask it something waits for that. */
+    /** Does what the box says come through at all just now? Who wants to ask it something waits for that. The listeners are told of it. */
     internal val hears: Boolean get() = live && stream != null
 
     private val tell = Runnable {
@@ -192,9 +190,7 @@ object CarLink {
         }
         open = n.open
         tyres = n.tyres
-        val lost = steer != null && n.steer == null
         steer = n.steer
-        if (lost) wantSteer()
         volts = n.volts
         fuel = n.fuel
         serviceKm = n.serviceKm
@@ -202,28 +198,6 @@ object CarLink {
         n.odoKm?.let { if (it != odoKm) { odoKm = it; Prefs.carOdometer = it } }
         radar = n.radar?.toIntArray()
         for (l in listeners) l()
-    }
-
-    /**
-     * The box says how the steering wheel stands when that changes. Who starts the car and reverses at once has not turned it yet, and the lines over the reversing camera want to know: so it is asked,
-     * a few times at most, since not every box may know this question.
-     */
-    private val askSteer = Runnable {
-        if (steer != null || steerAsks <= 0 || !hears) return@Runnable
-        steerAsks--
-        steerAsked++
-        CarAir.ask(CarWire.RAW_STEER)
-        wantSteer(steerAsks)
-    }
-    private var steerAsks = 0
-    private var steerAsked = 0
-
-    private fun wantSteer(times: Int = STEER_ASKS) {
-        main.removeCallbacks(askSteer)
-        val c = app ?: return
-        if (steer != null || !hears || !CarAir.here(c)) return
-        steerAsks = times
-        main.postDelayed(askSteer, STEER_ASK_MS)
     }
 
     // --- the binder ---
@@ -292,6 +266,7 @@ object CarLink {
         stream = null
         main.removeCallbacks(check)
         val reason = if (noProcess) NO_PROCESS else why
+        if (live) { live = false; tellHears() }
         if (reason != lastEnd) Log.i(TAG, "the CAN app's log ended: $reason")
         lastEnd = reason
         ends = if (SystemClock.elapsedRealtime() - streamAt >= LASTED_MS) 1 else ends + 1
@@ -316,6 +291,7 @@ object CarLink {
         lastEnd = SILENT
         Log.i(TAG, "$SILENT: opened anew")
         quick()
+        tellHears()
         if (connected) main.postDelayed(openLog, CarWire.pause(silentInARow++))
     }
 
@@ -351,12 +327,16 @@ object CarLink {
         due(LogWatch.ANSWER_MS)
         switchSent = try {
             app?.sendBroadcast(Intent(ACTION_SWITCH).setPackage(PKG).putExtra("ext_appkey", "canapp").putExtra("ext_cmd", "business_debug").putExtra("ext_cmd_data", "1"))
-            if (first) { CarClimate.begin(); wantSteer() }
+            if (first) CarClimate.begin()
             "sent"
         } catch (t: Throwable) {
             t.toString()
         }
+        if (first) tellHears()
     }
+
+    /** [hears] is another. Main thread. */
+    private fun tellHears() { for (l in listeners) l() }
 
     private fun rawMessage(m: ByteArray) {
         val said = CarWire.raw(m)
@@ -402,7 +382,7 @@ object CarLink {
             t.put("everOpenByFrame", state.everFramed).put("everOpenByRaw", state.everRaw) // (which doors were ever seen open: is left left?)
             t.put("tyres", n.tyres?.let { l -> JSONArray(l.map { w -> JSONObject().put("bar", num(w.bar)).put("c", w.celsius ?: JSONObject.NULL).put("warn", w.warn) }) } ?: JSONObject.NULL)
             t.put("tyresAgoS", if (tyresAt == 0L) JSONObject.NULL else (at - tyresAt) / 1000)
-            t.put("steer", num(n.steer)).put("steerAsked", steerAsked).put("farLeft", num(state.farLeft)).put("farRight", num(state.farRight)).put("volts", num(n.volts)).put("fuel", n.fuel ?: JSONObject.NULL).put("serviceKm", n.serviceKm ?: JSONObject.NULL)
+            t.put("steer", num(n.steer)).put("farLeft", num(state.farLeft)).put("farRight", num(state.farRight)).put("volts", num(n.volts)).put("fuel", n.fuel ?: JSONObject.NULL).put("serviceKm", n.serviceKm ?: JSONObject.NULL)
                 .put("odometer", n.odoKm != null).put("esc", n.esc ?: JSONObject.NULL)
             t.put("radar", n.radar?.let { JSONArray(it) } ?: JSONObject.NULL)
             t.put("sleeps", state.sleeps).put("lastSleepS", state.lastSleepMs / 1000)
