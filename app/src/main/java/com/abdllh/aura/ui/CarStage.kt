@@ -180,6 +180,7 @@ class CarStage(context: Context) : FrameLayout(context) {
         restFor = -1
         restMix = 0f
         gl?.setDark(Palette.dark)
+        gl?.relight()
         if (gl == null || fallback != null) showFallback()
         redraw()
     }
@@ -188,6 +189,12 @@ class CarStage(context: Context) : FrameLayout(context) {
     fun picture() = gl?.picture()
 
     /** With the wall, as one: the wall's own pixels if the GL view is not up yet. A TextureView's alpha takes a layer of its rect, for the 240 ms of a fade only. */
+    /** The room's light changed ([RoomLight]). */
+    fun relight() {
+        under.setImageBitmap(Surfaces.themed(context, "wall-gl"))
+        gl?.relight()
+    }
+
     fun fade(a: Float) {
         under.alpha = a
         fallback?.alpha = a

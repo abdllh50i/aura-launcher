@@ -140,6 +140,13 @@ object Prayer {
         return Next(PrayerTimes.Prayer.FAJR, fajrAfter, minutesTo(fajrAfter, nowUtc))
     }
 
+    /** When [p] comes next: today, or tomorrow once it has been. */
+    fun time(p: PrayerTimes.Prayer, nowUtc: Long): Long {
+        val (lat, lon) = Daylight.place()
+        val ramadan = PrayerTimes.isRamadan(nowUtc)
+        return PrayerTimes.of(lat, lon, nowUtc, ramadan).of(p).let { if (it > nowUtc) it else PrayerTimes.of(lat, lon, nowUtc + 86_400_000L, ramadan).of(p) }
+    }
+
     private fun minutesTo(at: Long, now: Long) = ceil((at - now) / 60_000.0).toInt().coerceAtLeast(1)
 
     /** True when the next prayer is close enough (<= 15 min) to highlight in warm amber beside the clock. */

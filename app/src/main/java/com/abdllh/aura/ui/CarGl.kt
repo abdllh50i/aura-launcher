@@ -128,11 +128,14 @@ internal class CarLook(dark: Boolean) {
     val shadow: Int = if (dark) 0xFF020306.toInt() else 0xFF394353.toInt()
     val sharp = if (dark) .85f else .74f
     val wide = if (dark) .55f else .40f
-    val r = if (dark) .30f else .28f
-    val tau = if (dark) 34f else 38f
-    val r0 = 2.2f
-    val r1 = .17f
-    val tint = if (dark) floatArrayOf(.88f, .91f, 1f) else floatArrayOf(.92f, .94f, .98f)
+    /** The floor shines (tools/car3d/room.py): how much of the car is seen in it, how far down, how soft where it touches and how much softer with every px. */
+    val r = if (dark) .56f else .46f
+    val tau = if (dark) 46f else 52f
+    val r0 = 1.6f
+    val r1 = .13f
+    val tint = if (dark) floatArrayOf(.88f, .91f, 1f) else floatArrayOf(.94f, .96f, .99f)
+    /** The light in the room, on the car and on what the floor shows of it. */
+    val cast = RoomLight.of(dark).cast
     /** How far the lit lamps shine round themselves: nothing by day, when they only are lit. */
     val glow = if (dark) 1f else 0f
 }
@@ -386,7 +389,7 @@ object CarEtc {
 
     /** The wall under the GL rect, the same pixels the window shows. RGB888. */
     fun wallRgb(ctx: Context, dark: Boolean): Pair<Int, ByteArray>? = try {
-        val bmp = ctx.assets.open("surfaces/wall-gl-${if (dark) "night" else "day"}.png").use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888; inScaled = false }) }!!
+        val bmp = ctx.assets.open("surfaces/wall-gl${RoomLight.of(dark).part}-${if (dark) "night" else "day"}.png").use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888; inScaled = false }) }!!
         val w = bmp.width
         val px = IntArray(w * bmp.height)
         bmp.getPixels(px, 0, w, 0, 0, w, bmp.height)
@@ -694,6 +697,7 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
     @Volatile private var showing = false
     private var look = CarLook(dark)
     private var lookOfGl: Boolean? = null
+    private var lightOfGl: RoomLight.Hour? = null
     private var full: Prog? = null
     private var thin: Prog? = null
     private var tex = IntArray(0)
@@ -753,6 +757,8 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         val lampY = u("u_ly")
         val lampS = u("u_ls")
         val turnS = u("u_is")
+        val beamX = u("u_bx")
+        val beamO = u("u_bo")
         // (only of the one with "#define LAMPS")
         val on = u("u_on")
         val turnOn = u("u_it")
@@ -822,6 +828,19 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         framesIn = false
         restWanted = -1
         gl?.post { applyLook() }
+    }
+
+    /** The same theme in another light ([RoomLight]): the wall and the numbers, nothing of the car's pictures. Main thread. */
+    fun relight() {
+        gl?.post {
+            val dark = isDark
+            if (!loaded || lookOfGl != dark || lightOfGl == RoomLight.of(dark)) return@post
+            lightOfGl = RoomLight.of(dark)
+            look = CarLook(dark)
+            for (p in arrayOf(full, thin, lampFull, lampThin)) p?.let { statics(it) }
+            CarEtc.wallRgb(app, dark)?.let { (w, rgb) -> upload(wallTex, GLES20.GL_NEAREST, w, rgb.size / 3 / w, rgb) }
+            drawNow()
+        }
     }
 
     /** The picture of the view as it is now, for the theme change's ghost. Main thread. */
@@ -990,7 +1009,8 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         GLES20.glUseProgram(p.id)
         fun rgb(n: String, c: Int) = GLES20.glUniform3f(p.u(n), ((c shr 16) and 0xFF) / 255f, ((c shr 8) and 0xFF) / 255f, (c and 0xFF) / 255f)
         rgb("u_shadow", l.shadow)
-        GLES20.glUniform3f(p.u("u_tint"), l.tint[0], l.tint[1], l.tint[2])
+        GLES20.glUniform3f(p.u("u_tint"), l.tint[0] * l.cast[0], l.tint[1] * l.cast[1], l.tint[2] * l.cast[2])
+        GLES20.glUniform3f(p.u("u_cast"), l.cast[0], l.cast[1], l.cast[2])
         GLES20.glUniform2f(p.u("u_sh"), l.sharp, l.wide)
         GLES20.glUniform4f(p.u("u_refl"), l.r, l.tau, l.r0, l.r1)
     }
@@ -1037,6 +1057,7 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
             return
         }
         lookOfGl = dark
+        lightOfGl = RoomLight.of(dark)
         look = CarLook(dark)
         for (p in arrayOf(full, thin, lampFull, lampThin)) p?.let { statics(it) }
         CarEtc.wallRgb(app, dark)?.let { (w, rgb) -> upload(wallTex, GLES20.GL_NEAREST, w, rgb.size / 3 / w, rgb) }
@@ -1351,7 +1372,7 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         val live = if (wide > 0f) parts else null
         if (live != null) try {
             val by = Math.floorMod(nb - na + n / 2, n) - n / 2
-            live.paint((na + by * mix) * 360f / n, table.masterScale, table.masterX + at - table.x, table.masterY, s.open, s.dome, if (lampMap != null) s.rear else 0f, isDark, wallTex)
+            live.paint((na + by * mix) * 360f / n, table.masterScale, table.masterX + at - table.x, table.masterY, s.open, s.dome, if (lampMap != null) s.rear else 0f, isDark, wallTex, look.cast)
             stageArray()
         } catch (e: Throwable) {
             noParts(e)
@@ -1399,6 +1420,15 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
             GLES20.glUniform4f(p.tyreX, lamp(12), lamp(15), lamp(18), lamp(21))
             GLES20.glUniform4f(p.tyreY, lamp(13), lamp(16), lamp(19), lamp(22))
             GLES20.glUniform4f(p.tyreS, lamp(14), lamp(17), lamp(20), lamp(23))
+            // the front lamps' light on the floor: the tyres say which way the car points there. One step ahead is a wheelbase, one aside the distance between two wheels
+            val ux = (lamp(12) - lamp(18) + lamp(15) - lamp(21)) / 2f
+            val uy = (lamp(13) - lamp(19) + lamp(16) - lamp(22)) / 2f
+            val wx = (lamp(12) - lamp(15) + lamp(18) - lamp(21)) / 2f
+            val wy = (lamp(13) - lamp(16) + lamp(19) - lamp(22)) / 2f
+            val det = ux * wy - uy * wx
+            val beam = if (Math.abs(det) < 1f) 0f else glow * s.front * BEAM + (if (on) HIGH_BEAM * s.high * s.shown else 0f)
+            GLES20.glUniform4f(p.beamX, wy / det, -wx / det, -uy / det, ux / det)
+            GLES20.glUniform3f(p.beamO, (lamp(12) + lamp(15)) / 2f, (lamp(13) + lamp(16)) / 2f, beam)
         }
         try {
             GLES20.glViewport(0, 0, vw, vh)
@@ -1613,6 +1643,9 @@ class CarGlView(context: Context, dark: Boolean) : TextureView(context), Texture
         private const val EDGE = .24f
         /** What the high beam is more than the dipped one: the light round the lamp, and the lamp. */
         private const val HIGH_GLOW = .9f
+        /** The front lamps on the floor, and the high beam on top. */
+        private const val BEAM = .46f
+        private const val HIGH_BEAM = .30f
         private const val HIGH_MORE = .3f
         /** So far open, the drawing over the frame is all there. */
         private const val PARTS_IN = .035f
@@ -1647,11 +1680,13 @@ uniform vec4 u_rect;
 uniform vec4 u_dolly;
 uniform vec4 u_hx, u_hy;
 uniform vec4 u_wx, u_wy, u_ws;
-uniform vec3 u_shadow, u_tint;
+uniform vec3 u_shadow, u_tint, u_cast;
 uniform vec2 u_sh;
 uniform vec4 u_refl;
 uniform vec4 u_lx, u_ly, u_ls;
 uniform vec4 u_is;
+uniform vec4 u_bx;
+uniform vec3 u_bo;
 varying vec2 v_px;
 #ifdef LAMPS
 uniform sampler2D u_da, u_db;
@@ -1719,11 +1754,22 @@ vec3 lit(vec3 c, vec2 p) {
   if (turn > .004) c = mix(c, vec3(1., .55, .08), min(dot(u_is, exp(-r * .0032) * .3 + exp(-r * .0005) * .15), 1.));
   return c;
 }
+// the front lamps' light on the floor before the car: two cones that run into each other, brightest a little ahead of it. Not over the horizon, and gone before the view's edges
+vec3 beam(vec3 c, vec2 p) {
+  if (u_bo.z < .004) return c;
+  vec2 q = p - u_bo.xy;
+  float a = dot(q, u_bx.xy) - .30;
+  if (a < 0.) return c;
+  float b = dot(q, u_bx.zw), w = 1. / (.30 + .62 * a), l = (b - .40) * w, r = (b + .40) * w;
+  float k = smoothstep(0., .28, a) * exp(-a * 1.6) * (exp(-l * l) + exp(-r * r)) * u_bo.z * smoothstep(326., 380., v_px.y);
+  k *= clamp((v_px.x - u_rect.x) * .02, 0., 1.) * clamp((512. - v_px.y) * .03, 0., 1.);
+  return c + (1. - c) * vec3(.78, .88, 1.) * k;
+}
 // a frame's car at p, premultiplied
 vec4 car(sampler2D s, sampler2D m, vec4 b, vec2 e, vec2 p) {
   vec2 q = uvIn(b, p);
   float a = cover(m, e, q);
-  return vec4(texture2D(s, q).rgb * a, a);
+  return vec4(texture2D(s, q).rgb * u_cast * a, a);
 }
 
 void main() {
@@ -1738,7 +1784,7 @@ void main() {
 #endif
   if (f.a * u_shown > .999) { gl_FragColor = vec4(lit(f.rgb, p), 1.); return; }
 
-  vec3 c = texture2D(u_wall, (v_px - u_rect.xy) / u_rect.zw).rgb;
+  vec3 c = beam(texture2D(u_wall, (v_px - u_rect.xy) / u_rect.zw).rgb, p);
   float gy = ground(p.x), d = p.y - gy;
   if (d > -58. && u_shown > .004) {
     float span = clamp((p.x - u_hx.x + 2.) / 24., 0., 1.) * clamp((u_hx.w - 8. - p.x) / 24., 0., 1.);
@@ -1752,7 +1798,9 @@ void main() {
     c = gmix(c, u_shadow * (1. - .62 * smoothstep(-4., 30., -d)), clamp(s, 0., 1.) * u_shown);
     if (d > 0.) {
       float fade = clamp((512. - v_px.y) / 26., 0., 1.); fade = fade * fade * (3. - 2. * fade);
-      float F = u_refl.x * exp(-d / u_refl.y) * span * fade * u_shown;
+      // (where the car's line goes down the screen steeply, before its nose and behind its tail, the mirror is drawn out into streaks: less of it there)
+      float st = (ground(p.x + 30.) - ground(p.x - 30.)) / 60.;
+      float F = u_refl.x / (1. + 7. * st * st) * exp(-d / u_refl.y) * span * fade * u_shown;
       if (F > .004) {
         vec2 q = vec2(p.x, 2. * gy - p.y);
 #ifdef CHEAP_MIRROR

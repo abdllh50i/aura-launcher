@@ -37,7 +37,7 @@ import kotlin.math.ceil
 
 /**
  * Apps (SPEC.md section 6.6): six by two a page, on the colour tiles of Home, in a room of its own. A known app of the firmware has its own glyph on its tile and AMRI's word for it, any other
- * its own icon on the dark tile, or by day on a white one. A long press: its Android page, and removing it where the root shell can (as the old drawer did; a pin is gone with the old dock). The list and the icons are
+ * its own icon as a tile of the same shape ([com.abdllh.aura.ui.AppTile]). A long press: its Android page, and removing it where the root shell can (as the old drawer did; a pin is gone with the old dock). The list and the icons are
  * read when it opens; the frame answers in the first frame, what is in it follows.
  */
 class AppsPanel(shell: HomeActivity) : Panel(shell, Screens.APPS) {
@@ -139,7 +139,7 @@ class AppsPanel(shell: HomeActivity) : Panel(shell, Screens.APPS) {
 
     /** One cell: the tile, which sinks under the finger, and its word. A click and a long press belong to the whole cell. */
     private inner class AppCell(ctx: Context, private val e: AppEntry) : FrameLayout(ctx) {
-        private val tile = TileView(ctx, e, TILE, ICON)
+        private val tile = TileView(ctx, e, TILE)
         private val gesture = PressGesture(tile, PressGesture.ICON)
 
         init {
@@ -184,14 +184,13 @@ class AppsPanel(shell: HomeActivity) : Panel(shell, Screens.APPS) {
         const val WINDOW_MORE = 2
         const val TILE = 104
         const val GAP = 12
-        const val ICON = 72
         const val RISE = 8f
         const val GC_AFTER_MS = 3000L
     }
 }
 
 /** One thing on the grid: an app, or a screen inside the firmware's launcher that has its own place here (the wheel's learning, the tool box). */
-/** [art]: the whole icon, of ours; 0 where the app's own stands on a plate. */
+/** [art]: the whole icon, of ours; 0 where it is the app's own. */
 private class AppEntry(val label: String, val art: Int, val app: AppInfo?, val open: (Context) -> Boolean)
 
 /** A known one: the firmware's own apps, and what a car has beside them. Their order is the mockup's; everything else follows, by name. */
@@ -240,23 +239,20 @@ private fun order(c: Context, apps: List<AppInfo>): List<AppEntry> {
     return out
 }
 
-/** The tile: one view with no children. An icon of ours (tools/icons), or the app's own, which comes when it comes; that one stands on the dark tile by night and on a white one by day. */
-private class TileView(ctx: Context, e: AppEntry, private val size: Int, private val iconPx: Int) : View(ctx), com.abdllh.aura.ui.Recolours {
+/** The tile: one view with no children. An icon of ours (tools/icons), or the app's own as a tile ([AppTile]), which comes when it comes: an empty plate until then. */
+private class TileView(ctx: Context, e: AppEntry, size: Int) : View(ctx), com.abdllh.aura.ui.Recolours {
     private val art = e.art
-    private var tile: Bitmap? = null
-    private var icon: Bitmap? = null
+    private var plate: Bitmap? = null
+    private var own: com.abdllh.aura.ui.AppTile? = null
     private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val whole = Rect(0, 0, size, size)
-    private val inner = Rect((size - iconPx) / 2, (size - iconPx) / 2, (size + iconPx) / 2, (size + iconPx) / 2)
-    private var pkg: String? = null
 
     init {
         onLook()
         if (art == 0) e.app?.pkg?.let { p ->
-            pkg = p
-            IconLoader.get(ctx, p, iconPx) { b ->
-                if (b != null) {
-                    icon = b
+            IconLoader.get(ctx, p, size) { t ->
+                if (t != null) {
+                    own = t
                     invalidate()
                 }
             }
@@ -264,15 +260,15 @@ private class TileView(ctx: Context, e: AppEntry, private val size: Int, private
     }
 
     override fun onLook() {
-        tile = Surfaces.res(context, if (art != 0) art else if (Palette.dark) R.drawable.apptile_ink else R.drawable.apptile_white)
+        plate = Surfaces.res(context, if (art != 0) art else if (Palette.dark) R.drawable.apptile_ink else R.drawable.apptile_white)
         invalidate()
     }
 
     override fun hasOverlappingRendering() = false
 
     override fun onDraw(c: Canvas) {
-        tile?.let { c.drawBitmap(it, null, whole, paint) }
-        icon?.let { c.drawBitmap(it, null, inner, paint) }
+        own?.let { it.draw(context, c, whole, paint); return }
+        plate?.let { c.drawBitmap(it, null, whole, paint) }
     }
 }
 

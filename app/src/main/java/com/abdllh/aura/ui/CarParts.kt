@@ -296,7 +296,7 @@ internal class CarParts private constructor(private var file: File?) {
      * The open parts of a car turned by [degrees], its frame at ([x], [y]) on the screen at [scale], into the target. Before the window's own drawing: a GPU that works in tiles would have to take the window
      * in again after it. [open]: how far each of [NAMES] stands open, 0 to 1; [dome]: the lamps inside; [lamps]: those outside. Leaves the GL as the stage expects it, but for its own vertex array ([CarGlView] sets it again).
      */
-    fun paint(degrees: Float, scale: Float, x: Float, y: Float, open: FloatArray, dome: Float, lamps: Float, dark: Boolean, wall: Int) {
+    fun paint(degrees: Float, scale: Float, x: Float, y: Float, open: FloatArray, dome: Float, lamps: Float, dark: Boolean, wall: Int, cast: FloatArray) {
         val room = ROOMS[if (dark) 0 else 1]
         val flat = flat!!
         val floor = floor!!
@@ -362,6 +362,7 @@ internal class CarParts private constructor(private var file: File?) {
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, atlas)
         GLES20.glUniform3f(lit["u_dome"], room.dome[0] * dome, room.dome[1] * dome, room.dome[2] * dome)
         GLES20.glUniform1f(lit["u_tail"], room.lamps * lamps)
+        GLES20.glUniform3f(lit["u_cast"], cast[0], cast[1], cast[2])
         GLES20.glUniformMatrix4fv(lit["u_part"], 1, false, still, 0)
         GLES20.glUniform1f(lit["u_back"], 1f)
         put(meshes.getValue("body"))
@@ -505,7 +506,7 @@ precision highp float;
 precision mediump float;
 #endif
 varying vec3 v_n; varying vec3 v_w; varying vec2 v_t; varying vec2 v_l;
-uniform sampler2D u_tex; uniform vec3 u_cam; uniform vec3 u_sh[9]; uniform vec3 u_dome; uniform float u_exp; uniform float u_tail; uniform float u_back;
+uniform sampler2D u_tex; uniform vec3 u_cam; uniform vec3 u_sh[9]; uniform vec3 u_dome; uniform float u_exp; uniform float u_tail; uniform float u_back; uniform vec3 u_cast;
 //ENV//
 vec3 sh(vec3 n) { return max(vec3(0.), u_sh[0] + u_sh[1] * n.y + u_sh[2] * n.z + u_sh[3] * n.x + u_sh[4] * (n.x * n.y) + u_sh[5] * (n.y * n.z) + u_sh[6] * (3. * n.z * n.z - 1.) + u_sh[7] * (n.x * n.z) + u_sh[8] * (n.x * n.x - n.y * n.y)); }
 vec3 aces(vec3 x) { return clamp((x * (2.51 * x + .03)) / (x * (2.43 * x + .59) + .14), 0., 1.); }
@@ -521,7 +522,7 @@ void main() {
   c += b * u_dome * v_l.y;
   if (v_l.y > .97) c += b * 1.4;
   c += vec3(1., .035, .025) * smoothstep(.03, .16, b.r - 1.8 * max(b.g, b.b)) * .75 * u_tail;
-  gl_FragColor = vec4(pow(aces(c * u_exp), vec3(1. / 2.2)), 1.);
+  gl_FragColor = vec4(pow(aces(c * u_exp), vec3(1. / 2.2)) * u_cast, 1.);
 }"""
 
         private const val VERTEX_FLAT = """

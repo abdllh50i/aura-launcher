@@ -259,18 +259,18 @@ internal object Backdrop {
     /** Its light comes from the top left, as on the icons of the bottom row; a little colour gathers at the foot, and the rim catches the light on top. */
     private class NoArt(ctx: Context, private val size: Int, private val r: Float, glyphPx: Int) : Drawable() {
         private val s = size.toFloat()
-        private val note = glyph(ctx, glyphPx, 0, if (Palette.dark) 0xFFD3DBEA.toInt() else 0xFF66738C.toInt())
-        private val under = if (Palette.dark) glyph(ctx, glyphPx, (size * .012f + .5f).toInt(), 0x38000000) else null
+        private val note = glyph(ctx, glyphPx, 0, if (Palette.dark) 0xFFE4EAFF.toInt() else 0xFF5C6FA3.toInt())
+        private val under = if (Palette.dark) glyph(ctx, glyphPx, (size * .014f + .5f).toInt(), 0x4A060A18) else null
         private val layers: Array<Shader>
         private val rim: Shader
         private val p = Paint(Paint.ANTI_ALIAS_FLAG)
 
         init {
-            val c = if (Palette.dark) intArrayOf(0xFF4C566C.toInt(), 0xFF2E3647.toInt(), 0xFF1A1F2B.toInt()) else intArrayOf(0xFFFFFFFF.toInt(), 0xFFEDF1F7.toInt(), 0xFFCDD6E4.toInt())
-            val foot = if (Palette.dark) 0xFF6E86C8.toInt() else 0xFF9DB4E8.toInt()
+            val c = if (Palette.dark) intArrayOf(0xFF55638C.toInt(), 0xFF2F3A5E.toInt(), 0xFF171C30.toInt()) else intArrayOf(0xFFFFFFFF.toInt(), 0xFFE9EEF9.toInt(), 0xFFC6D2EA.toInt())
+            val foot = if (Palette.dark) 0xFF6C7FF0.toInt() else 0xFF8FAAF2.toInt()
             layers = arrayOf(
                 LinearGradient(s * .3f, 0f, s * .7f, s, c, floatArrayOf(0f, .5f, 1f), Shader.TileMode.CLAMP),
-                RadialGradient(s * .72f, s * 1.2f, s * .85f, Palette.withAlpha(foot, .34f), Palette.withAlpha(foot, 0f), Shader.TileMode.CLAMP),
+                RadialGradient(s * .72f, s * 1.2f, s * .85f, Palette.withAlpha(foot, .46f), Palette.withAlpha(foot, 0f), Shader.TileMode.CLAMP),
                 RadialGradient(s * .26f, -s * .1f, s * .95f, Palette.withAlpha(-1, if (Palette.dark) .18f else .5f), Palette.withAlpha(-1, 0f), Shader.TileMode.CLAMP),
             )
             val edge = if (Palette.dark) intArrayOf(Palette.withAlpha(-1, .38f), Palette.withAlpha(-1, .08f), Palette.withAlpha(-1, .16f)) else intArrayOf(0x141E2A42, 0x1A1E2A42, 0x2E1E2A42)

@@ -41,4 +41,68 @@
     <string name="place_hotel">hotel</string>
     <string name="place_carwash">car wash</string>
     <string name="place_garage">car repair shop</string>
+    <string name="amri_air_on">Air conditioning on</string>
+    <string name="amri_air_off">Air conditioning off</string>
+    <string name="amri_air_warmer">Warmer</string>
+    <string name="amri_air_colder">Cooler</string>
+    <string name="amri_air_fan_up">Fan up</string>
+    <string name="amri_air_fan_down">Fan down</string>
+    <string name="amri_air_cool">Pressed A/C</string>
+    <string name="amri_air_inside">Switched between inside and outside air</string>
+    <string name="amri_air_front">Clearing the windscreen</string>
+    <string name="amri_air_way">Changed where the air goes</string>
+    <string name="amri_air_ask">The car does not tell me its temperature. Say “cooler” or “warmer”</string>
+    <string name="amri_air_none">I cannot reach the air conditioning from here</string>
+    <string name="amri_call">Calling %1$s</string>
+    <string name="amri_call_which">Call whom?</string>
+    <string name="amri_call_none">No “%1$s” among the names</string>
+    <string name="amri_call_no_phone">No phone is connected</string>
+    <string name="amri_prayer">%1$s is at %2$s, %3$s</string>
+    <string name="amri_prayer_past">%1$s is at %2$s</string>
+    <string name="amri_speed">You are doing %1$d</string>
+    <string name="amri_speed_none">I have no speed just now</string>
+    <string name="amri_fuel">%1$d%% of the fuel is left</string>
+    <string name="amri_fuel_none">The car has not told me its fuel</string>
+    <string name="amri_doors_shut">Everything is shut</string>
+    <string name="amri_doors_none">The car has said nothing of its doors yet</string>
+    <string name="amri_look_dark">Dark look</string>
+    <string name="amri_look_light">Light look</string>
+    <string name="amri_look_auto">The look follows the sun</string>
+    <string name="amri_help">Say “cooler”, “volume down”, “take me home”, “call…”, “play…”</string>
+    <string name="amri_not_yet">That is not in my hands yet</string>
+    <!-- Its page in Settings -->
+    <string name="voice_test">Does it hear its name?</string>
+    <string name="voice_test_start">Try it</string>
+    <string name="voice_test_now">Say “Amri” five times</string>
+    <string name="voice_test_good">Heard them all</string>
+    <string name="voice_test_some">Heard %1$d of %2$d</string>
+    <string name="voice_test_off">Not listening now</string>
+    <string name="voice_say">What you can say</string>
+    <string name="say_note">Say it with its name in one breath: “Amri, cooler”. Two things at once work too. The short ones work without the internet, in Arabic.</string>
+    <string-array name="say_kinds">
+        <item>Air conditioning</item>
+        <item>Sound and music</item>
+        <item>The way</item>
+        <item>Phone</item>
+        <item>Questions</item>
+        <item>Screen</item>
+    </string-array>
+    <string-array name="say_words">
+        <item>“Turn on the AC” · “cooler” · “warmer” · “fan up”</item>
+        <item>“Volume up” · “volume down” · “next” · “pause” · “play the song…”</item>
+        <item>“Take me home” · “take me to the airport” · “nearest gas station” · “stop navigation”</item>
+        <item>“Call…” and a name from the phone</item>
+        <item>“What time is it?” · “next prayer” · “how fast am I going?”</item>
+        <item>“Dim the screen” · “night mode” · “screen off” · “open settings”</item>
+    </string-array>
+    <!-- While it listens and nobody has spoken yet: what he could say (the first two are the air's) -->
+    <string-array name="amri_hints">
+        <item>“Make it colder”</item>
+        <item>“Fan up”</item>
+        <item>“Take me home”</item>
+        <item>“Volume down”</item>
+        <item>“When is the prayer?”</item>
+        <item>“Nearest petrol station”</item>
+        <item>“Play a song…”</item>
+    </string-array>
 </resources>

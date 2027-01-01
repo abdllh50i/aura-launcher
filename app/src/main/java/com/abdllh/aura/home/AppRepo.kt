@@ -4,12 +4,10 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.graphics.Canvas
-import android.graphics.drawable.Drawable
 import android.os.Handler
 import android.os.Looper
 import android.util.LruCache
+import com.abdllh.aura.ui.AppTile
 import java.text.Collator
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
@@ -136,9 +134,9 @@ object AppRepo {
     }
 }
 
-/** Loads app icons off the main thread and caches them as bitmaps (cheap to draw on a weak GPU). */
+/** Loads app icons off the main thread, as the tiles they are on the grid, and keeps them (bitmaps: cheap to draw on a weak GPU). */
 object IconLoader {
-    private val cache = object : LruCache<String, Bitmap>(80) {}
+    private val cache = object : LruCache<String, AppTile>(80) {}
     private val pool = Executors.newFixedThreadPool(2)
     private val main = Handler(Looper.getMainLooper())
     private val loading = AtomicInteger()
@@ -146,28 +144,20 @@ object IconLoader {
     /** Icons are being read (each maps its app's files for a while: see [com.abdllh.aura.system.IdleGc]). */
     val busy: Boolean get() = loading.get() > 0
 
-    fun get(ctx: Context, pkg: String, sizePx: Int, onReady: (Bitmap?) -> Unit) {
+    fun get(ctx: Context, pkg: String, sizePx: Int, onReady: (AppTile?) -> Unit) {
         val key = "$pkg@$sizePx"
         cache.get(key)?.let { onReady(it); return }
         val app = ctx.applicationContext
         loading.incrementAndGet()
         pool.execute {
-            val bmp = try {
-                toBitmap(app.packageManager.getApplicationIcon(pkg), sizePx)
+            val tile = try {
+                AppTile.of(app, app.packageManager.getApplicationIcon(pkg), sizePx)
             } catch (_: Throwable) {
                 null
             }
-            if (bmp != null) cache.put(key, bmp)
+            if (tile != null) cache.put(key, tile)
             loading.decrementAndGet()
-            main.post { onReady(bmp) }
+            main.post { onReady(tile) }
         }
-    }
-
-    private fun toBitmap(d: Drawable, size: Int): Bitmap {
-        val b = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val c = Canvas(b)
-        d.setBounds(0, 0, size, size)
-        d.draw(c)
-        return b
     }
 }

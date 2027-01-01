@@ -22,16 +22,16 @@ object PrefTypes {
         "aura_mapguard" to mapOf("fails" to "i", "starting" to "b"),
         "aura_music" to mapOf("shuffle" to "b", "repeat" to "s", "keyRouting" to "b", "queue" to "s", "index" to "i", "pos" to "l"),
         "aura" to table(
-            "b" to "adbBridge amriOn amriSpeak askedLocation auraRing betaLeftoversGone btCoverOnline btDelayHinted builtInMaps callCard " +
+            "b" to "adbBridge amriName amriOn amriSpeak askedLocation auraRing betaLeftoversGone btCoverOnline btDelayHinted builtInMaps callCard " +
                 "circlesOff1 clock24 dockLabels fullOffOnAccOff handbrakeFake hideAndroidNotices hideStatusBar lyricsListen lyricsWords " +
                 "markCameraButton musicKeysAura musicLyrics musicLyricsFull navVoice removedRequested1 replaceStockMusic safeModeNotice " +
                 "pressTick screenAnimations setupBannerDismissed setupDone showMessageText showPhoneMessages stockMusicWasDisabled updateAuto " +
                 "updateBeta volumeHud wifiKeeper wifiOnStart zlinkGuard zlinkWifiWasOn",
-            "i" to "accOffModeSent accent amriMic amriSens bootAnimCheckedFor btDelayMs circlesOffTries handbrakeSeen removedRequestedTries " +
+            "i" to "accOffModeSent accent amriMic amriSens amriWay bootAnimCheckedFor btDelayMs circlesOffTries handbrakeSeen removedRequestedTries " +
                 "zlinkOrigStyle",
             "l" to "lastUpdateAttempt lastUpdateCheck mapExtrasFetched offlineMapUpdated ofmTileTemplateAt powerOffAskedAt",
             "f" to "lastLat lastLon",
-            "s" to "apiBase auraRingInstalled availableTag barsReplacedStatus bootAnimInstalledMd5 bootAnimTries callWindowStockOff coverNote " +
+            "s" to "amriPipe amriWakes apiBase auraRingInstalled availableTag barsReplacedStatus bootAnimInstalledMd5 bootAnimTries callWindowStockOff coverNote " +
                 "dockPins homeAddress homeGuardNote lang lyricsHeard lyricsServer lyricsServerKey musicKeyNote musicKeyRulesOut musicSource " +
                 "musicSourceOwn navPackage nwdBootId offlineMapState ofmTileTemplate phoneLinkNote placeHome placeRecents placeWork " +
                 "powerOffAskedBoot releaseCache stockMusicApplied theme updateRepo volumeHudStockOff wifiOnStartBoot workAddress ytNote zlinkSession",

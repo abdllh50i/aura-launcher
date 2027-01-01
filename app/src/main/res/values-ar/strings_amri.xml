@@ -41,4 +41,68 @@
     <string name="place_hotel">فندق</string>
     <string name="place_carwash">مغسلة سيارات</string>
     <string name="place_garage">ورشة سيارات</string>
+    <string name="amri_air_on">شغّلت المكيف</string>
+    <string name="amri_air_off">طفّيت المكيف</string>
+    <string name="amri_air_warmer">رفعت الحرارة</string>
+    <string name="amri_air_colder">نزّلت الحرارة</string>
+    <string name="amri_air_fan_up">زوّدت المروحة</string>
+    <string name="amri_air_fan_down">خفّفت المروحة</string>
+    <string name="amri_air_cool">ضغطت زر التبريد</string>
+    <string name="amri_air_inside">بدّلت الهواء: داخلي أو خارجي</string>
+    <string name="amri_air_front">بخار الزجاج</string>
+    <string name="amri_air_way">غيّرت اتجاه الهواء</string>
+    <string name="amri_air_ask">السيارة ما تقول لي درجتها. قل «برّد» أو «دفّي»</string>
+    <string name="amri_air_none">المكيف ما يوصله أمر من هنا</string>
+    <string name="amri_call">أتصل على %1$s</string>
+    <string name="amri_call_which">على مين؟</string>
+    <string name="amri_call_none">ما لقيت «%1$s» في الأسماء</string>
+    <string name="amri_call_no_phone">الجوال مو مربوط</string>
+    <string name="amri_prayer">%1$s الساعة %2$s، %3$s</string>
+    <string name="amri_prayer_past">%1$s الساعة %2$s</string>
+    <string name="amri_speed">سرعتك %1$d</string>
+    <string name="amri_speed_none">ما عندي السرعة الحين</string>
+    <string name="amri_fuel">باقي \u2066%1$d%%\u2069 من البنزين</string>
+    <string name="amri_fuel_none">السيارة ما قالت لي كم باقي بنزين</string>
+    <string name="amri_doors_shut">كل شي مسكّر</string>
+    <string name="amri_doors_none">السيارة ما قالت لي شي عن الأبواب للحين</string>
+    <string name="amri_look_dark">الوضع الليلي</string>
+    <string name="amri_look_light">الوضع النهاري</string>
+    <string name="amri_look_auto">الوضع يتغيّر مع الشمس</string>
+    <string name="amri_help">قل: «برّد»، «قصّر الصوت»، «ودني البيت»، «اتصل على…»، «شغّل أغنية…»</string>
+    <string name="amri_not_yet">هذي ما أقدر عليها للحين</string>
+    <!-- صفحته في الإعدادات -->
+    <string name="voice_test">يسمع اسمه؟</string>
+    <string name="voice_test_start">جرّب</string>
+    <string name="voice_test_now">قل «عمري» خمس مرات</string>
+    <string name="voice_test_good">سمعها كلها</string>
+    <string name="voice_test_some">سمع %1$d من %2$d</string>
+    <string name="voice_test_off">ما يسمع الحين</string>
+    <string name="voice_say">وش تقدر تقول له</string>
+    <string name="say_note">قلها مع اسمه بنفس واحد: «عمري برّد». وتقدر تطلب شيئين: «برّد وشغّل الموسيقى». الأوامر القصيرة تشتغل بدون إنترنت.</string>
+    <string-array name="say_kinds">
+        <item>المكيف</item>
+        <item>الصوت والأغاني</item>
+        <item>الطريق</item>
+        <item>الجوال</item>
+        <item>أسئلة</item>
+        <item>الشاشة</item>
+    </string-array>
+    <string-array name="say_words">
+        <item>«شغّل المكيف» · «برّد» · «دفّي» · «زوّد المروحة» · «الهواء من داخل» · «بخار الزجاج»</item>
+        <item>«ارفع الصوت» · «قصّر الصوت» · «اللي بعدها» · «وقّف» · «شغّل أغنية…» · «وش الأغنية؟»</item>
+        <item>«ودني البيت» · «ودني المطار» · «أقرب محطة بنزين» · «كم باقي وأوصل؟» · «وقف الملاحة»</item>
+        <item>«اتصل على…» باسم من الأسماء</item>
+        <item>«كم الساعة؟» · «متى الصلاة؟» · «كم سرعتي؟» · «فيه باب مفتوح؟»</item>
+        <item>«خفّف الإضاءة» · «الوضع الليلي» · «طفّ الشاشة» · «افتح الإعدادات»</item>
+    </string-array>
+    <!-- وهو يسمع وما أحد تكلم: وش ممكن يقول له (أول اثنين للمكيف) -->
+    <string-array name="amri_hints">
+        <item>«برّد المكيف»</item>
+        <item>«زوّد المروحة»</item>
+        <item>«ودني البيت»</item>
+        <item>«قصّر الصوت»</item>
+        <item>«متى الصلاة؟»</item>
+        <item>«أقرب محطة بنزين»</item>
+        <item>«شغّل أغنية…»</item>
+    </string-array>
 </resources>

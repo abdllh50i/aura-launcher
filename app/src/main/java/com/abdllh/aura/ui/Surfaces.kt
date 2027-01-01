@@ -135,8 +135,17 @@ object Surfaces {
     @Synchronized
     fun asset(ctx: Context, name: String): Bitmap? = kept[name] ?: decodeAsset(ctx, name, hardware = true)?.also { kept[name] = it }
 
-    /** `room` for this theme: `room-night` or `room-day`. */
-    fun themed(ctx: Context, stem: String, night: Boolean = Palette.dark): Bitmap? = asset(ctx, stem + if (night) "-night" else "-day")
+    /** `room` for this theme: `room-night` or `room-day`. Home's wall in the light it has ([RoomLight]): `wall-hole-dusk-night`. */
+    fun themed(ctx: Context, stem: String, night: Boolean = Palette.dark): Bitmap? = asset(ctx, (if (stem in WALL) stem + RoomLight.of(night).part else stem) + if (night) "-night" else "-day")
+
+    /** What of Home changes with the light: the wall, and the piece of it under the car. */
+    private val WALL = arrayOf("wall-hole", "wall-gl")
+
+    /** Off the main thread, before the light changes: its walls; after it, the old one's go. */
+    fun prepareWall(ctx: Context, h: RoomLight.Hour, night: Boolean) { for (s in WALL) asset(ctx, s + h.part + if (night) "-night" else "-day") }
+
+    @Synchronized
+    fun freeWall(h: RoomLight.Hour, night: Boolean) { for (s in WALL) kept.remove(s + h.part + if (night) "-night" else "-day") }
 
     /** What a software Canvas must read ([com.abdllh.aura.music.Backdrop]'s masks and frames). Not kept. */
     fun software(ctx: Context, name: String): Bitmap? = decodeAsset(ctx, name, hardware = false)

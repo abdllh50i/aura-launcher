@@ -177,6 +177,10 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
             val f = room.parent as? View
             if (f != null && f.visibility == View.VISIBLE && f.alpha > .99f && wall.alpha > .99f) hole else null
         }
+        ThemeSwap.room = {
+            wall.setImageBitmap(Surfaces.themed(shell, "wall-hole"))
+            stage.relight()
+        }
         ThemeSwap.ghostExtra = { c ->
             if (isTop) stage.picture()?.let { b -> c.drawBitmap(b, CarGlView.RECT_X, CarGlView.RECT_Y, null) }
         }
@@ -463,7 +467,9 @@ class HomePanel(shell: HomeActivity) : Panel(shell, Screens.HOME), HomeHost {
             scaleType = ImageView.ScaleType.MATRIX
         }
         startVeil = veil
-        room.addView(veil, room.indexOfChild(parts), at(0, 0, CarGlView.RECT_X.toInt(), 600))
+        // (in another light than BootHome's plain one all of the wall is under it: the light comes up with the car)
+        val plain = com.abdllh.aura.ui.RoomLight.of(Palette.dark).part.isEmpty()
+        room.addView(veil, room.indexOfChild(parts), at(0, 0, if (plain) CarGlView.RECT_X.toInt() else 1024, 600))
         val veilPart = entrance.part(1f) { a -> veil.alpha = a }
         pending.add(Runnable { veilPart.to(0f, 160L, ENTER_MS, Motion.ENTER) })
         rise(card, 160L)

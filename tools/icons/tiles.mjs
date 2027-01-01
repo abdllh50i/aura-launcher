@@ -1,5 +1,5 @@
 // node tools/icons/tiles.mjs <out dir>: the icons of the bottom row (tile_*, 60 px), of the Apps grid (app_*, 104 px; apptile_ink and apptile_white are the plates an app's own icon stands on) and of
-// the list in Settings (nav_*, 38 px), drawn 8 times as large. Then python tools/icons/pack.py <out dir> brings them down into res/drawable-nodpi. Chrome, headless; no packages (Node 22). What the glyphs are is read out of
+// the list in Settings (nav_*, 38 px) and of the places music comes from (src_*, 52 and 72 px), drawn 8 times as large. Then python tools/icons/pack.py <out dir> brings them down into res/drawable-nodpi. Chrome, headless; no packages (Node 22). What the glyphs are is read out of
 // res/drawable/ic_*.xml, so a changed glyph needs only a new run.
 //
 // A tile is one body of coloured glass: a deep gradient with its light from the top left, a soft pool of light in the upper half, more colour at the foot, a rim that is bright on top, thin at the
@@ -28,6 +28,9 @@ const jobs = [
   ['tile_settings', 60, C.settings, 'gear', 37], ['tile_climate', 60, C.climate, 'fan', 39], ['apptile_ink', 104, plates.ink], ['apptile_white', 104, plates.white],
   ...[['yt', 'red'], ['radio', 'orange'], ['video', 'violet'], ['car', 'blue'], ['steering', 'grey'], ['tools', 'teal'], ['files', 'orange'], ['globe', 'blue'], ['clock', 'ink'], ['link', 'green'],
     ['camera_app', 'ink'], ['gallery', 'violet'], ['cam360', 'ink'], ['phone', 'green'], ['gear', 'grey']].map(([g, c]) => ['app_' + g.replace('_app', ''), 104, plates[c], g, 56]),
+  // (what lies over an app's own picture when it fills the tile: the light of the others, or a hairline round a white one by day)
+  ['apptile_rim', 104, 'rim'], ['apptile_line', 104, 'line'],
+  ...[52, 72].flatMap(s => [['iphone', 'violet', .58], ['bluetooth', 'blue', .58], ['usb', 'teal', .62], ['yt', 'red', .58]].map(([g, c, z]) => ['src_' + g + '_' + s, s, plates[c], g, Math.round(s * z)])),
   ['nav_map', 38, null], ...[['screen', 'blue'], ['music', 'red'], ['mic', 'violet'], ['iphone', 'green'], ['car', 'grey']].map(([g, c]) => ['nav_' + g, 38, plates[c], g, 23]),
 ];
 const glyphs = Object.fromEntries([...new Set(jobs.map(j => j[3]).filter(Boolean))].map(n => [n, glyph(n)]));
@@ -74,7 +77,13 @@ function map(x, S, k) {
 }
 window.out = {};
 try { for (const [name, sz, col, g, px] of jobs) {
-  const k = SS, S = sz * k, [c, x] = canvas(S); x.save(); x.clip(shape(S, 0)); col ? body(x, S, k, col) : map(x, S, S / 60); if (g) mark(x, S, k, col, glyphs[g], px); x.restore(); if (name === 'apptile_white') line(x, S, k); else rim(x, S, k, !col ? .9 : col[1] === '#3D4454' ? .55 : .8);
+  const k = SS, S = sz * k, [c, x] = canvas(S);
+  if (col === 'line') { line(x, S, k); window.out[name] = [sz, c.toDataURL('image/png')]; continue; }
+  if (col === 'rim') {
+    x.save(); x.clip(shape(S, 0)); const r = x.createRadialGradient(S * .3, -S * .12, 0, S * .3, -S * .12, S * .92); r.addColorStop(0, 'rgba(255,255,255,.22)'); r.addColorStop(.45, 'rgba(255,255,255,.06)'); r.addColorStop(1, 'rgba(255,255,255,0)'); x.fillStyle = r; x.fillRect(0, 0, S, S); x.restore();
+    rim(x, S, k, .62); window.out[name] = [sz, c.toDataURL('image/png')]; continue;
+  }
+  x.save(); x.clip(shape(S, 0)); col ? body(x, S, k, col) : map(x, S, S / 60); if (g) mark(x, S, k, col, glyphs[g], px); x.restore(); if (name === 'apptile_white') line(x, S, k); else rim(x, S, k, !col ? .9 : col[1] === '#3D4454' ? .55 : .8);
   window.out[name] = [sz, c.toDataURL('image/png')]; }
 window.done = 'ok'; } catch (e) { window.done = String(e.stack || e); }
 </script>`;

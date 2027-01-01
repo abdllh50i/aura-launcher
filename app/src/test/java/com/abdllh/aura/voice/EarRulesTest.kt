@@ -1,0 +1,181 @@
+package com.abdllh.aura.voice
+
+import com.abdllh.aura.voice.EarRules.Event
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** What the ear's rows of numbers are taken for, row by row (80 ms each). */
+class EarRulesTest {
+    private var limit = 2.9f
+    private val rules = EarRules { limit }
+    private val heard = ArrayList<Pair<Int, Event>>()
+    private var step = 0
+
+    /** [n] rows: the name's number, which of the requests (-1: none) with what lead, whether somebody speaks. */
+    private fun rows(n: Int, name: Float = -8f, ask: Int = -1, lead: Float = 6f, speech: Boolean = false) {
+        repeat(n) {
+            val r = FloatArray(EarRules.OUTS) { -4f }
+            r[0] = name
+            r[2] = if (ask < 0) 3f else 0f
+            if (ask >= 0) r[3 + ask] = lead
+            r[EarRules.OUTS - 1] = if (speech) 4f else -4f
+            rules.row(r)?.let { heard.add(step to it) }
+            step++
+        }
+    }
+
+    private fun events() = heard.map { it.second }
+
+    @Test fun thirtyNumbers() = assertEquals(30, EarRules.OUTS)
+
+    @Test fun onlyTheName() {
+        rows(50, speech = true)
+        rows(20, name = 2.8f, speech = true)
+        assertTrue(heard.isEmpty())
+        rows(1, name = 3f)
+        assertEquals(listOf<Event>(Event.Name), events())
+    }
+
+    @Test fun theNameAndNothingMore() {
+        rows(3, name = 5f, speech = true)
+        rows(6)
+        assertEquals(listOf(Event.Name, Event.Silence), events())
+        // ...less than half a second after it
+        assertTrue(heard[1].first - heard[0].first <= 6)
+    }
+
+    @Test fun aRequestInOneBreath() {
+        rows(3, name = 5f, speech = true)
+        rows(8, speech = true)
+        rows(3)
+        rows(2, ask = 2)
+        rows(20)
+        assertEquals(listOf(Event.Name, Event.GoesOn, Event.Ask(2)), events())
+        assertEquals(Command.Air(Command.AirAsk.COLDER, 2), EarRules.LOCAL[2])
+    }
+
+    @Test fun aLongSentence() {
+        rows(2, name = 5f, speech = true)
+        rows(30, speech = true)
+        rows(5)
+        rows(10, speech = true)
+        rows(12)
+        assertEquals(listOf(Event.Name, Event.GoesOn, Event.Ended), events())
+    }
+
+    @Test fun howLongHeSpoke() {
+        rows(1, name = 5f, speech = true)
+        assertEquals(0, rules.talked)
+        rows(15, speech = true)
+        assertEquals(1200, rules.talked)
+        // ...and his silence is not part of it
+        rows(5)
+        assertEquals(1200, rules.talked)
+        // after the chime, from his first word
+        rules.request(0)
+        rows(10)
+        assertEquals(0, rules.talked)
+        rows(5, speech = true)
+        assertEquals(400, rules.talked)
+    }
+
+    @Test fun theRecogniserIsBehind() {
+        // "برّد" and nothing more; and the first half second of "برّد وارفع الصوت"
+        assertTrue(EarRules.enough("بر", 450))
+        assertTrue(!EarRules.enough("بر", 1300))
+        assertTrue(EarRules.enough("برد وارفع الصوت", 1400))
+        assertTrue(EarRules.enough("نزل الحرارة", 1200))
+        assertTrue(!EarRules.enough("نزل الحرارة", 2200))
+        assertTrue(EarRules.enough("خل الصوت 20", 1500))
+        // nobody counted (the recogniser has the microphone): as it stands
+        assertTrue(EarRules.enough("برد", 0))
+    }
+
+    @Test fun notSureIsNoRequest() {
+        rows(2, name = 5f, speech = true)
+        rows(8, speech = true)
+        rows(3, ask = 4, lead = .6f)
+        rows(12)
+        assertEquals(listOf(Event.Name, Event.GoesOn, Event.Ended), events())
+    }
+
+    @Test fun afterTheChime() {
+        rules.request(300)
+        rows(4, speech = true) // the chime itself
+        rows(10)
+        rows(9, speech = true)
+        rows(3)
+        rows(1, ask = 13)
+        assertEquals(listOf<Event>(Event.Ask(13)), events())
+        assertEquals(Command.VolumeStep(true), EarRules.LOCAL[13])
+    }
+
+    @Test fun nobodySpeaks() {
+        rules.request(300)
+        rows(60)
+        assertTrue(heard.isEmpty())
+        rows(10)
+        assertEquals(listOf<Event>(Event.Nothing), events())
+        rows(50, name = 9f) // (and it is the assistant's turn to say what it waits for now)
+        assertEquals(1, heard.size)
+    }
+
+    @Test fun twoNamesAtOnceAreOne() {
+        rows(1, name = 5f)
+        rules.name()
+        rows(10, name = 5f)
+        assertEquals(1, heard.size)
+        rows(12, name = 5f)
+        assertEquals(2, heard.size)
+    }
+
+    @Test fun deafWhenTold() {
+        rules.off()
+        rows(40, name = 9f, ask = 3, speech = true)
+        assertTrue(heard.isEmpty())
+        rules.name()
+        rows(1, name = 9f)
+        assertEquals(1, heard.size)
+    }
+
+    @Test fun whatWasNotMeantMakesItHarder() {
+        val g = WakeGuard()
+        assertEquals(0f, g.more(0), 0f)
+        g.unmeant(1_000)
+        val once = g.more(1_000)
+        assertTrue(once > .5f)
+        g.unmeant(2_000)
+        assertTrue(g.more(2_000) > once)
+        // it wears off
+        assertTrue(g.more(2_000 + 5 * 60_000) < g.more(2_000))
+        assertEquals(0f, g.more(2_000 + 60 * 60_000), 0f)
+        // never deaf altogether
+        repeat(20) { g.unmeant(3_000) }
+        assertTrue(g.more(3_000) < 3f)
+        g.meant()
+        assertEquals(0f, g.more(3_001), 0f)
+    }
+
+    @Test fun theOtherWayOfSayingIt() {
+        fun both(a: Float, u: Float): Event? = rules.row(FloatArray(EarRules.OUTS) { -4f }.also { it[0] = a; it[1] = u })
+        assertNull(both(-5f, 8f)) // "my life" is nobody's name
+        rules.said = EarRules.EITHER
+        assertEquals(Event.Name, both(-5f, 8f))
+        assertEquals(1, rules.was)
+        rules.name()
+        repeat(20) { both(-5f, -5f) }
+        assertEquals(Event.Name, both(7f, 1f))
+        assertEquals(0, rules.was)
+        rules.name()
+        rules.said = 1
+        repeat(20) { both(7f, -5f) }
+        assertEquals(Event.Name, both(-5f, 7f))
+    }
+
+    @Test fun aRowWithoutEnoughHeard() {
+        val r = FloatArray(EarRules.OUTS) { -30f }
+        assertNull(rules.row(r))
+    }
+}

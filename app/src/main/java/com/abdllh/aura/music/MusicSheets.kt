@@ -29,6 +29,7 @@ import com.abdllh.aura.ui.PressGesture
 import com.abdllh.aura.ui.Recolours
 import com.abdllh.aura.ui.Sheet
 import com.abdllh.aura.ui.Surface
+import com.abdllh.aura.ui.SurfaceCard
 import com.abdllh.aura.ui.Tint
 import com.abdllh.aura.ui.Tokens2
 import com.abdllh.aura.ui.Type
@@ -162,16 +163,46 @@ internal class SongRowView(ctx: Context) : LinearLayout(ctx) {
 }
 
 /** The four places music comes from, as the sheet and the empty panel list them (SPEC.md section 12), in the panel's words. */
-internal enum class SourceRow(val icon: Int) {
-    NAGHM(R.drawable.ic_iphone), BT(R.drawable.ic_bluetooth), USB(R.drawable.ic_usb), YT(R.drawable.ic_yt)
+internal enum class SourceRow(val icon: Int, val tile: Int, val bigTile: Int) {
+    NAGHM(R.drawable.ic_iphone, R.drawable.src_iphone_52, R.drawable.src_iphone_72),
+    BT(R.drawable.ic_bluetooth, R.drawable.src_bluetooth_52, R.drawable.src_bluetooth_72),
+    USB(R.drawable.ic_usb, R.drawable.src_usb_52, R.drawable.src_usb_72),
+    YT(R.drawable.ic_yt, R.drawable.src_yt_52, R.drawable.src_yt_72)
 }
 
-/** One place to listen from: 84 high, plate 52 with its glyph, `resultTitle` over `sourceSub`, at the far end a check if chosen, or [chevron]. A hairline above all but the first. */
-internal class SourceRowView(ctx: Context, val row: SourceRow, private val chevron: Boolean, first: Boolean, onTap: (SourceRow) -> Unit) : FrameLayout(ctx), Recolours {
+/** One place to listen from, where there is no song: a card of its own, its tile over its name and what is true of it now. */
+internal class SourceCardView(ctx: Context, val row: SourceRow, onTap: (SourceRow) -> Unit) : SurfaceCard(ctx, Surface.CARD) {
+    private val title: AText = ctx.label(Type.resultTitle, { Palette.ink })
+    private val sub: AText = ctx.label(Type.sourceSub, { Palette.ink2 })
+
+    init {
+        isClickable = true
+        pressScale(PressGesture.SURFACE)
+        setOnClickListener { onTap(row) }
+        addView(ImageView(ctx).apply { setImageResource(row.bigTile) }, flp(TILE, TILE, Gravity.TOP or Gravity.START).apply { topMargin = IN; marginStart = IN })
+        addView(title, flp(MATCH, Type.resultTitle.viewH).apply { topMargin = 112 + Type.resultTitle.viewTop; marginStart = IN; marginEnd = IN })
+        addView(sub, flp(MATCH, Type.sourceSub.viewH).apply { topMargin = 152 + Type.sourceSub.viewTop; marginStart = IN; marginEnd = IN })
+    }
+
+    fun set(titleText: CharSequence, subText: CharSequence) {
+        if (title.text.toString() != titleText.toString()) title.text = titleText
+        if (sub.text.toString() != subText.toString()) sub.text = subText
+    }
+
+    companion object {
+        const val W = 286
+        const val H = 222
+        private const val TILE = 72
+        private const val IN = 24
+    }
+}
+
+/** One place to listen from, in the sheet: 84 high, its tile of 52, `resultTitle` over `sourceSub`, at the far end a check if chosen. A hairline above all but the first. */
+internal class SourceRowView(ctx: Context, val row: SourceRow, first: Boolean, onTap: (SourceRow) -> Unit) : FrameLayout(ctx), Recolours {
     private val title: AText = ctx.label(Type.resultTitle, { Palette.ink })
     private val sub: AText = ctx.label(Type.sourceSub, { Palette.ink2 })
     private val on = ctx.plateView(Tokens2.R_inner) { Palette.selectedSoft }
-    private val far: ImageView = if (chevron) ctx.iconView(R.drawable.ic_chev_right, 24) { Palette.ink3 } else ctx.iconView(R.drawable.ic_check, 26) { Palette.accentInk }
+    private val far: ImageView = ctx.iconView(R.drawable.ic_check, 26) { Palette.accentInk }
 
     init {
         isClickable = true
@@ -185,16 +216,13 @@ internal class SourceRowView(ctx: Context, val row: SourceRow, private val chevr
             gravity = Gravity.CENTER_VERTICAL
             setPaddingRelative(14, 0, 14, 0)
         }
-        val box = FrameLayout(ctx)
-        box.addView(ctx.plateView(Tokens2.R_mid) { Palette.fill2 }, flp(MATCH, MATCH))
-        box.addView(ctx.iconView(row.icon, 28) { Palette.ink }, flp(28, 28, Gravity.CENTER))
-        inner.addView(box, lp(52, 52))
+        inner.addView(ImageView(ctx).apply { setImageResource(row.tile) }, lp(52, 52))
         val col = FrameLayout(ctx)
         col.addView(title, flp(MATCH, Type.resultTitle.viewH).apply { topMargin = 5 })
         col.addView(sub, flp(MATCH, Type.sourceSub.viewH).apply { topMargin = 41 })
         inner.addView(col, lp(0, HEIGHT, 1f).apply { marginStart = 14; marginEnd = 14 })
-        if (!chevron) far.visibility = INVISIBLE
-        inner.addView(far, lp(if (chevron) 24 else 26, if (chevron) 24 else 26))
+        far.visibility = INVISIBLE
+        inner.addView(far, lp(26, 26))
         addView(inner, flp(MATCH, MATCH))
     }
 
@@ -203,10 +231,8 @@ internal class SourceRowView(ctx: Context, val row: SourceRow, private val chevr
     fun set(titleText: CharSequence, subText: CharSequence, chosen: Boolean) {
         if (title.text.toString() != titleText.toString()) title.text = titleText
         if (sub.text.toString() != subText.toString()) sub.text = subText
-        if (!chevron) {
-            far.visibility = if (chosen) VISIBLE else INVISIBLE
-            on.visibility = if (chosen) VISIBLE else INVISIBLE
-        }
+        far.visibility = if (chosen) VISIBLE else INVISIBLE
+        on.visibility = if (chosen) VISIBLE else INVISIBLE
     }
 
     companion object {
@@ -226,7 +252,7 @@ internal class SourceSheet(ctx: Context, private val music: MusicPanel) : Sheet(
         sideHead(ctx.getString(R.string.music_sources_title))
         val col = LinearLayout(ctx).apply { orientation = LinearLayout.VERTICAL; setPadding(8, 4, 8, 8) }
         rows = SourceRow.values().mapIndexed { i, r ->
-            SourceRowView(ctx, r, chevron = false, first = i == 0) { music.chooseRow(it); close() }.also { col.addView(it, lp(MATCH, SourceRowView.HEIGHT)) }
+            SourceRowView(ctx, r, first = i == 0) { music.chooseRow(it); close() }.also { col.addView(it, lp(MATCH, SourceRowView.HEIGHT)) }
         }
         panel.addView(col, lp(MATCH, WRAP))
     }

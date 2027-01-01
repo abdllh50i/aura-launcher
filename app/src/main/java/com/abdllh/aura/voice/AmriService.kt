@@ -16,17 +16,12 @@ import android.util.Log
 import com.abdllh.aura.R
 
 /**
- * Listens for the wake word while the assistant is on: a foreground service, as Android only lets an app hear the
- * microphone from the background that way. Off the microphone while the assistant itself listens or answers, while
- * Settings records the wake word, and during calls; on again by itself afterwards.
+ * Keeps the assistant's ear on the microphone while its name is listened for ([Hearing]): a foreground service, as Android only lets an app hear the microphone from the background that way. Off it while the
+ * recogniser has it, during calls and in reverse; on again by itself afterwards.
  */
 class AmriService : Service() {
     private val main = Handler(Looper.getMainLooper())
-    private var loop: MicLoop? = null       // main thread
-    @Volatile private var model: WakeModel? = null
-    private var modelStamp = 0L             // the recordings' file as [model] was read from it
-    @Volatile private var lastWake = 0L
-    private var failures = 0                // the microphone, one after another (main thread)
+    private var failures = 0                // the microphone, one after another
     private var retryAt = 0L
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -56,14 +51,13 @@ class AmriService : Service() {
 
     override fun onDestroy() {
         main.removeCallbacks(watch)
-        stopMic()
         if (instance === this) instance = null
+        if (Amri.state != Amri.State.LISTENING) Hearing.stop()
         state = STOPPED
         super.onDestroy()
     }
 
-    private fun shouldListen(): Boolean =
-        Amri.state == Amri.State.IDLE && !Amri.enrolling && !inCall() && !Amri.reversing && SystemClock.elapsedRealtime() >= retryAt
+    private fun shouldListen(): Boolean = !Amri.micGiven && !held && !inCall() && !Amri.reversing && SystemClock.elapsedRealtime() >= retryAt
 
     private fun inCall(): Boolean {
         if (Amri.inCall) return true // the unit's own Bluetooth calls
@@ -78,50 +72,18 @@ class AmriService : Service() {
 
     /** On the microphone or off it, as things are now (main thread). */
     fun sync() {
-        if (!Amri.shouldRun(this)) { stopMic(); stopSelf(); return }
-        if (shouldListen()) startMic() else stopMic()
-    }
-
-    private fun startMic() {
-        if (loop != null) return
-        val f = WakeModel.file(this)
-        if (model == null || f.lastModified() != modelStamp) { // the owner's recordings, read again only when changed
-            model = WakeModel.load(this) ?: return
-            modelStamp = f.lastModified()
-        }
-        val m = model ?: return
-        val detector = WakeDetector(m, { Limits.of(Amri.sensitivity) }, WakeNegatives.file(this), onVerdict = { v ->
-            if (v.score < 2f) Log.d(TAG, "word: $v")
-        }) { c -> onWake(c) }
-        lateinit var l: MicLoop
-        l = MicLoop(device(this, Amri.micId), detector, onError = { err ->
-            Log.w(TAG, err)
-            main.post {
-                if (loop !== l) return@post
-                stopMic()
+        if (!Amri.shouldRun(this)) { Hearing.stop(); stopSelf(); return }
+        if (shouldListen()) {
+            if (!Hearing.running) Hearing.start(this, device(this, Amri.micId), onStarted = { failures = 0 }) {
                 // tried again by the watch, less often each time the microphone fails (2 s .. 1 min)
                 failures++
                 retryAt = SystemClock.elapsedRealtime() + minOf(60_000L, 2_000L shl minOf(failures - 1, 5))
             }
-        }, onStarted = { main.post { if (loop === l) failures = 0 } })
-        loop = l
-        l.start()
-    }
-
-    private fun stopMic() {
-        val l = loop ?: return
-        loop = null
-        l.quit()
-        try { l.join(300) } catch (_: InterruptedException) { }
-    }
-
-    /** The wake word was heard (microphone thread; [WakeDetector] judged it). */
-    private fun onWake(c: WakeCandidate) {
-        if (Amri.inCall || Amri.reversing) return // until the watch takes the microphone away
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastWake < 1500) return
-        lastWake = now
-        main.post { Amri.wake(this, c) }
+        } else if (Hearing.running) {
+            // (a request being spoken to the ear ends with it)
+            if (Amri.state == Amri.State.LISTENING) Amri.cancel(this)
+            Hearing.stop()
+        }
     }
 
     companion object {
@@ -133,6 +95,11 @@ class AmriService : Service() {
         private const val RUNNING = 2
         private var state = STOPPED
         private var instance: AmriService? = null
+        /** Something else records now ([DebugWav.record]). */
+        @Volatile internal var held = false
+
+        /** The name is listened for: the ear stays on the microphone between two requests. */
+        internal val on: Boolean get() = instance != null
 
         fun start(ctx: Context) {
             if (state != STOPPED) { instance?.sync(); return }
@@ -150,10 +117,7 @@ class AmriService : Service() {
             try { ctx.stopService(Intent(ctx, AmriService::class.java)) } catch (_: Throwable) { }
         }
 
-        /** Off the microphone now (the recogniser or the enrolment needs it). */
-        fun pauseMic() { instance?.stopMic() }
-
-        /** Back on it, if nothing keeps it off. */
+        /** On the microphone or off it, as things are now. */
         fun resumeMic() { instance?.sync() }
 
         /** The chosen input (0 or a device that is gone: the system's choice). */

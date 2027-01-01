@@ -1,0 +1,176 @@
+package com.abdllh.aura.voice
+
+import com.abdllh.aura.voice.Command.Air
+import com.abdllh.aura.voice.Command.AirAsk.*
+import com.abdllh.aura.voice.Command.Again
+import com.abdllh.aura.voice.Command.Brightness
+import com.abdllh.aura.voice.Command.Call
+import com.abdllh.aura.voice.Command.DayNight
+import com.abdllh.aura.voice.Command.Navigate
+import com.abdllh.aura.voice.Command.Nearby
+import com.abdllh.aura.voice.Command.Open
+import com.abdllh.aura.voice.Command.OpenApp
+import com.abdllh.aura.voice.Command.Panel
+import com.abdllh.aura.voice.Command.Place
+import com.abdllh.aura.voice.Command.PlaySong
+import com.abdllh.aura.voice.Command.PrayerTime
+import com.abdllh.aura.voice.Command.Salah
+import com.abdllh.aura.voice.Command.SearchPlace
+import com.abdllh.aura.voice.Command.VolumeSet
+import com.abdllh.aura.voice.Command.VolumeStep
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** What the sentences are taken for. They are written as the recogniser writes them, mostly without the marks. */
+class CommandTest {
+    private fun all(vararg said: Pair<String, Command?>) {
+        val wrong = said.mapNotNull { (s, want) -> Command.parse(s).let { got -> if (got == want) null else "$s: $got, not $want" } }
+        assertEquals(wrong.joinToString("\n"), 0, wrong.size)
+    }
+
+    private fun each(want: Command?, vararg said: String) = all(*said.map { it to want }.toTypedArray())
+
+    @Test fun theAirOnAndOff() {
+        each(Air(ON), "شغل المكيف", "شغّل المكيف", "شغل التكييف", "افتح المكيف", "شغل لي المكيف", "شغل المكيف على البارد", "عمري شغل المكيف", "turn on the ac", "شغل المروحة")
+        each(Air(OFF), "طف المكيف", "طفي المكيف", "سكر المكيف", "وقف المكيف", "اقفل المكيف", "طف التكييف", "طفي المروحة", "turn off the ac")
+    }
+
+    @Test fun warmerAndColder() {
+        each(Air(COLDER, 2), "برّد المكيف", "عمري بر", "بر المكيف", "زوّد البرودة", "زيد البرودة", "برّد علينا", "أبرد")
+        each(Air(COLDER, 1), "برّد المكيف شوي")
+        each(Air(WARMER, 2), "دفّي المكيف", "خفف البرودة")
+        each(Air(COLDER, 2), "برد", "برّد السيارة", "بردها", "نزل الحرارة", "خفض الحرارة", "قلل الحرارة", "وطي الحرارة", "انا حران", "الجو حر", "حر", "نزل درجة الحرارة درجتين", "المكيف حار", "قصر الحرارة")
+        each(Air(WARMER, 2), "دفي", "دفي السيارة", "دفيها", "ارفع الحرارة", "زود الحرارة", "زيد الحرارة", "انا بردان", "الجو بارد", "سخن السيارة", "ارفع الحرارة درجتين", "المكيف بارد مرة")
+        each(Air(COLDER, 1), "برد شوي", "نزل الحرارة درجة", "نزل الحرارة شوي")
+        each(Air(WARMER, 1), "دفي شوي", "ارفع الحرارة درجة وحدة")
+        all("نزل الحرارة ثلاث درجات" to Air(COLDER, 3), "ارفع الحرارة 4" to Air(WARMER, 4), "نزل الحرارة للاخير" to Air(COLDER, 8), "حر مرة اليوم" to Air(COLDER, 4))
+    }
+
+    /** The car never says what it stands at: nothing can be set to a number. */
+    @Test fun aTemperatureByItsNumber() {
+        each(Air(ASK), "خل الحرارة على عشرين", "حط المكيف على 22", "حط المكيف على اثنين وعشرين", "نزل المكيف على ١٨", "كم درجة المكيف", "المكيف", "خل المروحة على ثلاثة", "كم الحرارة")
+    }
+
+    @Test fun theFan() {
+        each(Air(FAN_UP, 2), "زود المروحة", "ارفع المروحة", "زيد المروحة", "قوي المروحة", "علي المروحة", "علّي المروحة", "قوي المكيف", "زود المكيف", "قوي الهوا", "زود الهواء", "المكيف ضعيف", "ارفع المكيف")
+        each(Air(FAN_DOWN, 2), "قصر المروحة", "نزل المروحة", "خفف المروحة", "وطي المروحة", "قصر المكيف", "خفف المكيف", "هدي المكيف", "خفف الهوا", "قلل المروحة", "المكيف قوي", "المروحة عالية", "نزل المكيف")
+        each(Air(FAN_UP, 8), "شغل المكيف على الاخير", "المكيف على الاخر", "المروحة على الأخير")
+        each(Air(FAN_UP, 1), "زود المروحة شوي", "زود المكيف شوي")
+    }
+
+    @Test fun whereTheAirGoes() {
+        each(Air(INSIDE), "هوا داخلي", "شغل الهوا الداخلي", "الهواء الداخلي", "سكر الهوا الخارجي", "دور الهوا")
+        each(Air(FRONT), "شيل البخار", "امسح البخار", "بخار الزجاج", "شغل بخار الزجاج", "الزجاج مغبش", "حط الهوا على الزجاج", "شيل الضباب")
+        each(Air(WAY), "غير اتجاه الهوا", "اتجاه الهوا", "الهوا على وجهي", "الهوا على رجولي")
+        each(Air(COOL), "شغل التبريد", "طف الكمبروسر")
+    }
+
+    /** What only sounds like the air, and was asked of something else. */
+    @Test fun notTheAir() {
+        all("شغل أغنية بردان" to PlaySong("بردان"), "شغل أغنية الليل بارد" to PlaySong("الليل بارد"), "شغل الانوار" to Command.NotYet, "افتح هواوي" to OpenApp("هواوي"),
+            "كم درجة الحرارة برا" to null, "الحرارة عالية برا" to null, "المروحة تطلع صوت" to null, "ارفع رجولك" to null)
+    }
+
+    @Test fun theSound() {
+        each(VolumeStep(true), "ارفع الصوت", "علي الصوت", "علّي الصوت", "زود الصوت", "ارفع الصوت شوي", "كبر الصوت", "قوي الصوت", "الصوت واطي", "الصوت ضعيف")
+        each(VolumeStep(false), "قصر الصوت", "قصّر الصوت", "نزل الصوت", "وطي الصوت", "خفف الصوت", "قصر الصوت شوي", "خفض الصوت", "هدي الصوت", "الصوت عالي مرة", "الصوت قوي")
+        all("خل الصوت على عشرين" to VolumeSet(20), "ارفع الصوت خمس درجات" to VolumeStep(true, 5), "قصر الصوت درجتين" to VolumeStep(false, 2), "ارفع الصوت للأخير" to Command.VolumeMax)
+        each(Command.Mute, "اكتم الصوت", "اكتم", "سكر الصوت", "طف الصوت")
+    }
+
+    @Test fun theMusic() {
+        each(Command.Next, "الأغنية التالية", "التالي", "التالية", "غير الأغنية", "غيرها", "اللي بعدها", "الأغنية اللي بعدها", "الجاية", "طوفها", "غير هالاغنية")
+        each(Command.Previous, "الأغنية السابقة", "السابقة", "السابق", "اللي قبلها", "الأغنية اللي قبلها", "رجعها", "رجع الأغنية")
+        each(Command.Pause, "وقف الأغنية", "وقف", "وقفها", "طف الأغنية", "طفها", "وقف الموسيقى", "اسكت")
+        each(Command.Play, "شغل الأغنية", "شغل", "كمل", "كمل الأغنية", "شغلها")
+        each(Command.NowPlaying, "وش الأغنية", "وش اسم الأغنية", "مين يغني", "وش هالأغنية", "مين المغني")
+        all("شغل أغنية سكر محلي" to PlaySong("سكر محلي"), "شغل لي أغنية حلوة" to Command.Play, "شغل أغاني محمد" to PlaySong("محمد"), "شغل أغنية يا ليل وينك" to PlaySong("ليل وينك"), "شغل يوتيوب" to OpenApp("يوتيوب"), "غير لغة الشاشة" to null, "غير الخلفية" to null)
+    }
+
+    @Test fun placesAndTrips() {
+        each(Navigate(true), "ودني البيت", "وديني البيت", "خذني البيت", "روح البيت", "ودنا البيت", "ودني للبيت")
+        each(Navigate(false), "ودني الدوام", "وديني الدوام", "خذني الدوام", "ودني الشغل")
+        each(Nearby(Place.FUEL), "أقرب محطة", "أقرب محطة بنزين", "وين أقرب محطة", "ودني أقرب محطة", "ابي محطة بنزين")
+        each(Command.StopTrip, "وقف الملاحة", "ألغ الرحلة", "سكر الملاحة", "طف الملاحة", "وقف الرحلة")
+        each(Command.OpenMaps, "افتح الخريطة", "الخريطة", "وريني الخريطة", "افتح الخرايط")
+        each(Command.Eta, "كم باقي ونوصل", "متى نوصل", "كم الساعة نوصل", "كم باقي")
+        all("ودني المطار" to SearchPlace("المطار"), "وديني كورنيش الدمام" to SearchPlace("كورنيش الدمام"), "خذني شارع التحلية" to SearchPlace("شارع التحليه"))
+    }
+
+    @Test fun theScreen() {
+        each(Command.ScreenOff, "طف الشاشة", "سكر الشاشة", "طفي الشاشة")
+        each(Command.HomeScreen, "الشاشة الرئيسية", "الرئيسية", "ارجع للرئيسية")
+        each(DayNight(true), "الوضع الليلي", "شغل الوضع الليلي", "حط الوضع الغامق", "خل الشاشة ليلي", "dark mode")
+        each(DayNight(false), "الوضع النهاري", "خلها فاتح")
+        all("الوضع التلقائي" to DayNight(null), "نزل الإضاءة" to Brightness(false), "ارفع الإضاءة" to Brightness(true), "الإضاءة على خمسين" to Brightness(true, level = 50))
+        each(Open(Panel.SETTINGS), "الإعدادات", "افتح الإعدادات")
+        each(Open(Panel.APPS), "التطبيقات", "افتح التطبيقات", "وريني التطبيقات")
+        each(Open(Panel.PHONE), "افتح الجوال", "الاتصال", "اتصل")
+    }
+
+    @Test fun callingSomebody() {
+        all("اتصل على أبوي" to Call("ابوي"), "اتصل على أخوي فهد" to Call("اخوي فهد"), "دق على سعد" to Call("سعد"), "كلم أحمد" to Call("احمد"), "اتصل على علي" to Call("علي"), "اتصل بمحمد" to Call("بمحمد"),
+            "call ahmed" to Call("ahmed"), "اتصل برقم 0500000000" to Call("0500000000"))
+    }
+
+    @Test fun whatItIsAsked() {
+        each(Command.Time, "كم الساعة", "الساعة كم", "كم الوقت")
+        each(PrayerTime(null), "متى الصلاة", "كم باقي على الصلاة", "متى الأذان", "متى يأذن")
+        all("متى صلاة المغرب" to PrayerTime(Salah.MAGHRIB), "متى يأذن العصر" to PrayerTime(Salah.ASR), "متى الفجر" to PrayerTime(Salah.FAJR), "كم باقي على العشاء" to PrayerTime(Salah.ISHA))
+        each(Command.Speed, "كم السرعة", "كم سرعتي")
+        each(Command.Fuel, "كم باقي بنزين", "كم البنزين", "باقي بنزين")
+        each(Command.Doors, "فيه باب مفتوح", "الشنطة مفتوحة", "الباب مسكر")
+        each(Command.Help, "وش تقدر تسوي", "ساعدني", "ايش تعرف تسوي")
+        each(Command.Who, "وش اسمك", "مين انت")
+        each(Command.Date, "كم تاريخ اليوم", "وش اليوم", "كم التاريخ")
+        each(Command.Cancel, "خلاص", "لا خلاص", "ولا شي", "لا شي", "انسى", "لا")
+    }
+
+    @Test fun whatTheCarDoesNotLetItDo() =
+        each(Command.NotYet, "افتح الشباك", "نزل الشباك", "سكر الشباك", "افتح فتحة السقف", "شغل الماسحات", "شغل الأنوار", "طف الأنوار", "افتح الباب", "طف السيارة", "نزل القزاز")
+
+    @Test fun onceMore() {
+        each(Again(null), "كمان", "بعد", "بعد شوي", "مرة ثانية", "أكثر", "كمان شوي")
+        each(Again(true), "زود", "ارفع شوي", "زوده", "علي", "زود كمان")
+        each(Again(false), "نزل", "قصر شوي", "خفف", "نزله بعد")
+    }
+
+    @Test fun severalInOneSentence() {
+        fun several(said: String, vararg want: Command) = assertEquals(said, want.toList(), Command.parseAll(listOf(said)))
+        several("نزل الحرارة وشغل أغنية", Air(COLDER, 2), Command.Play)
+        several("قصر الصوت ونزل الحرارة", VolumeStep(false), Air(COLDER, 2))
+        several("عمري بر وارفع الصوت", Air(COLDER, 2), VolumeStep(true, 3))
+        several("برّد المكيف وشغل أغنية الليل", Air(COLDER, 2), PlaySong("الليل"))
+        several("برد السيارة وودني البيت", Air(COLDER, 2), Navigate(true))
+        several("نزل الحرارة والصوت", Air(COLDER, 2), VolumeStep(false))
+        several("شغل المكيف ونزل الحرارة درجتين وشغل أغنية الليل", Air(ON), Air(COLDER, 2), PlaySong("الليل"))
+        several("شغل أغنية الليل وقصر الصوت", PlaySong("الليل"), VolumeStep(false))
+        several("عمري طف المكيف وافتح الشباك", Air(OFF), Command.NotYet)
+        several("ودني المطار وبعدين برد السيارة", SearchPlace("المطار"), Air(COLDER, 2))
+        // an "and" that belongs to a name
+        several("شغل أغنية ليل وينك", PlaySong("ليل وينك"))
+        several("شغل أغنية وينك وسكر الباب", PlaySong("وينك وسكر الباب"))
+        several("ودني كوفي ورد وهيل", SearchPlace("كوفي ورد وهيل"))
+        several("كم باقي ونوصل", Command.Eta)
+        several("وديني البيت", Navigate(true))
+        // the first guess that is a request
+        assertEquals(listOf(Air(COLDER, 2)), Command.parseAll(listOf("نزلت حراره", "نزل الحرارة")).ifEmpty { listOf(Air(COLDER, 2)) })
+        assertEquals(emptyList<Command>(), Command.parseAll(listOf("وش أخبار الدوري")))
+    }
+
+    @Test fun onlyTheName() {
+        assertTrue(Command.onlyName(listOf("عمري")))
+        assertTrue(Command.onlyName(listOf("يا عمري", "يا عمري ايه")))
+        assertFalse(Command.onlyName(listOf("عمري برد")))
+        assertFalse(Command.onlyName(emptyList()))
+    }
+
+    @Test fun theNameIsNotShown() {
+        assertEquals("ودني المطار", Command.withoutName("عمري ودني المطار"))
+        assertEquals("برّد", Command.withoutName("يا عمري برّد"))
+        assertEquals("", Command.withoutName("عمري"))
+        assertEquals("متى صلاة العصر", Command.withoutName("متى صلاة العصر"))
+    }
+}

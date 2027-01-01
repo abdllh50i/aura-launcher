@@ -40,7 +40,8 @@ class MusicProbe : BroadcastReceiver() {
         }
         if (i.hasExtra("made")) { made(); return }
         if (i.hasExtra("waver")) { waver(i.getIntExtra("waver", 0)); return }
-        val dir = File(c.getExternalFilesDir(null), "probe")
+        // (the app's own folder first: newer Androids do not let it read what adb put on the card)
+        val dir = File(c.filesDir, "probe").takeIf { it.isDirectory } ?: File(c.getExternalFilesDir(null), "probe")
         try {
             val o = JSONObject(File(dir, i.getStringExtra("file") ?: return).readText())
             val handle = PhoneLink::class.java.getDeclaredMethod("handle", JSONObject::class.java, String::class.java).apply { isAccessible = true }

@@ -337,7 +337,7 @@ object OnDeviceAudioSync {
     }
 
     private fun micFree(c: Context): Boolean {
-        if (Amri.state != Amri.State.IDLE || Amri.enrolling || Amri.inCall || Amri.reversing) return false
+        if (Amri.state != Amri.State.IDLE || Amri.inCall || Amri.reversing) return false
         if (!Amri.hasMicPermission(c)) return false
         val m = (c.getSystemService(Context.AUDIO_SERVICE) as AudioManager).mode
         return !(m == AudioManager.MODE_IN_CALL || m == AudioManager.MODE_IN_COMMUNICATION || m == AudioManager.MODE_RINGTONE)
@@ -488,7 +488,7 @@ object OnDeviceAudioSync {
             running = false
         }
 
-        private fun free() = Amri.state == Amri.State.IDLE && !Amri.enrolling && !Amri.inCall && !Amri.reversing &&
+        private fun free() = Amri.state == Amri.State.IDLE && !Amri.inCall && !Amri.reversing &&
             !MicTap.active
 
         override fun run() {

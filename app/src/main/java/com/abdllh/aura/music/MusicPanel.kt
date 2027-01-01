@@ -124,8 +124,8 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
     private lateinit var emptySpinner: Spinner
 
     // no song at all: the four places to listen from
-    private lateinit var emptyCard: SurfaceCard
-    private lateinit var emptyRows: List<SourceRowView>
+    private lateinit var emptyCard: FrameLayout
+    private lateinit var emptyRows: List<SourceCardView>
 
     // the full lyrics
     private lateinit var fullLayer: FrameLayout
@@ -774,7 +774,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         val k = bigK
         val e = emptyK.value
         coverGroup.translationX = BIG_DX * k + EMPTY_DX * e
-        coverGroup.translationY = BIG_DY * k + EMPTY_DX * e
+        coverGroup.translationY = BIG_DY * k + EMPTY_DY * e
         val s = (1f + (BIG_SCALE - 1f) * k) * (1f + (EMPTY_SCALE - 1f) * e) * breath.value
         coverGroup.scaleX = s
         coverGroup.scaleY = s
@@ -1248,7 +1248,7 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
     }
 
     private fun syncRows() {
-        if (::emptyRows.isInitialized && noSong) for (r in emptyRows) r.set(rowTitle(r.row, full = r.row != SourceRow.NAGHM), if (r.row == SourceRow.NAGHM && !PhoneLink.connected) getString(R.string.music_from_iphone) else rowState(r.row), false)
+        if (::emptyRows.isInitialized && noSong) for (r in emptyRows) r.set(rowTitle(r.row, full = r.row != SourceRow.NAGHM), if (r.row == SourceRow.NAGHM && !PhoneLink.connected) getString(R.string.music_from_iphone) else rowState(r.row))
         if (sourceSheet?.isOpen == true) sourceSheet?.refresh()
         if (moreSheet?.isOpen == true) moreSheet?.refresh()
     }
@@ -2233,13 +2233,16 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         beside.addView(lyricsView, at(424 - BESIDE_X - LyricsView.SIDE, LyricsView.TOP, 584 + 2 * LyricsView.SIDE, LyricsView.HEIGHT))
         buildLibrary()
         beside.addView(library, Surface.CARD.at(424 - BESIDE_X, 48, 584, 456))
-        emptyCard = SurfaceCard(this, Surface.CARD).apply { visibility = View.INVISIBLE }
-        val rowsCol = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        // (the four places, two by two over the height of the library's card; in Arabic the first stands on the right)
+        emptyCard = FrameLayout(this).apply { visibility = View.INVISIBLE; clipChildren = false }
+        val ar = resources.configuration.layoutDirection == View.LAYOUT_DIRECTION_RTL
         emptyRows = SourceRow.values().mapIndexed { i, r ->
-            SourceRowView(this, r, chevron = true, first = i == 0) { chooseRow(it) }.also { rowsCol.addView(it, lp(MATCH, SourceRowView.HEIGHT)) }
+            val col = if (ar) 1 - i % 2 else i % 2
+            SourceCardView(this, r) { chooseRow(it) }.also {
+                emptyCard.addView(it, Surface.CARD.at(424 - BESIDE_X + col * (SourceCardView.W + 12), 48 + i / 2 * (SourceCardView.H + 12), SourceCardView.W, SourceCardView.H))
+            }
         }
-        emptyCard.addView(rowsCol, flp(MATCH, MATCH))
-        beside.addView(emptyCard, Surface.CARD.at(424 - BESIDE_X, 48, 584, 4 * SourceRowView.HEIGHT))
+        beside.addView(emptyCard, flp(MATCH, MATCH))
 
         sideBig = SongSide(true).apply { alpha = 0f; visibility = View.INVISIBLE }
         content.addView(sideBig, at(BIG_X, BIG_Y, 544, 476))
@@ -2493,10 +2496,11 @@ class MusicPanel(shell: HomeActivity) : Panel(shell, Screens.MUSIC) {
         private const val BIG_SCALE = COVER_BIG.toFloat() / COVER
         private const val BIG_DX = 24f
         private const val BIG_DY = 114f
-        /** To the grey cover of no song, 204 at (92, 48) with its two lines 30 higher, as SPEC.md section 12 has it. */
-        private const val EMPTY_SCALE = 204f / COVER
-        private const val EMPTY_DX = -14f
-        private const val EMPTY_NAMES_DY = -30f
+        /** To the plain cover of no song, 216 with its two lines under it, in the middle of the height the four places have. */
+        private const val EMPTY_SCALE = 216f / COVER
+        private const val EMPTY_DX = 0f
+        private const val EMPTY_DY = 65f
+        private const val EMPTY_NAMES_DY = 62f
         /** The two sides' corners: `nowPlaying` of the table, and room for the two lines of no song under the small cover. */
         private const val BIG_X = 464
         private const val BIG_Y = 40

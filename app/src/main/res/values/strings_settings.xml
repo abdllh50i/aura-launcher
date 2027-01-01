@@ -58,9 +58,7 @@
     <string name="st_gmaps_active_hint">Active: live Google Maps tiles, live traffic fastest routing, and Google Places search are enabled. Offline pack takes over automatically without internet.</string>
     <string name="st_gmaps_empty_hint">Optional: add your free-tier Google Cloud Maps API key (Routes API, Places API New, Map Tiles API) here or paste it easily from your iPhone via Amri Link.</string>
 
-    <string name="st_wake">Wake word</string>
-    <string name="st_six_times">6 times</string>
-    <string name="st_enrolled">Recorded</string>
+    <string name="st_wake">Wakes when you say “Amri”</string>
 
     <string name="st_link_app">Amri app</string>
     <string name="st_linked">Linked</string>

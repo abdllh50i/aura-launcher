@@ -33,6 +33,8 @@ object CarAir {
     private const val HELD_MS = 50L
     /** Between one press and the next, or two of the same are one long one. */
     private const val APART_MS = 60L
+    /** ...and between those of one order with several: as fast as a finger, so the car takes each for one. */
+    private const val STEPS_MS = 130L
     /** So many wait at most: what a finger still holds down goes on later, and does not run on after it. */
     private const val MOST = 2
 
@@ -50,21 +52,24 @@ object CarAir {
     /** Can this car's air conditioning be worked from here? Asked once a start. */
     fun here(ctx: Context): Boolean = known ?: (played || CanGear.manager(ctx) == MANAGER && File(PORT).exists()).also { known = it }
 
-    /** One press of [key]. Main thread; it is on its way when this returns. */
-    fun press(ctx: Context, key: Key) {
+    /** One press of [key], or [times] of them one after another ("نزّل الحرارة ثلاث درجات"). Main thread; it is on its way when this returns. */
+    fun press(ctx: Context, key: Key, times: Int = 1) {
         if (waiting.get() >= MOST) return
         waiting.incrementAndGet()
         worker.execute {
             try {
-                val why = send(key)
-                if (why == null) sent++
-                else {
-                    failed++
-                    lastError = why
-                    Log.w(TAG, "$key: $why")
-                    Snack.show(ctx, R.string.climate_failed)
+                for (i in 0 until times) {
+                    val why = send(key)
+                    if (why != null) {
+                        failed++
+                        lastError = why
+                        Log.w(TAG, "$key: $why")
+                        Snack.show(ctx, R.string.climate_failed)
+                        break
+                    }
+                    sent++
+                    Thread.sleep(if (times == 1) APART_MS else STEPS_MS)
                 }
-                Thread.sleep(APART_MS)
             } catch (_: InterruptedException) {
             } finally {
                 waiting.decrementAndGet()

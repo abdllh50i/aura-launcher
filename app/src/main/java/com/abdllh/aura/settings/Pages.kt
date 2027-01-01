@@ -25,19 +25,22 @@ import com.abdllh.aura.ui.ABtn
 import com.abdllh.aura.ui.AuraSlider
 import com.abdllh.aura.ui.Confirm
 import com.abdllh.aura.ui.IconButton
+import com.abdllh.aura.ui.MATCH
 import com.abdllh.aura.ui.Palette
 import com.abdllh.aura.ui.Segmented
 import com.abdllh.aura.ui.Snack
+import com.abdllh.aura.ui.Space
 import com.abdllh.aura.ui.Theme
 import com.abdllh.aura.ui.Tones
 import com.abdllh.aura.ui.Type
+import com.abdllh.aura.ui.WRAP
 import com.abdllh.aura.ui.iconView
 import com.abdllh.aura.ui.label
+import com.abdllh.aura.ui.lp
 import com.abdllh.aura.update.UpdateManager
 import com.abdllh.aura.util.Fmt
 import com.abdllh.aura.util.Prefs
 import com.abdllh.aura.voice.Amri
-import com.abdllh.aura.voice.VoiceSetup
 
 /*
  * The six pages, each its few rows in the panel's one card, and the sub-pages they open. A switch that left holds the safe value in the code of what it switched, and what the old workshop only showed
@@ -207,28 +210,37 @@ class MusicPage(private val act: SettingsPanel) : Page(R.string.st_music, R.draw
 class AmriPage(private val act: SettingsPanel) : Page(R.string.amri_name, R.drawable.nav_mic) {
     override val scrolls: Boolean get() = false
     override val keep: Boolean get() = false
+    private var test: NameTest? = null
+
+    override fun onHide() { test?.end() }
 
     override fun build(ctx: Context): View {
-        val enrolled = VoiceSetup.enrolled(ctx)
+        val on = Amri.enabled && Amri.hasMicPermission(ctx) && Amri.canHearName(ctx)
         val sens = Segmented(ctx, listOf(ctx.getString(R.string.voice_sens_strict), ctx.getString(R.string.voice_sens_normal), ctx.getString(R.string.voice_sens_relaxed)),
             equal = true, maxW = act.controlW) { i -> Amri.sensitivity = i }.apply { select(Amri.sensitivity, animate = false) }
+        val dots = NameTest(ctx)
+        test = dots
         return ctx.rows(
-            ctx.switchRow(null, ctx.getString(R.string.st_wake), null, Amri.enabled && enrolled) { on ->
-                if (!on) { Amri.enabled = false; return@switchRow }
-                // on only with the microphone and the owner's voice
-                act.withMic {
-                    if (VoiceSetup.enrolled(ctx)) { Amri.enabled = true; act.rebuild() }
-                    else VoiceSetup.enroll(act.shell) { ok -> if (ok) Amri.enabled = true; act.rebuild() }
-                }
+            ctx.switchRow(null, ctx.getString(R.string.st_wake), null, on) { want ->
+                if (!want) { Amri.enabled = false; dots.end() } else act.withMic { Amri.enabled = true; act.rebuild() }
             },
-            ctx.settingRow(null, ctx.getString(R.string.voice_enroll), null, ctx.valueChevron(ctx.getString(if (enrolled) R.string.st_enrolled else R.string.st_six_times))) {
-                // (set even when it already was: the setter starts the listener with the new recordings)
-                act.withMic { VoiceSetup.enroll(act.shell) { ok -> if (ok) Amri.enabled = true; act.rebuild() } }
-            },
-            ctx.settingRow(null, ctx.getString(R.string.voice_try), null, ctx.chevron()) { act.withMic { Amri.wake(ctx) } },
+            ctx.settingRow(null, ctx.getString(R.string.voice_test), null, dots) { act.withMic { dots.begin() } },
             ctx.controlRow(ctx.getString(R.string.voice_sens), sens, act.controlW),
+            ctx.settingRow(null, ctx.getString(R.string.voice_say), null, ctx.chevron()) { act.open(SayPage()) },
             fill = act.fillH
         )
+    }
+}
+
+/** What the assistant can be told, by kind, in the words that work. */
+class SayPage : Page(R.string.voice_say) {
+    override fun build(ctx: Context): View {
+        val col = ctx.pageColumn()
+        val names = ctx.resources.getStringArray(R.array.say_kinds)
+        val words = ctx.resources.getStringArray(R.array.say_words)
+        col.addView(ctx.rows(*Array(names.size) { i -> ctx.settingRow(null, names[i], words[i]) }))
+        col.addView(ctx.hint(ctx.getString(R.string.say_note)), lp(MATCH, WRAP).apply { topMargin = Space.S })
+        return col
     }
 }
 

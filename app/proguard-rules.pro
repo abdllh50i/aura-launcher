@@ -15,6 +15,8 @@
 
 # Valhalla's library: its symbols name this class and these methods (nav/route)
 -keep class com.valhalla.valhalla.ValhallaKotlin { *; }
+# the assistant's ear: libaura-ear.so finds its methods by their names (tools/ear/ear_jni.c)
+-keepclasseswithmembernames class com.abdllh.aura.voice.Ear* { native <methods>; }
 
 # The map's glass (nav/MapGlass) finds the library's renderer in its view by the field's type
 -keepclassmembers class com.mapbox.mapboxsdk.maps.MapView { com.mapbox.mapboxsdk.maps.renderer.MapRenderer *; }

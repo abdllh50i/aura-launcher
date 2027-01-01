@@ -257,7 +257,7 @@ the same, `onArgs` was onNewIntent, `onBack`, `onPermission`, `onTick` (the shel
 once the move over it has ended (laid out still, so coming back runs no layout; a covered tree is drawn on every frame
 otherwise). `isGone`: dropped or window gone, the guard for a late answer. `isTop`: still in front. `finish()`,
 `requestPermissions(perms, code)` (the answer goes to whoever asked, and not once it is gone), `runOnUiThread`, `window` have
-the activity's names. What needs the real activity takes `shell`: `EnrollDialog`, and the home screen's views, built on
+the activity's names. What needs the real activity takes `shell`: the home screen's views, built on
 `shell` itself (`CarGlView` asks its context for the window).
 To add one: a line in `PanelStack.make`, its name in `Screens.PANELS`, its old class becomes `class X : Entry(name)` with
 `Theme.NoDisplay`, `noHistory`, `excludeFromRecents`, `taskAffinity=""` in the manifest. `ProbePanel` (src/debug) is the
@@ -790,6 +790,10 @@ Direction 4 of the design, section 6.1. `CarPanel`, `MapPanel`, `MediaCard`, `Wa
 
 **The car's new room (2.0.0-beta.2, CHANGES.md section 3).** 552 px wide at frame 108, against 590, by a scale at draw time, with no new frames: `car-stage.json` and the frames go into the bake's name, so they stay as they were baked and nothing is baked again. `car-place.json` is the design's new table: `scale` .335 and `origin` (291, 88), against the stage's .358 and (261, 67), which give `CarTable.scale`, `x`, `y`, and the per-frame `dx` (-12.7..0.3; the zoom of the old table goes). Against the design's own boxes this lands within 2 px on the nine frames looked at. The shader is the design's, its `u_dolly` taking those numbers. A frame sampled between its pixels takes in K at its edges: nothing to see at night, and a dotted light line round the sill and the tyres by day. So the crisp copy has its own texture and rect (`restBox`, `u_bb`), 1:1 on the screen: frame 108 is the design's new `rest-*.webp`, any other angle its frame drawn at that scale on a Canvas in `restRgb`, premultiplied. While the car turns the line is there by day, as it was in beta.1 at every angle but 108. `wall-gl` and `wall-hole` are the design's new ones, the GL rect x 392..1024.
 
+**The room has six lights (2.0.0-beta.23: `ui/RoomLight.kt`, `tools/car3d/room.py`).** The owner asked for everything to look better; the picture he looks at most was a plain dark blue, or a plain grey by day. `room.py` paints the wall again, per theme and per light: a horizon behind the car, a floor that takes the light and a vignette; `wall-hole[-<light>]-<theme>` and `wall-gl[-<light>]-<theme>`, with `dusk` and `dawn` for night, `morning` and `evening` for day, and none for the plain one. Which one is the sun's height and whether it rises (`RoomLight.at`): in the dark look dawn from -13 to 6 degrees rising, dusk from 6 to -11 falling; in the light look morning and evening under 13 degrees, and from -3 up. `ThemeSwap.relight` asks every minute, decodes the new wall on the worker and fades the old one off it, 700 ms, only while Home shows; a change of theme takes the new theme's light with it. The first start shows the plain wall (one file, before anything is known), and the light comes up over it. The car takes the room's colour by a factor of a few percent (`Hour.cast`, `u_cast`; the opened doors too). Debug: `HomeProbe --es light night|dusk|dawn|day|morning|evening|sun`, `setprop debug.aura.room dusk` for a start in one.
+
+**The floor (2.0.0-beta.23).** The mirror under the car is stronger (`CarLook`: r .56 by night, .46 by day) and is weakened where the car's lower line climbs, at the nose and the tail, or it is drawn out there into streaks. The lit head lamps lay their light on the floor in front of the car (`beam` in the shader, from the places of the tyres at that angle, so it turns with the car): .46, and .30 more with the high beam.
+
 **The car** (section 10). `CarGlView`: rest frame and `wall-gl` go up first (RGB888), so it draws from its first frame, before anything is baked; the 180 ETC1 frames follow, one per message, the entrance's 78 to 108 first. `CarEtc` bakes at the first run, on every core up to 4 at background priority: decode, K where the alpha is 0, `ETC1.encodeImage`, into `no_backup/car-etc-<hash>.bin`, the theme that shows first, then the other's. 2.4 s a theme on the emulator; about 17 s on the unit (its Screen check: ETC1 of 512 x 512 in 444 ms, so about 375 ms a frame on one of 4 real cores, whatever the 8 its firmware says). It belongs to no view and starts with the first start; the file holds each finished frame with its CRC from the start, so a process that dies, a unit that loses power, a panel or the Screen check cost it the frames on their way at most. Frames go coarse to fine (`CarBakeOrder`: 32 apart, then 16, 8...), to the GPU as they come. `debug.aura.car.bakems` makes a frame as long as asked on the emulator (335 is the unit's). The shader is `tools/car_stage.frag` with the uniforms of `shader_proof.mjs`, and `u_vr` in the vertex shader so that no uniform is shared across the two stages with a possibly different precision. On the emulator the GL rect at rest against the design's own proof (`gl-night-108.png`): mean 0.14 levels, max 9. Its own frame time picks the program: over 24 ms for 30 frames `CHEAP_MIRROR`, under 18 ms for 120 back. `CarStage` is the old turntable's feel with no CPU path, no zoom (each frame's dolly is in `car-stage.json`) and no tap. From 6 frames in the GPU a finger turns it, each frame standing in for the nearest that is not in, with its own numbers, and at rest the crisp copy is the exact angle anyway. A drag that cannot turn it hears why in a Snack, once per drag (`strings_car.xml`): how far the bake has come (with the coarse turn too: the steps need saying), that it stopped on an error (and the drag asks again), or that the car moves. Nothing shows at rest. Locked is `DriveState.moving` alone: a guessed gear is no gear there, and a trip at a red light has the moving look and a car that stands. `DriveRule` wants a second fix for its 2 s: at the unit's 0.5 Hz one fix's jump, its speed standing for the 2 s to the next one, was the whole of it. The Screen check tells all this by itself: `d_memory.car` and `carAtEnd` (`CarStage.report`: the bake of each theme, frames in the GPU, locked, the last drag and what it came to, and how many fingers came down on the car at the window beside how many reached the stage). `carOnGpu` and `carFps` say neither: the rest frame is drawing before anything is baked, and the entrance's fade is 25 frames at 60. With no GL at all: the rest frame in an `ImageView` over `wall-gl`, its alpha being K, and no floor. Frames are not dropped when Home is covered, as section 10 has it: the unit has 4 GB. One difference from section 10's plan: the wall's fade fades the `TextureView` itself, through its own layer of 640 x 330, and no rest frame in an `ImageView` over it: by the time it matters `u_shown` is on its way to 0, the layer lasts 240 ms, and on the unit a layer of that size is no measurable cost; worth a look with the unit's numbers.
 
 **"I cannot turn the car" (2.0.0-beta.1, the report of 2026-11-05 08:37Z).** What the report could say: `carOnGpu` true and `carFps` 60 are the rest frame and the entrance's fade; `d_logs` looked for `GPU car` and the line had become `GL car`, so its silence was nothing; the check would not have started on a trip, the gear was a guess and the GPS said 0 in 5 fixes of 5, so it was not locked then. What it could not say is what a finger had met before. The first start of a build with a new frame file bakes it, and until the last frame was in the GPU a drag did nothing and said nothing: at least 34 s on two threads, with the process starting twice in the first 5 s (in both reports, 1.19.1 too) and the first start's work lost. The likely reading is that he tried then. Mali's own count points the same way: in the context with the frames, 46.3 MB less 16.6 of hwui less 18.3 of frames leaves 11.4 MB, and 1.19.1 with its frames known to be in left 11.0 (37.2 - 5.5 - 20.7), so by the check, 2 min 45 s after that start, they were probably in. The unit does not cold boot with the car (the same report: 49.5 h awake in 18.6 days of uptime, and one `system_server` in both reports): it sleeps, and the file's marks serve a process restart as well as they would a boot. Found on the way, all of them ways to stay stuck in silence: a theme and back before the GL thread ran left `framesIn` false for good, as did one GL error at any frame and any failure of the bake, and the bake's end deleted the other theme's half-done file.
@@ -821,7 +825,7 @@ The windows over everything, section 6.5 of the design, and Controls. Their logi
 
 **The volume bar** (`VolumeHud`). Every change of the volume, from the wheel, the unit's keys, a knob, voice, another app or the row's own + and -, on every screen and over any app, shows the same pill for 2.2 s: 264 x 64, centred on the screen above the row, x 380..644, y 440..504, so it hides neither the driver's column nor the row; the speaker 30, a bar 140 x 8, the number, always left to right, not touchable. With the voice card up it stands above it, y 352..416. Beta.2's early return (`Chrome.rowOnScreen`) was why he saw none: the stock bar is off, and with the row on screen Aura's did not show. A level change shows unless it is one of the reports in the first 10 s of a process. A change of mute shows only when somebody asked for it, a key within 1.5 s (`ACTION_KEY_VALUE` 2) or Aura itself (`CarAudio.changedByAura`): `mcu_mute_state` was found at 1 in one of his reports with the screen check running, so the firmware may move it by itself, and the row's number says it anyway. Run on the emulator through the content observer path with the stub above, the wheel's hook, the row's buttons, `media volume`, held +, a voice card, another app, both themes, both languages. Not run: the firmware's `notifyAudioParam` callback and the real wheel keys.
 
-**The voice card.** At (392, 424), 616 wide, beside the column on every screen, Home too: at x 12 it would cover End. It covers the map's car for the seconds he is talking. One line that changes in place, 80 high; a long answer grows it upward to 132: the tall plate fades in over the small one, which goes when it is covered, and nothing is laid out but the text's. The window is y 330..516 for both, with its touches on what shows, and ends at 516 so the row stays live. `AmriOverlay.show(.., actions)` for a fault's Settings chip, `ask(c, text, actions, ms, onTimeout)` for a question, which what Amri says meanwhile does not take off. The ring and the level stay the row's (`VoiceButton`, `Amri.onLevel`); the old pill's breathing mic is gone. A gear change into reverse takes the card away, not only the next `show`.
+**The voice card** (new in 2.0.0-beta.23; `AmriOverlay`, `VoiceLight`). At (392, 424), 616 wide, beside the column on every screen, Home too: at x 12 it would cover End. It covers the map's car for the seconds he is talking. A line of light runs round its edge while it listens, in the assistant's three colours, and moves with his voice (`Amri.onLevel`); five bars stand where the tile will be; the words come up as he says them, without the name; while it thinks the light runs by itself. The answer changes in place: a tile in the colour of what was asked for (violet for the assistant's own, teal for the air, blue for a place), one line, 80 high, and a longer one grows it upward to 132, the tall plate fading in over the small one. The window is y 330..548, larger than the card for the light's glow, with its touches on the card only, so the row stays live. `AmriOverlay.show(.., actions)` for a fault's Settings chip, `ask(c, text, actions, ms, onTimeout)` for a question, which what Amri says meanwhile does not take off. A gear change into reverse takes the card away, not only the next `show`. Debug: `--es card <state>` in the assistant's broadcast.
 **Go, a change of logic worth knowing.** `ودني ...` with one clear winner used to start at once, with a cancel card for 5 s. The design draws the place with Go on the voice card, and a Go that must be pressed would end a hands-free request. So `PlaceInbox.voiceGo` shows the place with Go and starts by itself after 5 s (`VOICE_GO_MS`): Go spares the wait, Cancel is the old cancel. On a trip the same request asks yes or no on the voice card, `بدّلها` and `خلّ رحلتي`, 30 s; after a hold (a call, reverse) it is the banner as before.
 
 **The place from outside** (`TripCard`) is `from-phone-on-trip`'s banner in the call's place, for every path: the main answer at x 405, "no" as the close at x 551, a lone cancel as a plain button at x 405, and with nothing to press what happened gets two lines. A trip that started says `بدأت الاتجاهات` on the small line and the place whole on the big one: the old sentence in one line ran out before its place. The running-out bar went: no countdown on a moving screen. It waits 30 s on a trip, as the design has it (it was 20).
@@ -2258,183 +2262,53 @@ file). The frames of the intro go into the GPU first and the rest one by one aft
 feel is set in degrees, so another frame step needs no retuning. Settings → About shows how the car is drawn, how it came
 on screen at this start and how fast it turned last time. The model itself is not in the repo.
 
-### The voice assistant "عمري" (`voice/`)
-* Wake word, offline and without a model to download: a personal template matcher. The owner says "عمري" 6 times
-  (Settings → Voice assistant; best in the car with the engine running); each later word is compared with those.
-  `WakeWord.kt`: `Segmenter` splits the microphone into words (background = the 4th quietest 10 ms of the last 1.5 s,
-  measured after a first difference that takes away road rumble; up to 2 s of near silence while a recording starts
-  are skipped, and the 3 quietest hops ignored: a recording's start and a stream's dropouts otherwise held the
-  background too low and the next noise looked like a word; a word starts 10 dB over it and ends 0.2 s near it or
-  24 dB under its own peak; 0.2–1.5 s only). `Features.spectrum` keeps a word's mel spectrum with the noise of the
-  0.3 s before it subtracted (over-subtraction 1.5, floor 0.1) and that noise; `Features.cepstra` gives MFCC c1..c12 +
-  deltas (cepstral mean normalisation) of a spectrum seen through a given background (no band under it). `WakeModel`
-  keeps the recordings as spectra (`amri-wake.bin`, "AMR2") and compares a word with each through the louder of the two
-  backgrounds (`Dtw`, Sakoe-Chiba band): what noise hides in one is hidden in both, so a "عمري" said on the motorway
-  matches one recorded in a quiet garage. Score = (mean of the two nearest) / (the recordings' own mean distance
-  through their background); wakes under 1.15 (strict 1.05, relaxed 1.30). Tried with Windows' Arabic voice (Naayf)
-  played into the emulator's microphone (VB-Cable, below): recorded in quiet, "عمري" scored 0.56–0.92 quiet and in
-  road noise (6/6 each); "عمر", "عمرو", "مرحبا", "شغل", "الصوت", "طيب", "عمرين", "سمري", "أحمد" 1.4+; the
-  near-homophone "حمري" 1.19 in road noise. An offline copy of the matcher (Python, not kept) agreed, and showed
-  every pairing of quiet / road / loud-road recordings and words keeping "عمري" ≤ 0.93 and the others ≥ 1.40 (the
-  earlier per-word noise subtraction alone failed noisy words recorded in quiet: 1.31–1.69).
-* `VoiceCheck` (1.5.4): a word close to the recordings must also be a voice: at least 15% of its voiced frames' own
-  energy in 250 Hz-4 kHz (own: the background of the 0.3 s before the word taken off three times over, since a
-  rumble's spectrum swings around its mean) and at least 25% of its loud 25 ms frames voiced (normalised
-  autocorrelation > 0.45 at a lag of 70-400 Hz). The owner's car woke on bumps: against the owner's own model,
-  simulated bumps in road noise scored 0.67-0.72 (a wake). Measured: thumps, double bumps and ringing panels 0-2% in
-  the band whatever the background; "عمري" (TTS) 67-78% quiet or in road noise and still 24-54% under a low rumble
-  louder than the voice (where it is only 45-58% voiced, hence the low voicing bar: bangs and clicks are 0%, rattles
-  up to 30% in that rumble, and rattles score 1.65-2.49 against the recordings anyway). Also applied to the enrolment
-  samples, now six, and in requests without the internet (a bump before the request is skipped, not taken as it).
-  A review found the first version (no background taken off, 50%/30%) would have refused the owner's voice in a
-  loud rumble (checked with synthetic rumble: 30-200 Hz noise at -18 dBFS under the recordings).
-* Requests without the internet (1.5.4, `OfflineCommands`): fourteen fixed requests (next, previous, pause, play,
-  volume up / down / all the way, mute, unmute, music, map, home, work, time), each taught in Settings in the owner's
-  voice (three times, any phrase: `EnrollDialog.teach`, files `amri-cmd-<id>.bin`, segmenter up to 2.6 s with 0.4 s
-  pauses inside), matched like the wake word: the best request under 1.6 and 1.15 times better than the next. With
-  Windows' Arabic voice (six requests taught with three quiet recordings): the request 0.59-1.31 quiet and in road
-  noise (35 of 36), the closest other request 1.81+, other phrases 2.34+ (none taken). After the chime: Google when
-  there is a recogniser and a validated network that WifiKeeper does not know to be down, else the taught requests;
-  a recogniser network error falls back to them ("say it once more"). Debug: `--es teach id:a.wav,b.wav,c.wav`,
-  `--es offline x.wav,...`.
-* `AmriService`: a foreground service (the microphone from the background needs one) that runs the matcher; off the
-  microphone while the assistant listens or answers, while Settings records, while reversing (`Gear` R: nothing may
-  cover the camera) and in calls: the unit's Bluetooth calls are `com.bt.ACTION_BT_*` broadcasts (the audio mode does
-  not change for them; capped at 2 min of ringing / 1 h of talking if the end is never announced), plus the audio
-  mode, looked at every 2 s. It checks `Amri.shouldRun` (on, microphone, recordings, `persist.aura.disabled` not 1) at
-  every start, also when Android brings it back (START_STICKY) in a process where it is no longer wanted; a failing
-  microphone is retried less and less often (2 s .. 1 min). `MicLoop.quit` stops the AudioRecord (a blocked read
-  returns), so two recordings never overlap. The enrolment dialog ends with Settings (lifecycle callbacks: a dialog
-  whose activity is destroyed never reports its dismissal), asks again for a recording that is unlike the others
-  (`WakeModel.outlier`) and says so when saving fails.
-* `Amri`: after the wake word (or the home screen's microphone button) music that plays is paused, a generated chime,
-  then Android's `SpeechRecognizer` in ar-SA (the Google app's, asked for by component: a head unit's default
-  recogniser setting may be unset; `com.google.android.tts` is asked for by name for the answers). **The K2501
-  firmware has no recogniser and no TTS engine**: Play Store, GmsCore, GSF, Gboard, Chrome and Maps, but not the
-  Google app or Speech Services by Google — the owner installs "Google" from Play (and Speech Services by Google for
-  spoken answers); until then every request says "no speech recognition on this device", as a plain emulator does. `Commands` parses Gulf Arabic (normalised: one alef, ه for ة,
-  western digits; numbers in words incl. "خمسطعش"): next / previous / pause / play, volume up / down / to N / all the
-  way / mute / unmute (`CarAudio`, the MCU volume), music / Bluetooth music / map / take me home or to work / home
-  screen / time / cancel. The answer is shown (`AmriOverlay`, a pill above the dock; tap = cancel) and said in the
-  app's language (`TextToSpeech`, USAGE_ASSISTANT); the music plays on unless it was paused or muted on purpose.
-* Debug hooks: `am broadcast -a com.abdllh.aura.debug.AMRI --es say "ارفع الصوت الى 20"` (as if heard; push a script
-  with adb and run it on the device: emu-run.ps1 re-encodes Arabic), `--ez wake true`, `--ez miclevel true` (1.5 s of
-  the microphone's level: all zeros = no sound reaches the emulator), `--es rec name --ei ms 10000` (what the
-  microphone gives the app, saved as files/name.wav, the listener paused meanwhile).
-* The emulator with the PC's sound: the AVD needs `hw.audioInput = yes` (it was `no`: the app got pure zeros whatever
-  Windows did) and `-allow-host-audio`; `scripts/emu-audio.ps1` sets both and restarts it (it then records Windows'
-  default input and plays on the default output). `scripts/emu-mic.bat` (`emu-mic.ps1` + `emu-mic.cs`) opens a small
-  window to choose the PC microphone the emulator hears and the speaker it is heard on, with a level meter: when
-  Windows' default input is VB-Audio's "CABLE Output" it passes the chosen microphone into "CABLE Input"; when the
-  default is a microphone it shows that one (the emulator hears it directly); a chosen speaker gets what plays on the
-  default output (WASAPI loopback). `-Mic name -Seconds n` runs it without the window. Tests that play recordings into
-  the cable must stay under full scale: clipped input reached the app 25 dB quieter and broken up.
-* Requests need Google's speech recognition, which the workshop image lacks: `scripts/emu-google.ps1` starts a second
-  AVD, `CarUnitGoogle` (Google Play image `system-images;android-29;google_apis_playstore;x86_64` r9, installed from
-  dl.google.com's `x86_64-29_r09.zip`; Google app 9.91 = `GoogleRecognitionService`, Google TTS; no `adb root`), on
-  port 5572 (`emulator-5572`) with the PC's microphone, stops the workshop emulator so only one listens, installs the
-  debug build and opens Settings → Voice assistant. Checked there: wake → chime → "تفضّل…" → Google listening in ar-SA.
+### The voice assistant "عمري" (`voice/`, `tools/ear`; rebuilt in 2.0.0-beta.23)
+The owner's words: make it much better, it must wake only when it hears its name, and let it work the air conditioning. What stood here until beta.22 (a template matcher on six recordings of his own, requests
+taught one by one, `WakeWord`, `WakeNegatives`, `OfflineCommands`, `EnrollDialog`) is in git's history; on the PC's test it took 67.6 % of the calls and woke 44.9 times an hour on dense streams of near words.
 
-### The voice assistant in 1.13 (`WakeWord`, `WakeNegatives`, `Commands`, `Amri`)
-Notes for DEV.md, section "The voice assistant "عمري" (`voice/`)". The owner's request: hear the name better, and above
-all stop waking on sounds nobody meant. Everything below was measured, before and after, on a test corpus built on the
-PC; the app's own Kotlin code was run over it (`voice-test/kt/Harness2.kt`), so the numbers are the code's, not a copy's.
+**The ear** (`assets/voice/amri.ear`, 1 MB; `Ear.kt`, `tools/ear/ear.c`). One small network over the microphone's sound as it comes, an answer every 80 ms. Its first part is Google's pre-trained
+`speech_embedding` (Apache 2.0, by way of openWakeWord's ONNX files): 32 mel bands every 10 ms in, 96 numbers every 80 ms out. Two heads of our own stand on it: the **name** (9 steps of context, two outputs: said
+/ʿamri/, the family's name, or /ʿumri/, "my life"; the test in Settings learns which of the two he says) and the **requests** (33 steps, 28 outputs: none, twenty-six short requests in the order of
+`EarRules.LOCAL`, and "somebody is speaking"). Nothing has to be recorded by the owner, and nothing said is kept or sent: the recogniser gets sound only after the name. The engine is 400 lines of C without a library
+(NEON on the unit, SSE here), 70 million multiply-adds a second, half a percent of a PC's core; `tools/ear/build.sh <ndk>` builds `libaura-ear.so` for both ABIs and `ear_main`, the same code over a raw file, to time it.
 
-#### The test corpus (`D:\k2501-work\voice-test`, not in the repo)
-* Speech: Windows' Naayf and 32 Arabic and 8 English neural voices (edge-tts 7.3.1; 7.2.8 got 403 from the service).
-  Nine of them are "owners": Naayf, ar-SA-Hamed, ar-KW-Fahed, ar-SA-Zariyah (tuning) and ar-AE-Hamdan, ar-OM-Abdullah,
-  ar-QA-Moaz, ar-BH-Ali, ar-KW-Noura (held out). Each enrolled six times like the owner would (Settings' checks
-  rebuilt: one word, a voice, the odd one out asked again), in an idling car, from "عمري" at rate -8..+8% and pitch
-  -10..+10 Hz.
-* Positives: each owner's other 154 ways of saying it (rate -25..+35%, pitch -20..+20 Hz, plain, exclaimed, asked,
-  ±4 dB) in ten conditions: quiet, idle 20 dB, city 15 dB, motorway 10 / 5 / 0 dB(A), music 15 / 10 / 5 dB (with road
-  noise under it), road and music together. A cabin's short reverberation and the head unit's 90 Hz - 7 kHz microphone.
-* Negatives: per owner, 10 minutes per background (quiet, idle, city, motorway, music), an event every 0.6-3 s: the
-  owner's own near words (عمر، عمرو، حمري، سمري، عمرين، أمري، قمري، عمرك، عمره، الشمري، العمري، بحري، صبري ... 45),
-  his Gulf phrases and sentences, other voices' near words and speech, English, and car sounds (thumps, double bumps,
-  ringing panels, rattles, bangs, doors, the indicator, horns, engine revs, wipers, chimes including AMRI's own, beeps,
-  coughs). 7.5 hours in all, far denser than a real drive: false accepts per hour compare versions, they are not what
-  the car will see. Apart: phrases with the word in them ("يا عمري") and other people saying "عمري".
-* The background models are synthetic (road: brown and pink noise, tyre roar, wind, engine orders; music: two real
-  songs, one Gulf, and synthetic songs with a sung line). Nothing was recorded on the unit.
+**The rules** (`EarRules.kt`, no Android in it, `EarRulesTest`). The name counts when its logit passes the limit of the sensitivity in Settings (`Amri.LIMITS`: strict 3.0, normal 1.9, relaxed 1.1), once in 1.5 s.
+A request counts from .8, and not while he still speaks. `WakeGuard`: every wake he did not mean (nothing asked, tapped away, "خلاص") raises the limit by .8, at most 2.4, fading over ten minutes each; one that was
+meant takes it back. `WakeDiary` keeps the last sixty wakes as numbers for the Screen check: no sound, no words.
 
-#### What changed
-* **Two listeners.** `Segmenter(band = true)` also follows the voice's band (500 Hz-3 kHz, `VoiceBand`): a word starts
-  when either level rises 10 dB over its floor and lasts while every level that rose for it is still up. The plain
-  listener runs beside it (music keeps the band up, so words there came out too long); `WakeDetector` judges both
-  listeners' words (one cut of the same word is judged once). Most of the misses in road noise were words never found:
-  at 5 dB(A) over the motorway the first difference rose 10 dB over its floor in 44-61% of the tries, the band in nearly
-  all. Enrolment and the offline requests keep the plain listener, so the owner's recordings were cut as before.
-* **A verifier on candidates** (`WakeModel.judge`). Stage 1 is the old score (six alignments, every word). Words under
-  the limit then need: a voice (`VoiceCheck`, unchanged); the score again with the recordings seen through the word's
-  own background (`spreadThrough`: in loud noise everything looks like the wake word, because the noise hides what tells
-  words apart, and the recordings come closer together through it as well); the worst fifth of the alignment
-  (`Dtw.path`, `worstPart`); and not "mid-speech" (under 6 dB over its background while that background stood over 4 dB
-  above the floor: the background was the previous word). Limits per sensitivity in `Limits`.
-* **Learned sounds** (`WakeNegatives`, `amri-wake-neg.bin`). A wake the owner did not mean (the recogniser heard
-  nothing, the 8 s / 15 s ran out, he tapped the pill within 6 s, or said "خلاص") is kept if it matched weakly; later
-  words much closer to a kept sound than to the recordings are refused. A wake followed by a request forgets the kept
-  sounds close to it; 24 at most; Settings → Voice assistant shows the count and forgets them; recording the wake word
-  again starts empty.
-* Tried and not kept: the loudness contour (c0) in the alignment (no change), fewer cepstra (no change), the end's
-  spectral tilt and per-third alignment costs (no separation), the pitch track (TTS near words move like the name),
-  a background estimate from before and after the word, a noise margin (2.5x), a logistic mix of the cues (no better
-  than plain limits on the held-out voices), a stricter limit under heavy masking (costs road recall), and a "weak"
-  test through the background for the learned sounds (real calls in noise were then refused: true accepts 67% → 28%).
+**The flow** (`Amri.kt`, `Hearing.kt`, `SpeechPipe.kt`). One recording (`Hearing`) feeds the ear for as long as the service runs. After the name:
+1. "عمري برّد" in one breath: no chime, the ear answers a short request by itself .9 s after the name, with the internet or without.
+2. Anything longer: Google's recogniser is given the same sound, from the name on, through a pipe (`SpeechPipe`, `EXTRA_AUDIO_SOURCE`), so nothing said is lost while it starts. Whether a version of the recogniser
+   reads it is tried once and remembered (`amriPipe`); one that does not gets the microphone after a chime, as before. What it writes stands on the card as he speaks, without the name; a whole request that has stood
+   still for a moment is done without waiting for its last word. No answer 2.5 s after he has finished: the same sound once more, then what it wrote so far counts.
+3. The name alone: a chime, five seconds, and if nothing is said the card goes without a word and the wake counts as not meant.
+Without the internet only the ear's requests work, and anything else is told so at once. In a call, in reverse and while the unit records for the lyrics' timing the ear is off.
 
-#### Numbers (Kotlin code over the corpus; all nine owners; normal sensitivity unless said)
-| | 1.12 | 1.13 |
-|---|---|---|
-| true accepts: quiet / idle / city | 97.3 / 97.8 / 81.3% | 96.8 / 97.9 / 81.2% |
-| motorway 10 / 5 / 0 dB(A) | 80.1 / 26.2 / 0.5% | 90.8 / 52.7 / 10.2% |
-| music 15 / 10 / 5 dB, road + music | 84.1 / 72.1 / 63.8 / 51.9% | 72.4 / 62.3 / 58.7 / 53.4% |
-| all conditions | 65.5% | 67.6% |
-| false accepts / h (dense streams) | 128.4 | 44.9 |
-| by background: quiet / idle / city / motorway / music | 54.7 / 38.7 / 114.0 / 217.3 / 217.3 | 8.7 / 5.3 / 51.3 / 83.3 / 76.0 |
-| car sounds / music itself / speech pieces / English | 104 / 55 / 332 / 38 | 23 / 1 / 37 / 5 |
-| own near words / others' near words | 315 / 119 | 222 / 49 |
-| strict: true accepts, false / h | 61.0%, 106.5 | 61.5%, 30.1 |
-| relaxed: true accepts, false / h | 65.9%, 170.1 | 70.8%, 86.7 |
-| phrases with the word (road 10) | 42% | 17% |
+**What it does** (`Commands.kt`, `Callee.kt`; `CommandTest`, `CalleeTest`). New: the air conditioning (`AirAsk`, by `CarAir.press`: colder, warmer, fan, the way of the air, the air of the inside, the windscreen, on, off), a call by
+name from the phone book, prayer times, "كمان" / "بعد" (once more what was), two to four requests in one sentence ("نزّل الحرارة وشغّل أغنية"). The car takes presses of its buttons and never says what it stands at: a
+temperature by its number is refused in words, "on" is a press of the fan's plus. What the car does not take yet (windows, wipers, lamps) is said as it is. `forLog` keeps names and places out of a release build's log.
 
-Held-out owners alone tell the same story. The cost is music: with music 10-15 dB under the voice 10-12% fewer calls
-are taken (the noise-aware score is what keeps the songs out). What still gets through is mostly the owner's own near
-words said on their own ("عمرين", "عمرك", "عمر", "حمري", "أمري").
+**How it was taught** (outside the repo, `voice-test/ear`; PyTorch on the PC). Some 17,000 clips of 32 Arabic neural voices (edge-tts): the name in a hundred ways, near words (عمرو، عملي، عمّي، عصري ...), the requests and whole sentences that are none,
+sentences with two requests. In training each comes through a cabin's echo and the unit's microphone, over road, idling, fans, doors, music and other people's talk, at any loudness; eight hours of films' sound are
+"not the name". Seven voices were never trained on, and four films. Counted on those: wakes where nobody called, and calls heard:
 
-Learned sounds, simulated (each stream's first half teaches every false wake, the second half is heard with them):
-false accepts 35.5 → 31.5 / h, true accepts 66.9 → 66.2%. The same false wakes heard again later over other sounds:
-50% of them woke again without the learned sounds, 30% with them. Ten real "عمري" answered with silence (only the
-weak ones, about four, get learned) cost 4 points of true accepts until confirmed wakes forgot them (back to 66.8%).
+| setting (limit) | dense near words and talk, 4.2 h | songs, 1.1 h | films, 6.3 h | calls heard, ten conditions |
+|---|---|---|---|---|
+| strict (3.0) | 3.4 an hour | 0 | 0 | 89.3 % |
+| normal (1.9) | 7.5 an hour | 1 | 1 | 94.9 % (quiet 99, motorway at 10 dB 97, at 5 dB 93, at 0 dB 80, music at 5 dB 92) |
+| relaxed (1.1) | 12.0 an hour | 3 | 5 | 97.3 % |
 
-A pretrained speech embedding as a second stage (openWakeWord's melspectrogram and embedding models, ONNX, few-shot
-against the enrolment words, measured on what the 1.13 verifier still lets through): keeping 98% of the true wakes it
-removes 74% of the remaining car sounds and 83-86% of the remaining speech pieces, but only 29% of the near words, which
-are most of what remains (39% of all). Not shipped: it needs the TFLite runtime plus 2.4 MB of models (over the ~3 MB
-budget with the runtime), 42 M multiply-adds per 80 ms window (about 8 windows per candidate) on the weak SoC, and the
-owner's recordings as sound (amri-wake.bin keeps spectra), so a new enrolment or recordings gathered from confirmed
-wakes. A candidate for a later version if sounds still wake it.
+The streams are made of the words that come closest, far denser than a drive: they compare versions, they are not what the car will see. Requests at .8, right / wrong: quiet 98 / .7 %, motorway at 10 dB 92 / 1.5, at 5 dB 72 / 2.5,
+music at 10 dB 86 / 1.2; what is not sure goes to the recogniser. A harder limit in the middle of talk was tried and left out: it took calls away and no false wake. **Not known until it runs on the unit:** his own voice, the real cabin, the
+engine's time on the A53, and whether the Google app there reads the sound it is given.
 
-#### Requests (`Commands.kt`)
-New: what's playing (from what played when it was called, before the pause), how long to go (AMRI Maps' route; another
-navigation app does not say), the date (with the Umm al-Qura date in Arabic), brightness (needs "modify system
-settings"; asks for it), screen off, the nearest petrol station / pharmacy / restaurant / café / hospital / mosque /
-ATM / supermarket / hotel / car wash / garage (AMRI Maps: searched near the car and the nearest said, the map's search
-opened; another navigation app: its own search), "ودني <place>", an app by name (Arabic finds Latin labels:
-"يوتيوب" → YouTube), a song by name (YouTube Music's search, first song to the YouTube Music app), thanks, who are you,
-"الصوت عالي / واطي". Answers that take a moment show their first words, then the answer (12 s at most). 102
-phrasings, old and new, parse as meant (`voice-test/kt/cmd/CmdTest.kt`). A word one letter off a key was tried and
-dropped ("الماجد" read as "المسجد"); the recogniser's spellings are keys instead.
+**The unit's own code, here:** the x86 image of Android TV 36 (`system-images;android-36;android-tv;x86`) translates armeabi-v7a, which the phone images no longer do. `ear_main` of that ABI gives there what the PC's gives (five minutes of sound, largest difference 4.5e-5), and the release file itself installs and runs, the ear included.
 
-MapsActivity takes a search query ("q") in every build since 1.13 (it was debug-only, for tests): the assistant's
-nearby searches open the map's search on the place asked for, with its results; the query is used once (removed from
-the intent, so a recreate does not search again).
-
-#### Checked on the emulator (workshop, 1.13.0 debug)
-Enrolment from files (spread as on the PC), nine positives woken (quiet, road 5 dB, music 10 dB), 40 s of quiet and
-music negatives without a wake, one false wake in 40 s of motorway negatives; every new request through the debug
-"say" hook; Settings' new rows. Not checked: the live microphone (the workshop emulator runs without host audio), the
-recogniser's real outcomes that teach the learned sounds, the unit's CPU with two listeners, anything on the unit.
-Debug hooks: `--es detect a.wav` (both listeners, each word's verdict), `--es learn a.wav`, `--ez forget true`.
+**Debug hooks:** `am broadcast -a com.abdllh.aura.debug.AMRI` with `--es say "..."` (as if heard), `--es hear x.wav` (16 kHz, from the app's files, in the microphone's place: the whole way), `--es hear off`, `--ez wake true`, `--es card listen|hear|look|answer|air|what|go|yesno|error|long`,
+`--ez miclevel true`, `--es rec name --ei ms 10000`. Log tag `AuraAmri`.
+* **The K2501 firmware has no recogniser and no TTS engine**: the owner installs "Google" from Play (and Speech Services by Google for spoken answers); until then only the ear's own requests work.
+* The emulator with the PC's sound: the AVD needs `hw.audioInput = yes` and `-allow-host-audio`; `scripts/emu-audio.ps1` sets both. `scripts/emu-mic.bat` opens a small window to choose the PC microphone the emulator
+  hears. A Google Play image of Android 16 has a recogniser on the device that reads the sound it is given (that is what the whole way was checked with); `scripts/emu-google.ps1` starts one of Android 10.
 
 ## No locks (2.0.0-beta.3)
 The owner's rule, in his car: a trip or a moving car never stops him or a passenger from opening or using anything. Any tile opens its screen, full, at once, and it stays until he leaves it. Where this differs from SPEC.md section 6.0's tables and from older notes here, this wins.
@@ -2455,6 +2329,8 @@ Section 6.6 of the design. Both panels are kept once built, take a theme in plac
 
 **Apps.** `AppRepo.loadAsync` when it opens, and once 6 s after the process's start (`AuraApp`, as the old drawer's prewarm did), so the first open has its grid in its first frame; with no list yet the room and the title answer and the grid comes up as one when it comes. Icons only when opened. The table `KNOWN` at the file's foot gives the firmware's known apps their tile, glyph and word in the mockup's order, wheel and tool box being screens of the stock launcher by name; everything else follows by name on `apptile_ink` with its own icon, 72 px. Android's Settings is a tile here since 2.0.0-beta.3; the stock launcher left the grid; AMRI's own Maps and Music stay in `AppRepo`'s list only for the voice's "open ...". A cell is one `TileView` and a label, 40 apps are 120 views and no recycling. Rows snap (`SnapScroll.pitch`), dots in the margin say the page when there is more than one. `AppDrawer`, `DockPins` and `DockTiles` are gone; the stored `dockPins` is read by no one.
 
+**An app's own icon fills its tile (2.0.0-beta.23: `ui/AppTile.kt`, `AppTileTest`).** Until then it lay on a dark tile, a small picture in a box, next to AMRI's own full ones. Now every app is one tile of the same shape: an adaptive icon's two layers go to the edge, as launchers draw them; of an older icon `measure` finds its shape (a plain disc or plate: its edge's colour goes on to the tile's edge; anything with an outline of its own: on a white plate, or a dark one when it is white itself). Cut with the alpha of `apptile_white`, the light on the edge of `apptile_rim`, and a hairline (`apptile_line`) round a light one by day.
+
 **Settings.** `SettingsPanel` is the frame: room, side list (one plate on spring 520/0.86, each item's plate, glyph and word tinted by how much the plate covers), the one card, and a stack of sub-pages. A page (`Page`) is what lies in the card: the seven are `rows(..., fill = act.fillH)`, 414 in the room; a sub-page scrolls (`SnapScroll`, rows snapping; baked fades at its ends only where there is more). The card never fades or moves: only its content crossfades, 140 ms, x 12 in reading direction, on one layer (`unit-facts.md`: a big 9-patch by alpha is what janked). `Page.onShow`/`onHide` come in pairs from the panel (`goLive`, `goQuiet`). A kept page reads what can change from outside in `onShow`; `Page.keep = false` is built at each visit, for what is only read at build. A kept page stays in the card, `INVISIBLE`, between visits: added to a parent again a view forgets its direction until its next measure, which a kept page does not get (a switch came back with its thumb at the wrong end), and out of the tree a theme missed it. A sub-page's top end has its own fade from the card's colour under the head (`fadeUnderHead`): the baked one is for a card's own end, which is lighter, and showed as a band.
 * **Where every old switch went.** The seven pages hold what the design shows. Everything else lies in `WorkshopPage` with its pref and `apply` as they were: nothing was migrated, renamed or forced on, so `voice-settings.md` 5.A's "always on" was not done; a stored false stays honoured and can be changed. Workshop's order: Home app and the way back (`WaybackCard`) first, then Amri's sensitivity, microphone, learned sounds and offline requests, music, calls and notices, screen, map additions and camera button, internet with the log, power, gear, the unit's notes. Only `accent` and `dockLabels` have no row: nothing reads them. The update page is as it was, its three options included.
 * **`Prefs.mapView`** (`tilted`, `above`, `north`) is new: the design's `طريقة العرض` had nothing behind it. `AuraMap.steer` reads it: tilt 0 from above, bearing 0 with north up. **`Prefs.saherTone`** is new, read in `Tones.saher`. `Prefs.builtInMaps` reads true when no app is named: a stored `تلقائي` is AMRI. `صوت التعليمات` is not there: no spoken navigation. `Prefs.clock24` takes the design's fourth row on the display page.
@@ -2468,6 +2344,8 @@ Section 6.6 of the design. Both panels are kept once built, take a theme in plac
 * About's maps row says whose data draws, `MapStyle.attribution(null)`: the pack's credit is too long for a row's far end, so it lies under the title, left to right in both languages, whole, as the data's licences ask.
 
 Hooks: `setprop debug.aura.appsmany 3` shows each app that many times, since an emulator has ten and a unit more than a page; `SettingsActivity --ei page 0..6` (100 the update page, 101 the pack's), `--es theme`, `--es lang`; a running shell also takes `am start -a android.intent.action.MAIN -c android.intent.category.HOME --es panel settings --ei page 3 com.abdllh.aura`. `setprop debug.aura.unit 1`, `debug.aura.ball 1` for the rows only a unit has. Under load the emulator's window can stop drawing for good (`dequeueBuffer failed, error = -110`, "One window"), and a shot then shows the last picture while the state goes on: a new intent to the shell brings it back.
+
+**Music with nothing playing (2.0.0-beta.23: `MusicPanel.emptyCard`, `SourceCardView`).** Four cards, 286 x 222, where the lyrics will be: the owner's iPhone app, Bluetooth, USB, YouTube Music, each with a tile of its own colour (`src_*` from `tools/icons/tiles.mjs`), its name and how it stands; the plain cover beside them in a clearer blue. Before, it was a list of grey lines with arrows. The same coloured tiles, 52 px, stand in the sheet that changes the source (`SourceRowView`).
 
 ## Settings, the call card and the overlays (1.12)
 Every option and its firmware integration is as in 1.11; what changed is how the screens look and move. New strings of
@@ -2548,8 +2426,6 @@ leaving turns it round from where it is.
 * The assistant's pill has a fixed width (560 dp, or the screen less 32 dp): one that grew with every partial transcript
   resized its window several times a second. The microphone's breath is a spring (380 / 0.6) fed by the level and
   settles back for the answer; a new mode's icon comes in from 0.7; the pill is rebuilt when the accent changes.
-* The enrolment card (`voice/EnrollDialog.kt`) is a `Modal`; the level meter fills from the start side (the right in
-  Arabic) on a spring, and a taken recording's dot pops in.
 
 **Strings.** Arabic lines that end a bracket or clause with a Latin name isolate it (`⁨…⁩`): `set_bt_cover_sub`,
 `yt_no_app`, `voice_get_google_sub`, `voice_get_tts_sub`, `maps_voice_missing`. Messages made without an activity speak

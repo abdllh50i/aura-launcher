@@ -43,6 +43,9 @@ object ThemeSwap {
     /** What the picture cannot hold, drawn into it: the car's rest frame at its rect while Home shows. */
     var ghostExtra: ((Canvas) -> Unit)? = null
 
+    /** The room's light changed and the theme did not ([RoomLight]): Home shows the wall and the car in it. */
+    var room: (() -> Unit)? = null
+
     /** A turn within 300 m, or a call ringing: not now. */
     var holdOff: (() -> Boolean)? = null
 
@@ -54,7 +57,7 @@ object ThemeSwap {
     /** At the minute's tick, with the window resumed. */
     fun tick(shell: HomeActivity) {
         val want = Theme.isDarkNow()
-        if (want == Palette.dark) { heldSince = 0L; return }
+        if (want == Palette.dark) { heldSince = 0L; relight(shell); return }
         if (!shell.panels.top.recolours) return
         val now = SystemClock.uptimeMillis()
         if (holdOff?.invoke() == true) {
@@ -72,11 +75,37 @@ object ThemeSwap {
         preparing = true
         val app: Context = shell.applicationContext
         worker.execute {
+            RoomLight.take(night, RoomLight.wanted(night)) // (the other theme's: nothing of it is on the screen)
             try { Surfaces.prepare(app, night) } catch (t: Throwable) { Log.w(TAG, "surfaces: $t") }
             var left = readySteps.size
             if (left == 0) main.post { flip(shell, night, done) }
             else for (s in readySteps.toList()) s(night) {
                 main.post { if (--left == 0) flip(shell, night, done) }
+            }
+        }
+    }
+
+    /** The sun has gone on and the theme stays: Home's wall in its new light, under the same fading picture where Home shows. */
+    fun relight(shell: HomeActivity) {
+        val night = Palette.dark
+        val next = RoomLight.wanted(night)
+        val old = RoomLight.of(night)
+        if (next == old || preparing) return
+        preparing = true
+        val app: Context = shell.applicationContext
+        worker.execute {
+            Surfaces.prepareWall(app, next, night)
+            main.post {
+                preparing = false
+                if (shell.isDestroyed || Palette.dark != night) return@post
+                val root = shell.root
+                val g = if (shell.resumedNow && shell.panels.top is com.abdllh.aura.home.HomePanel && root.width > 0) holdGhost(root, root.width, root.height) else null
+                RoomLight.take(night, next)
+                room?.invoke()
+                Log.i(TAG, "light: $next")
+                val over = { if (old.part != next.part) worker.execute { Surfaces.freeWall(old, night) } }
+                if (g == null) { over(); return@post }
+                g.animate().alpha(0f).setDuration(Tokens2.MS_theme).setInterpolator(Motion.MOVE).setStartDelay(0L).withEndAction { g.clear(); over() }.start()
             }
         }
     }

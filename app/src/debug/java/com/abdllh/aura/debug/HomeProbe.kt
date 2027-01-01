@@ -19,6 +19,7 @@ import com.abdllh.aura.nav.Turn
  *      --es dist "2.4 كم" --es road "..." --es eta "7:38 م" --es left "5 دقائق"     the trip's pills
  *      --es time 4:18 --es date "..." --es prayer "..."     the clock
  *      --es theme night|day|auto              through the real ThemeSwap, 700 ms
+ *      --es light night|dusk|dawn|day|morning|evening|sun     the room's light: one of the theme's three, or the sun's again
  *      --es lang ar|en                        the window again in that language; nothing else in this call
  *      --ez turn true                         where the turntable is, in the log
  *      --ez car true                          what the Screen check's report says of the car, in the log
@@ -37,6 +38,10 @@ class HomeProbe : BroadcastReceiver() {
         i.getStringExtra("theme")?.let { t ->
             com.abdllh.aura.util.Prefs.theme = if (t == "night") "dark" else if (t == "day") "light" else "auto"
             com.abdllh.aura.ui.ThemeSwap.run(p.shell)
+        }
+        i.getStringExtra("light")?.let { l ->
+            com.abdllh.aura.ui.RoomLight.forced = com.abdllh.aura.ui.RoomLight.Hour.values().firstOrNull { it.name.equals(l, true) }
+            com.abdllh.aura.ui.ThemeSwap.relight(p.shell)
         }
         if (i.getBooleanExtra("nosong", false)) p.debugWidget.debugSong(null)
         i.getStringExtra("song")?.let { title ->
