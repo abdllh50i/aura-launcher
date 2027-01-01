@@ -10,7 +10,8 @@ import kotlin.math.hypot
 
 /** The way back over the reversing camera: where the car goes, and where that lies in the picture. */
 class ReversePathTest {
-    private val way = ReversePath()
+    private val eye = ReversePath.Eye()
+    private val way = ReversePath(eye)
 
     private fun ground(across: Float, along: Float, steer: Float): Pair<Float, Float> { way.ground(across, along, ReversePath.curve(steer)); return way.x to way.y }
     private fun seen(across: Float, along: Float, steer: Float): Pair<Float, Float> { way.at(across, along, ReversePath.curve(steer)); return way.u to way.v }
@@ -82,7 +83,7 @@ class ReversePathTest {
             val left = seen(-.98f, along, 0f)
             val right = seen(.98f, along, 0f)
             assertEquals(left.second, right.second, 1e-2f)
-            assertEquals(512f, (left.first + right.first) / 2, 1e-2f)
+            assertEquals(eye.cx, (left.first + right.first) / 2, 1e-2f)
             assertTrue(left.second < high)
             assertTrue(right.first - left.first < wide)
             high = left.second
@@ -93,15 +94,26 @@ class ReversePathTest {
         assertTrue(seen(0f, .45f, 0f).second in 300f..600f)
     }
 
+    /** The measured camera: what lies on the ground half a metre, one and two metres behind the bumper is where it was in the pictures, and the bumper's own edge (at a height of 507) hides what is nearer than a hand. */
+    @Test fun seesWhatTheCarSaw() {
+        for ((along, v) in listOf(.5f to 398f, 1f to 314f, 2f to 235f, 3.6f to 185f)) assertEquals("$along", v, seen(0f, along, 0f).second, 3f)
+        assertEquals(1.96f * 220, seen(.98f, 1.2f, 0f).first - seen(-.98f, 1.2f, 0f).first, 20f)
+        assertTrue(seen(0f, .1f, 0f).second > 507f)
+        assertTrue(seen(0f, .16f, 0f).second < 507f)
+    }
+
     /** What is straight below the camera is where a camera looking straight down has its middle. */
     @Test fun looksWhereItPoints() {
-        val down = ReversePath(ReversePath.Eye(height = 1f, down = 90f, inside = 0f))
-        down.see(0f, 0f)
-        assertEquals(512f, down.u, 1e-2f)
-        assertEquals(300f, down.v, 1e-2f)
-        // one metre off at one metre's height is 45 degrees
-        down.see(1f, 0f)
-        assertEquals(512f + 451f * (Math.PI / 4).toFloat(), down.u, .1f)
+        for (lens in listOf(1f, .5f, .05f)) {
+            val down = ReversePath(ReversePath.Eye(height = 1f, down = 90f, across = 400f, upright = 300f, cx = 512f, cy = 300f, lens = lens, inside = 0f))
+            down.see(0f, 0f)
+            assertEquals(512f, down.u, 1e-2f)
+            assertEquals(300f, down.v, 1e-2f)
+            // one metre off at one metre's height is 45 degrees: as far as it is high for a pinhole, and just the angle for a lens of the other kind
+            down.see(1f, 0f)
+            val off = when (lens) { 1f -> 1f; .5f -> 2 * kotlin.math.tan(Math.PI / 8).toFloat(); else -> (Math.PI / 4).toFloat() }
+            assertEquals(512f + 400f * off, down.u, .3f)
+        }
     }
 
     /** At no steering angle does a point leave for somewhere that cannot be drawn. */
@@ -117,12 +129,15 @@ class ReversePathTest {
         assertNull(ReversePath.Eye.of("high"))
         assertNull(ReversePath.Eye.of("NaN,30"))
         assertNull(ReversePath.Eye.of("9,30"))
-        assertNull(ReversePath.Eye.of("0.9,30,451,353,512,300,1"))
+        assertNull(ReversePath.Eye.of("0.9,30,451,353,512,300,2"))
+        assertNull(ReversePath.Eye.of("0.9,30,451,353,512,300,1,1"))
         val e = ReversePath.Eye.of("0.8, 28")
         assertNotNull(e)
         assertEquals(.8f, e!!.height, 0f)
         assertEquals(28f, e.down, 0f)
-        assertEquals(451f, e.across, 0f)
+        assertEquals(eye.across, e.across, 0f)
         assertEquals(330f, ReversePath.Eye.of("0.9,30,451,353,500,330")!!.cy, 0f)
+        assertEquals(eye.lens, ReversePath.Eye.of("0.9,30,451,353,500,330")!!.lens, 0f)
+        assertEquals(.5f, ReversePath.Eye.of("0.9,30,451,353,500,330,.5")!!.lens, 0f)
     }
 }

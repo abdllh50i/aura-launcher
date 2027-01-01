@@ -70,16 +70,24 @@ object CarLink {
     private const val ACTION_SWITCH = "com.nwd.netapp.ACTION_DEBUG_DOOR"
     /** What the CAN app logs when it has heard the switch. */
     private const val SWITCH_HEARD = "setPrintLog:true"
-    private const val SWITCH_AFTER_MS = 500L        // after the log is open, so that the answer is in it
+    private const val SWITCH_AFTER_MS = 500L        // after the log is open: what it still has from before is through by then
+    private const val OPEN_MS = 20_000L             // and it is open long before this
     private const val LASTED_MS = 10 * 60_000L      // a log that ran this long did not fail: the waits begin again
     const val DEBUG_CAR = "com.abdllh.aura.debug.CAR" // emulator: see [play]
 
     // the first words of the log's stream: the CAN app's process, or that there is none
     private const val PID = "pid "
     private const val NO_PROCESS = "the CAN app has no process"
-    /** The CAN app's lines under the tag of its raw messages, bare, from now on (and always the last one before, see [live]). logd picks the process: nothing else of the unit's log is read. */
+    private const val SILENT = "the log had gone silent"
+    private const val STEER_ASKS = 5
+    private const val STEER_ASK_MS = 2_000L
+    /**
+     * The CAN app's lines under the tag of its raw messages, bare, from this second on. logd picks the process: nothing else of the unit's log is read. From a time and not "from the last line on"
+     * (-T 1): for that logd counts the app's lines and then counts them off again, and Android 10's never gets to the end of it if one of them was cleared away between the two. (A clock that is set
+     * back silences a reader too, until it is where it was: [LogWatch].)
+     */
     private const val COMMAND = "p=\$(pidof $PKG); [ -n \"\$p\" ] || { echo '$NO_PROCESS'; exit; }; echo \"$PID\$p\"; " +
-        "exec logcat --pid=\${p%% *} -v raw -T 1 CAN:D '*:S'"
+        "exec logcat --pid=\${p%% *} -v raw -T \"\$(date +%s).0\" CAN:D '*:S'"
 
     /** The firmware's own settings round all this, for the report: what swaps, turns round or stops its frames, its door window, its log. */
     private const val SWAP_FRONT = "car_config_front_door_need_reverse"
@@ -111,6 +119,10 @@ object CarLink {
     @Volatile private var lastEnd: String? = null
     @Volatile private var switchSent: String? = null
     private var ends = 0
+    private val watch = LogWatch()
+    /** How often the log was opened anew because it had gone silent: ever, and in a row. */
+    @Volatile private var silences = 0
+    @Volatile private var silentInARow = 0
     // the log's thread
     @Volatile private var lines = 0
     /** The first of the log's lines that were no message of the box, one of each kind: what else that app has to say of its port. */
@@ -180,7 +192,9 @@ object CarLink {
         }
         open = n.open
         tyres = n.tyres
+        val lost = steer != null && n.steer == null
         steer = n.steer
+        if (lost) wantSteer()
         volts = n.volts
         fuel = n.fuel
         serviceKm = n.serviceKm
@@ -188,6 +202,28 @@ object CarLink {
         n.odoKm?.let { if (it != odoKm) { odoKm = it; Prefs.carOdometer = it } }
         radar = n.radar?.toIntArray()
         for (l in listeners) l()
+    }
+
+    /**
+     * The box says how the steering wheel stands when that changes. Who starts the car and reverses at once has not turned it yet, and the lines over the reversing camera want to know: so it is asked,
+     * a few times at most, since not every box may know this question.
+     */
+    private val askSteer = Runnable {
+        if (steer != null || steerAsks <= 0 || !hears) return@Runnable
+        steerAsks--
+        steerAsked++
+        CarAir.ask(CarWire.RAW_STEER)
+        wantSteer(steerAsks)
+    }
+    private var steerAsks = 0
+    private var steerAsked = 0
+
+    private fun wantSteer(times: Int = STEER_ASKS) {
+        main.removeCallbacks(askSteer)
+        val c = app ?: return
+        if (steer != null || !hears || !CarAir.here(c)) return
+        steerAsks = times
+        main.postDelayed(askSteer, STEER_ASK_MS)
     }
 
     // --- the binder ---
@@ -212,6 +248,7 @@ object CarLink {
         override fun frame(f: ByteArray) {
             val said = CarWire.frame(f)
             val at = SystemClock.elapsedRealtime()
+            if (live && watch.frame(at)) main.post(turnOn)
             hear {
                 frames.note(if (f.size > 1 && f[0] == 0x6E.toByte()) f[1].toInt() and 0xFF else STRANGE, f, at)
                 if (said != null) framed(said, at)
@@ -225,6 +262,7 @@ object CarLink {
             connected = false
             main.removeCallbacks(openLog)
             main.removeCallbacks(turnOn)
+            main.removeCallbacks(check)
             stream?.let { it.close(); ended("the CAN app went away") }
             hear(CarState::gone)
             quick()
@@ -243,6 +281,7 @@ object CarLink {
         live = false
         streams++
         streamAt = SystemClock.elapsedRealtime()
+        due(OPEN_MS)
         var s: Closeable? = null
         s = LocalAdb.stream(COMMAND, onLine = { line(it) }, onEnd = { why -> main.post { if (stream === s) ended(why) } })
         stream = s
@@ -251,6 +290,7 @@ object CarLink {
     /** The log ended, or its app did: again after a while, the longer the more often it happened. An adbd that will not have us is left alone until the CAN app comes anew. */
     private fun ended(why: String) {
         stream = null
+        main.removeCallbacks(check)
         val reason = if (noProcess) NO_PROCESS else why
         if (reason != lastEnd) Log.i(TAG, "the CAN app's log ended: $reason")
         lastEnd = reason
@@ -258,10 +298,33 @@ object CarLink {
         if (connected && why != LocalAdb.REFUSED && why != LocalAdb.WANTS_KEY) main.postDelayed(openLog, CarWire.pause(ends))
     }
 
+    private fun due(ms: Long) {
+        watch.asked(SystemClock.elapsedRealtime())
+        main.removeCallbacks(check)
+        main.postDelayed(check, ms)
+    }
+
+    /** What was asked for has to be here by now. If it is not, this reader will not hand out anything any more ([LogWatch]): another one, at once the first time. */
+    private val check = Runnable {
+        val s = stream ?: return@Runnable
+        if (!watch.due) return@Runnable
+        s.close()
+        stream = null
+        live = false
+        main.removeCallbacks(turnOn)
+        silences++
+        lastEnd = SILENT
+        Log.i(TAG, "$SILENT: opened anew")
+        quick()
+        if (connected) main.postDelayed(openLog, CarWire.pause(silentInARow++))
+    }
+
     /** The log's thread. */
     private fun line(s: String) {
         lines++
         val m = CarWire.logLine(s)
+        watch.line(SystemClock.elapsedRealtime(), m != null)
+        if (live) silentInARow = 0
         when {
             m != null -> if (live) rawMessage(m)
             s.startsWith(PID) -> main.postDelayed(turnOn, SWITCH_AFTER_MS)
@@ -277,12 +340,18 @@ object CarLink {
     private val DIGITS = Regex("[0-9]+")
     private const val SAID_MOST = 40
 
-    /** The debug switch of the CAN app, which has it write the box's messages into its log. It holds until that app's process ends, and leaves nothing in the firmware's settings. */
+    /**
+     * The debug switch of the CAN app, which has it write the box's messages into its log. It holds until that app's process ends, and leaves nothing in the firmware's settings. Sent again it changes
+     * nothing, but is answered again.
+     */
     private val turnOn = Runnable {
+        if (stream == null) return@Runnable
+        val first = !live
         live = true
+        due(LogWatch.ANSWER_MS)
         switchSent = try {
             app?.sendBroadcast(Intent(ACTION_SWITCH).setPackage(PKG).putExtra("ext_appkey", "canapp").putExtra("ext_cmd", "business_debug").putExtra("ext_cmd_data", "1"))
-            CarClimate.begin()
+            if (first) { CarClimate.begin(); wantSteer() }
             "sent"
         } catch (t: Throwable) {
             t.toString()
@@ -320,7 +389,7 @@ object CarLink {
         o.put("started", app != null)
         val s = stream
         o.put("binder", JSONObject().put("connected", connected).put("times", connects).put("asked", JSONObject(kinds)))
-        o.put("log", JSONObject().put("running", s != null).put("forS", if (s == null) JSONObject.NULL else (at - streamAt) / 1000).put("times", streams).put("lines", lines)
+        o.put("log", JSONObject().put("running", s != null).put("forS", if (s == null) JSONObject.NULL else (at - streamAt) / 1000).put("times", streams).put("silences", silences).put("lines", lines)
             .put("switch", switchSent ?: "not sent").put("switchHeard", switchHeard).put("lastEnd", lastEnd ?: JSONObject.NULL)
             .put("said", synchronized(said) { JSONObject(said as Map<*, *>) }))
         synchronized(state) {
@@ -333,7 +402,7 @@ object CarLink {
             t.put("everOpenByFrame", state.everFramed).put("everOpenByRaw", state.everRaw) // (which doors were ever seen open: is left left?)
             t.put("tyres", n.tyres?.let { l -> JSONArray(l.map { w -> JSONObject().put("bar", num(w.bar)).put("c", w.celsius ?: JSONObject.NULL).put("warn", w.warn) }) } ?: JSONObject.NULL)
             t.put("tyresAgoS", if (tyresAt == 0L) JSONObject.NULL else (at - tyresAt) / 1000)
-            t.put("steer", num(n.steer)).put("farLeft", num(state.farLeft)).put("farRight", num(state.farRight)).put("volts", num(n.volts)).put("fuel", n.fuel ?: JSONObject.NULL).put("serviceKm", n.serviceKm ?: JSONObject.NULL)
+            t.put("steer", num(n.steer)).put("steerAsked", steerAsked).put("farLeft", num(state.farLeft)).put("farRight", num(state.farRight)).put("volts", num(n.volts)).put("fuel", n.fuel ?: JSONObject.NULL).put("serviceKm", n.serviceKm ?: JSONObject.NULL)
                 .put("odometer", n.odoKm != null).put("esc", n.esc ?: JSONObject.NULL)
             t.put("radar", n.radar?.let { JSONArray(it) } ?: JSONObject.NULL)
             t.put("sleeps", state.sleeps).put("lastSleepS", state.lastSleepMs / 1000)

@@ -20,12 +20,15 @@ import java.util.concurrent.Executors
  * doors' once it has heard them (a car that does not tell AMRI keeps the firmware's window; the CAN app puts that switch back at each of its starts, which is heard here), the climate's when
  * [com.abdllh.aura.system.CarClimate] is going to ask the box for it, since the box says nothing of it unasked. AMRI puts both back when it is not the home screen any more ([release]).
  *
- * The firmware's reversing screen has its lines switched the same way: theirs off where AMRI draws its own ([ReverseScreen]), and back whenever AMRI may not be there in time to do so.
+ * The firmware's reversing screen has its lines switched the same way: theirs off where AMRI draws its own ([ReverseScreen]), and back whenever AMRI may not be there in time to do so. With them goes
+ * what lies beside them, a panel for the parking sensors and a button with views of other cars' cameras, unless this car has ever told of a parking sensor.
  */
 internal object CarPopup {
     private const val TAG = "AuraCarPopup"
     /** AMRI has heard the doors of this car, ever. */
     private const val HEARD = "carDoorsHeard"
+    /** And its parking sensors. */
+    private const val SENSORS = "carRadarHeard"
     private const val WAIT_MS = 1500L
     private const val MOST = 12
     /** So long after a switch moved it is not sure which of its two states the firmware has read. */
@@ -45,9 +48,12 @@ internal object CarPopup {
     private val air = Window("car_config_air_switch", 0, 1, "airPopupHidden")
     /** The lines over the reversing camera: those that bend, and the fixed ones. */
     private val lines = listOf(Window("factory_backcar_track_switch", 0, 1, "backTrackHidden"), Window("factory_backcar_assist_line_switch", 0, 1, "backLinesHidden"))
+    /** What else lies over it, drawn by the CAN app (which puts this switch back at each of its starts, as the doors'). */
+    private val beside = Window("can_hide_backcar_radar_view_4out", 1, 0, "backPanelHidden")
     val last: String get() = doors.last
     val lastAir: String get() = air.last
     val lastLines: String get() = lines.joinToString { it.last }
+    val lastBeside: String get() = beside.last
 
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "car-popup").apply { isDaemon = true } }
@@ -63,6 +69,7 @@ internal object CarPopup {
                 Prefs.raw.edit().putBoolean(HEARD, true).apply()
                 later()
             }
+            if (CarLink.radar?.any { it > 0 } == true && !Prefs.raw.getBoolean(SENSORS, false)) Prefs.raw.edit().putBoolean(SENSORS, true).apply()
         }
         try {
             c.contentResolver.registerContentObserver(Settings.System.getUriFor(doors.key), false, object : ContentObserver(main) {
@@ -89,15 +96,21 @@ internal object CarPopup {
 
     /** The firmware's lines over the reversing camera off from the next time it shows, AMRI has its own. Main thread, and not while it shows: the firmware looks at these only as its screen comes up. */
     fun linesAway(ctx: Context) {
-        for (w in lines) away(ctx.applicationContext, w)
+        val c = ctx.applicationContext
+        for (w in lines) away(c, w)
+        if (!Prefs.raw.getBoolean(SENSORS, false)) away(c, beside) else back(c, beside)
     }
 
     /** And on again: AMRI may be gone when the camera shows next (the unit sleeps and may start cold), or does not hear the steering wheel any more. */
     fun linesBack(ctx: Context) {
-        for (w in lines) if (!w.writing) {
-            w.times = 0
-            giveBack(ctx.applicationContext, w)
-        }
+        for (w in lines) back(ctx.applicationContext, w)
+        back(ctx.applicationContext, beside)
+    }
+
+    private fun back(c: Context, w: Window) {
+        if (w.writing) return
+        w.times = 0
+        giveBack(c, w)
     }
 
     /** Has the firmware's screen, coming up now, no lines of its own? */

@@ -14,9 +14,9 @@ import kotlin.math.min
 import kotlin.math.pow
 
 /**
- * The way the car takes back, over the reversing camera's picture ([ReversePath] has the sums): a light strip on the ground as wide as the car, its two edges, one line right across where it gets close
- * and two short marks farther out. It bends with the steering wheel. As if painted on the ground: everything gets thinner with the distance, and fades before it ends. The strip is strongest at its
- * edges and nearly clear in the middle, since that is where he looks. Built again only while something moves, and without a new object.
+ * The way the car takes back, over the reversing camera's picture ([ReversePath] has the sums): its two edges, as far apart as the car needs, one line right across where it gets close and two short
+ * marks farther out. It bends with the steering wheel. As if painted on the ground: it begins where the bumper lets the ground be seen, everything gets thinner with the distance, and fades before it
+ * ends. The edges give some of their light to the ground between them; its middle stays clear, since that is where he looks. Built again only while something moves, and without a new object.
  *
  * Triangles with a colour at each corner, not paths: so the colours go along the way however it bends, and an edge can run out softly.
  */
@@ -91,20 +91,22 @@ internal class ReverseView(ctx: Context, eye: ReversePath.Eye) : View(ctx) {
         shade.clear()
         lines.clear()
         for (side in SIDES) rail(side, end, bend)
-        if (end > CLOSE) across(-INNER, INNER, CLOSE, COLS, bend)
-        for (m in MARKS) if (end > m) for (side in SIDES) across(side * INNER, side * (INNER - MARK), m, 3, bend)
+        if (end > CLOSE) across(-INNER, INNER, CLOSE, LINE, COLS, bend)
+        for (m in MARKS) if (end > m) for (side in SIDES) across(side * INNER, side * (INNER - MARK), m, MARK_LINE, 3, bend)
     }
 
-    /** The ground the car goes over, [from] so far [to] so far. */
+    /** The ground the car goes over, [from] so far [to] so far, in the edges' light. */
     private fun carpet(from: Float, to: Float, bend: Float, rows: Int) {
         val near = from < CLOSE
         for (r in 0..rows) {
             val along = from + (to - from) * r / rows
-            val ink = if (near) STRIP_RED else faded(STRIP, 1f - (along - CLOSE) / (LENGTH - CLOSE))
+            val ink = edgeInk(along)
             for (k in 0..COLS) {
-                val off = 2f * k / COLS - 1f
-                way.at(ReversePath.SIDE * off, along, bend)
-                val i = ground.point(way.u, way.v, faded(ink, MIDDLE + (1f - MIDDLE) * off * off))
+                val t = abs(2f * k / COLS - 1f)
+                val off = t * (2f - t) // (closer together at the edges, where the light falls off)
+                way.at(if (2 * k < COLS) -ReversePath.SIDE * off else ReversePath.SIDE * off, along, bend)
+                val light = off * off * off * off * off
+                val i = ground.point(way.u, way.v, faded(ink, if (near) NEAR_MIDDLE + (NEAR_LIGHT - NEAR_MIDDLE) * light else MIDDLE + (LIGHT - MIDDLE) * light))
                 if (r > 0 && k > 0) ground.quad(i - COLS - 2, i - COLS - 1, i - 1, i)
             }
         }
@@ -123,15 +125,15 @@ internal class ReverseView(ctx: Context, eye: ReversePath.Eye) : View(ctx) {
         }
     }
 
-    /** A line across the way. */
-    private fun across(from: Float, to: Float, along: Float, cols: Int, bend: Float) {
+    /** A line across the way, [wide] on the ground. */
+    private fun across(from: Float, to: Float, along: Float, wide: Float, cols: Int, bend: Float) {
         val ink = edgeInk(along)
         for (k in 0..cols) {
             val a = from + (to - from) * k / cols
-            way.at(a, along - LINE / 2, bend)
+            way.at(a, along - wide / 2, bend)
             val u = way.u
             val v = way.v
-            way.at(a, along + LINE / 2, bend)
+            way.at(a, along + wide / 2, bend)
             row(u, v, way.u, way.v, ink, k == 0)
         }
     }
@@ -161,9 +163,10 @@ internal class ReverseView(ctx: Context, eye: ReversePath.Eye) : View(ctx) {
 
     /** The colour of a line so far along the way. */
     private fun edgeInk(along: Float): Int = when {
+        along < START + SOFT -> faded(RED, (along - START) / SOFT)
         along <= CLOSE + LINE / 2 -> RED
         along < CLOSE + BLEND -> mix(RED, AMBER, (along - CLOSE) / BLEND)
-        along <= MARKS[0] + LINE / 2 -> AMBER
+        along <= MARKS[0] + MARK_LINE / 2 -> AMBER
         along < MARKS[0] + 2 * BLEND -> mix(AMBER, WHITE, (along - MARKS[0]) / (2 * BLEND))
         along <= FADES -> WHITE
         else -> faded(WHITE, 1f - (along - FADES) / (LENGTH - FADES))
@@ -205,23 +208,26 @@ internal class ReverseView(ctx: Context, eye: ReversePath.Eye) : View(ctx) {
     }
 
     companion object {
-        // on the ground, in metres
-        private const val START = .05f
+        // on the ground, in metres from the bumper
+        /** The first of it that the bumper does not hide, and how soon the lines are all there. */
+        private const val START = .16f
+        private const val SOFT = .07f
         private const val LENGTH = 3.6f
         private const val FADES = 2.2f
         /** From here on it is close: the line right across. */
-        private const val CLOSE = .45f
-        private val MARKS = floatArrayOf(1.1f, 2.1f)
-        private const val MARK = .32f
-        private const val EDGE = .06f
-        private const val LINE = .04f
+        private const val CLOSE = .5f
+        private val MARKS = floatArrayOf(1f, 2f)
+        private const val MARK = .3f
+        private const val EDGE = .032f
+        private const val LINE = .03f
+        private const val MARK_LINE = .045f
         private const val INNER = ReversePath.SIDE - EDGE / 2
         /** Red goes over into amber on so much of the way. */
         private const val BLEND = .14f
 
         private val SIDES = floatArrayOf(-1f, 1f)
         private const val ROWS = 30
-        private const val NEAR_ROWS = 5
+        private const val NEAR_ROWS = 6
         private const val COLS = 14
         /** Cross-sections of all lines together: two edges, the line across, four marks. */
         private const val SHAPES = 2 * (ROWS + 1) + COLS + 1 + 4 * 4
@@ -229,10 +235,11 @@ internal class ReverseView(ctx: Context, eye: ReversePath.Eye) : View(ctx) {
         private const val RED = 0xFFFF453A.toInt()
         private const val AMBER = 0xFFFFC44D.toInt()
         private const val WHITE = 0xFFFFFFFF.toInt()
-        private const val STRIP = 0x662E63F9
-        private const val STRIP_RED = 0x4DFF453A
-        /** What is left of them in the middle. */
-        private const val MIDDLE = .22f
+        /** What of an edge's colour lies on the ground right beside it, and what in the middle: before the line across, and after it. */
+        private const val LIGHT = .34f
+        private const val MIDDLE = .03f
+        private const val NEAR_LIGHT = .46f
+        private const val NEAR_MIDDLE = .13f
         private const val SHADE = 0x66000000
         private const val SHADE_PX = 5f
 

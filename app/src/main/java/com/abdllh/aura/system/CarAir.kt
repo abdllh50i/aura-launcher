@@ -83,13 +83,13 @@ object CarAir {
         }
     }
 
-    /** Asks the box what the air conditioning stands at: a question, which changes nothing in the car. The answer comes as all its messages do, through [CarLink]. */
-    internal fun ask() {
+    /** Asks the box what the air conditioning stands at, or for another [kind] of its messages: a question, which changes nothing in the car. The answer comes as all its messages do, through [CarLink]. */
+    internal fun ask(kind: Int = CarWire.RAW_AIR) {
         if (!asking.compareAndSet(false, true)) return
         worker.execute {
             try {
-                if (played) { PlayedAir.answer(); return@execute }
-                val q = CarWire.question(CarWire.RAW_AIR)
+                if (played) { if (kind == CarWire.RAW_AIR) PlayedAir.answer() else Log.i(TAG, CarWire.hex(CarWire.question(kind))); return@execute }
+                val q = CarWire.question(kind)
                 if (byShell || itself { write(it, q) } != null) LocalAdb.run(echo(q), 4000)
             } finally {
                 asking.set(false)

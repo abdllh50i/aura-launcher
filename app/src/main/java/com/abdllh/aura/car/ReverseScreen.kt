@@ -141,7 +141,9 @@ internal object ReverseScreen {
         private var said: String? = null
 
         init {
-            if (BuildConfig.DEBUG) File(c.filesDir, PLAYED).takeIf { it.exists() }?.let { root.background = BitmapDrawable(c.resources, BitmapFactory.decodeFile(it.path)) }
+            if (BuildConfig.DEBUG) File(c.filesDir, PLAYED).takeIf { it.exists() }?.let { f ->
+                root.addView(View(c).apply { background = BitmapDrawable(c.resources, BitmapFactory.decodeFile(f.path)) }, FrameLayout.LayoutParams(1024, 600))
+            }
             root.addView(lines, FrameLayout.LayoutParams(1024, 600))
             card.addView(SurfaceCard(c, Surface.PILL).apply { solid = true }, Surface.PILL.at(ROOM, ROOM, W, H))
             card.addView(words, ROLE.box(ROOM + PAD, ROOM + (H - ROLE.line) / 2, W - 2 * PAD))
