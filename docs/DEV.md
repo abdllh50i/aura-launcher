@@ -2262,25 +2262,37 @@ file). The frames of the intro go into the GPU first and the rest one by one aft
 feel is set in degrees, so another frame step needs no retuning. Settings → About shows how the car is drawn, how it came
 on screen at this start and how fast it turned last time. The model itself is not in the repo.
 
-### The voice assistant "عمري" (`voice/`, `tools/ear`; rebuilt in 2.0.0-beta.23)
+### The voice assistant (`voice/`, `tools/ear`; rebuilt in 2.0.0-beta.23, two names to choose from since beta.24)
 The owner's words: make it much better, it must wake only when it hears its name, and let it work the air conditioning. What stood here until beta.22 (a template matcher on six recordings of his own, requests
 taught one by one, `WakeWord`, `WakeNegatives`, `OfflineCommands`, `EnrollDialog`) is in git's history; on the PC's test it took 67.6 % of the calls and woke 44.9 times an hour on dense streams of near words.
 
-**The ear** (`assets/voice/amri.ear`, 1 MB; `Ear.kt`, `tools/ear/ear.c`). One small network over the microphone's sound as it comes, an answer every 80 ms. Its first part is Google's pre-trained
-`speech_embedding` (Apache 2.0, by way of openWakeWord's ONNX files): 32 mel bands every 10 ms in, 96 numbers every 80 ms out. Two heads of our own stand on it: the **name** (9 steps of context, two outputs: said
-/ʿamri/, the family's name, or /ʿumri/, "my life"; the test in Settings learns which of the two he says) and the **requests** (33 steps, 28 outputs: none, twenty-six short requests in the order of
-`EarRules.LOCAL`, and "somebody is speaking"). Nothing has to be recorded by the owner, and nothing said is kept or sent: the recogniser gets sound only after the name. The engine is 400 lines of C without a library
-(NEON on the unit, SSE here), 70 million multiply-adds a second, half a percent of a PC's core; `tools/ear/build.sh <ndk>` builds `libaura-ear.so` for both ABIs and `ear_main`, the same code over a raw file, to time it.
+**The ear** (`assets/voice/amri.ear`, 5.1 MB; `Ear.kt`, `tools/ear/ear.c`). One small network over the microphone's sound as it comes, an answer every 80 ms. Its first part is Google's pre-trained
+`speech_embedding` (Apache 2.0, by way of openWakeWord's ONNX files), taught on by us: 32 mel bands every 10 ms in, 96 numbers every 80 ms out. Heads of our own stand on it: eight for each **name** (12 steps
+of context, one output; what the app gets is their mean, added up in the engine) and one for the **requests** (33 steps, 28 outputs: none, twenty-six short requests in the order of `EarRules.LOCAL`, and "somebody is
+speaking"). Nothing has to be recorded by the owner, and nothing said is kept or sent: the recogniser gets sound only after the name. The engine is 400 lines of C without a library (NEON on the unit, SSE here),
+97 million multiply-adds a second (27 of them the heads'); `tools/ear/build.sh <ndk>` builds `libaura-ear.so` for both ABIs and `ear_main`, the same code over a raw file, to time it. The file says for each head where its
+numbers go (`EAR2`): heads with the same place are added.
 
-**The rules** (`EarRules.kt`, no Android in it, `EarRulesTest`). The name counts when its logit passes the limit of the sensitivity in Settings (`Amri.LIMITS`: strict 3.0, normal 1.9, relaxed 1.1), once in 1.5 s.
-A request counts from .8, and not while he still speaks. `WakeGuard`: every wake he did not mean (nothing asked, tapped away, "خلاص") raises the limit by .8, at most 2.4, fading over ten minutes each; one that was
+**Its name** (`CallName.kt`, Settings → المساعد الصوتي → اسمه, pref `amriCall`). Until beta.23 it was called "عمري", which is also "my life", an everyday word here, and short. Twenty-seven names were measured in one
+quick test (the same voices, the same sound, one small head each, a limit that allowed every name six mistakes in 12 hours): "غرندايزر" was heard 91 times in 100, "سندباد" 87, "عمري" 64; the sharp short ones one would think of
+first did worse ("جارفس" 62, "ماكس" 46): length counts for more than sharpness. The owner took both, to try them in the car; **the one he does not keep goes**, with its head, its limits and the row in Settings. Both heads always run, only the
+chosen name counts, and the other one is a word like any other. `CallName.written` says what recognisers write for the name, each in its own way; `uncalled` takes it off a request, before or after it, and leaves it where it is what was
+asked for ("شغل أغنية سندباد"). The system's own name stays AMRI, عمري.
+
+**The rules** (`EarRules.kt`, no Android in it, `EarRulesTest`). The name counts when its logit passes the limit of the sensitivity in Settings (`CallName.limits`, each name its own), once in 1.5 s.
+A request counts from .8, and not while he still speaks. Whether he speaks on after the name is asked in each of the next five steps, and less is enough each time (`EarRules.ON`): a short word straight after it
+("غرندايزر وقف") was taken for silence when the first steps were left out. `WakeGuard`: every wake he did not mean (nothing asked, tapped away, "خلاص") raises the limit by .8, at most 2.4, fading over ten minutes each; one that was
 meant takes it back. `WakeDiary` keeps the last sixty wakes as numbers for the Screen check: no sound, no words.
+**A second opinion:** the recogniser gets the name's own sound too. Where the ear was not sure (`EarRules.SURELY`: four real calls in a hundred, and two in three of the false ones) and there is nothing like a name in what it
+writes (`CallName.near`: the letters recognisers mix up count as one, one may be wrong), only a short plain request counts; no call, trip or song begins on it, talk that goes on past five words is left alone after half a second, its words
+do not show on the card, and the card goes without a word (`Command.strange`, `Amri.leave`).
 
 **The flow** (`Amri.kt`, `Hearing.kt`, `SpeechPipe.kt`). One recording (`Hearing`) feeds the ear for as long as the service runs. After the name:
-1. "عمري برّد" in one breath: no chime, the ear answers a short request by itself .9 s after the name, with the internet or without.
+1. "سندباد برّد" in one breath: no chime, the ear answers a short request by itself .9 s after the name, with the internet or without.
 2. Anything longer: Google's recogniser is given the same sound, from the name on, through a pipe (`SpeechPipe`, `EXTRA_AUDIO_SOURCE`), so nothing said is lost while it starts. Whether a version of the recogniser
    reads it is tried once and remembered (`amriPipe`); one that does not gets the microphone after a chime, as before. What it writes stands on the card as he speaks, without the name; a whole request that has stood
-   still for a moment is done without waiting for its last word. No answer 2.5 s after he has finished: the same sound once more, then what it wrote so far counts.
+   still for a moment is done without waiting for its last word. No answer 2.5 s after he has finished: the same sound once more, then what it wrote so far counts. Where he spoke and it can write nothing at all, once more from after the name on (`SpeechPipe.named`): to a
+   recogniser "غرندايزر" is no word, and a single short one behind it may be lost with it.
 3. The name alone: a chime, five seconds, and if nothing is said the card goes without a word and the wake counts as not meant.
 Without the internet only the ear's requests work, and anything else is told so at once. In a call, in reverse and while the unit records for the lyrics' timing the ear is off.
 
@@ -2288,23 +2300,39 @@ Without the internet only the ear's requests work, and anything else is told so 
 name from the phone book, prayer times, "كمان" / "بعد" (once more what was), two to four requests in one sentence ("نزّل الحرارة وشغّل أغنية"). The car takes presses of its buttons and never says what it stands at: a
 temperature by its number is refused in words, "on" is a press of the fan's plus. What the car does not take yet (windows, wipers, lamps) is said as it is. `forLog` keeps names and places out of a release build's log.
 
-**How it was taught** (outside the repo, `voice-test/ear`; PyTorch on the PC). Some 17,000 clips of 32 Arabic neural voices (edge-tts): the name in a hundred ways, near words (عمرو، عملي، عمّي، عصري ...), the requests and whole sentences that are none,
-sentences with two requests. In training each comes through a cabin's echo and the unit's microphone, over road, idling, fans, doors, music and other people's talk, at any loudness; eight hours of films' sound are
-"not the name". Seven voices were never trained on, and four films. Counted on those: wakes where nobody called, and calls heard:
+**How it was taught** (outside the repo, `voice-test/two`; PyTorch on the PC). Some 64,000 clips of computer voices (edge-tts): each name in its spellings by 32 Arabic and six multilingual voices, and by 112 voices of some 25 other
+languages in their own letters, so that its tune is nobody's ("غرندايزر" also as people here say and write it, "غرانديزر"); the name with a request in one breath; some 240 near words and phrases (سند، بغداد، امتداد، من دبي ... قرين، جرايد، غريب دايما ...); the requests, whole
+sentences that are none, ordinary talk, 25 other names. In training each comes through a cabin's echo and the unit's microphone, over road, idling, fans, doors, music and other people's talk, at any loudness, its speed and tune bent
+a little. Each name is also taught that its pieces ("باد", "دايزر") and the other name are not it. First the ear and one head each learn together, then the ear is rounded to the file's 16 bits and everything after that is
+taught on it as it is there (rounding it afterwards moved a head's numbers by up to .7).
 
-| setting (limit) | dense near words and talk, 4.2 h | songs, 1.1 h | films, 6.3 h | calls heard, ten conditions |
-|---|---|---|---|---|
-| strict (3.0) | 3.4 an hour | 0 | 0 | 89.3 % |
-| normal (1.9) | 7.5 an hour | 1 | 1 | 94.9 % (quiet 99, motorway at 10 dB 97, at 5 dB 93, at 0 dB 80, music at 5 dB 92) |
-| relaxed (1.1) | 12.0 an hour | 3 | 5 | 97.3 % |
+**What made it wake so rarely** was the last step, and it took a measurement to see it: on the 37 hours of films the heads had been taught with, they never woke once, and on films they had not met every other hour. So it was not the size of the net but how
+much talk it had heard. What the ear makes of some 150 hours of films, series, songs and talk is kept as its 96 numbers (each two to four times, quieter and at another speed), a head then learns on all of it in a minute, and every 500 steps everything is searched for
+what comes nearest to the name. Several heads taught like that from different beginnings agree on the name and not on their mistakes: three of them make half the mistakes of one.
+More foreign films helped with talk nearby and hardly with the dubbed Arabic films it is examined on, so eight more hours of those went in, and twenty-four of everyday sentences that nobody ever said: made by chance from how
+Arabic words follow one another, with the words people use here thrown in, read by the computer voices, a sixth of them in Egyptian, which most dubs speak and whose g is the one "غرندايزر" begins with. Eight heads a name came out of two such lessons.
+Reading the number over two to six steps instead of one brought nothing, nor did a limit that goes with the noise.
+Seven voices, eleven hours of films and series and twenty songs were kept out of all that. Counted on those, at the three settings (calls: ten kinds of sound, from a quiet car to a motorway as loud as the voice):
 
-The streams are made of the words that come closest, far denser than a drive: they compare versions, they are not what the car will see. Requests at .8, right / wrong: quiet 98 / .7 %, motorway at 10 dB 92 / 1.5, at 5 dB 72 / 2.5,
-music at 10 dB 86 / 1.2; what is not sure goes to the recogniser. A harder limit in the middle of talk was tried and left out: it took calls away and no false wake. **Not known until it runs on the unit:** his own voice, the real cabin, the
-engine's time on the A53, and whether the Google app there reads the sound it is given.
+| | limit | calls heard of 100 | 6.3 h of Arabic films, loud and again quiet | 5 h of other series | 1.1 h of songs | near words, an hour |
+| --- | --- | --- | --- | --- | --- | --- |
+| سندباد, strict | 2.4 | 88 | 0 | 2 | 0 | .5 |
+| سندباد, **normal** | 1.5 | 92 | 1 | 3 | 0 | .5 |
+| سندباد, relaxed | .5 | 94 | 12 | 4 | 0 | .7 |
+| غرندايزر, strict | 3.0 | 88 | 0 | 0 | 0 | 0 |
+| غرندايزر, **normal** | 1.5 | 92 | 6 | 2 | 0 | 0 |
+| غرندايزر, relaxed | .2 | 95 | 23 | 5 | 0 | 1.2 |
+| عمري (beta.23), normal | 1.9 | 95 | 1 in the loud ones | - | 1 | 7.5 |
+
+At the normal setting, سندباد / غرندايزر: quiet 100 / 100, town at 15 dB 99 / 98, motorway at 10 dB 98 / 96, at 5 dB 89 / 88, at 0 dB 61 / 57, music at 10 dB 96 / 97, at 5 dB 90 / 92. Talk that begins with a near word (سندان، امتداد، من دبي، جراند مول، رايزر ...:
+320 recordings, eight voices, four loudnesses of road) stayed under that setting's limit; with the sound moved against the ear's 80 ms steps the closest of them (رايزر) passed it at one place in eight.
+The streams are made of the words that come closest to a name, far denser than a drive: they compare versions, they are not what the car will see. Requests at .8, right / wrong: quiet 99 / .5 %, motorway at 10 dB 91 / 1.7, at 5 dB 65 / 2.6, music at 10 dB 89 / .8;
+what is not sure goes to the recogniser. **Not known until it runs on the unit:** his own voice, the real cabin, the
+engine's time on the A53, and whether the Google app there reads the sound it is given. The cartoons' own songs have these names in them and may wake it.
 
 **The unit's own code, here:** the x86 image of Android TV 36 (`system-images;android-36;android-tv;x86`) translates armeabi-v7a, which the phone images no longer do. `ear_main` of that ABI gives there what the PC's gives (five minutes of sound, largest difference 4.5e-5), and the release file itself installs and runs, the ear included.
 
-**Debug hooks:** `am broadcast -a com.abdllh.aura.debug.AMRI` with `--es say "..."` (as if heard), `--es hear x.wav` (16 kHz, from the app's files, in the microphone's place: the whole way), `--es hear off`, `--ez wake true`, `--es card listen|hear|look|answer|air|what|go|yesno|error|long`,
+**Debug hooks:** `am broadcast -a com.abdllh.aura.debug.AMRI` with `--es say "..."` (as if heard), `--es hear x.wav` (16 kHz, from the app's files, in the microphone's place: the whole way), `--es hear off`, `--es call sindibad|grendizer` (its name from now on), `--ez wake true`, `--es card listen|hear|look|answer|air|what|go|yesno|error|long`,
 `--ez miclevel true`, `--es rec name --ei ms 10000`. Log tag `AuraAmri`.
 * **The K2501 firmware has no recogniser and no TTS engine**: the owner installs "Google" from Play (and Speech Services by Google for spoken answers); until then only the ear's own requests work.
 * The emulator with the PC's sound: the AVD needs `hw.audioInput = yes` and `-allow-host-audio`; `scripts/emu-audio.ps1` sets both. `scripts/emu-mic.bat` opens a small window to choose the PC microphone the emulator
@@ -2488,7 +2516,7 @@ The owner: "too many, confusing, the Workshop especially, remove what is not nee
 | الشاشة | brightness, theme, language (a control now: no sub-page), 24-hour clock |
 | الخرائط | offline map (`PackPage`), home, work (rows that open the map's pick: no sub-page), the "Saher here" button; a row to delete the cameras marked, only while there are some |
 | الموسيقى | word by word, the Bluetooth sound's delay (there is no global lyrics switch, only the per-song one in More) |
-| عمري | on, teach your voice, try it, sensitivity |
+| المساعد الصوتي (عمري until beta.23) | on, its name (two to choose from), try it, sensitivity, what can be said |
 | الجوال | the Amri app (`LinkPage`), Naghm's state, messages, message text, ring |
 | السيارة والنظام | update (`UpdatePage`), Wi-Fi with the car, full off, the way back (`WaybackPage`: previous version, stock launcher), Screen check, the live link (`LivePage`, and behind it `PcPage`: his PC's address, its key, and whether it answers, asked by itself at each visit and after each change; until those are set the row is his PC's own), about (version and model; it opens `LicencesPage`, with the map's credit whole) |
 

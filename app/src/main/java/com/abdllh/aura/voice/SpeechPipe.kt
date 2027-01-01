@@ -21,6 +21,10 @@ internal class SpeechPipe {
     /** All it was given, for [again]. */
     private val all = ArrayList<ByteArray>()
     private var ended = false
+    /** He has finished: nothing more is coming. */
+    val over: Boolean get() = ended
+    /** So many bytes of it are the name; 0: there is none in it. */
+    @Volatile var named = 0
     @Volatile private var given = 0L
     @Volatile private var written = 0L
     @Volatile private var closed = false
@@ -59,9 +63,13 @@ internal class SpeechPipe {
         queue.add(b)
     }
 
-    /** The same sound from its beginning in a new one, for a recogniser that was not ready for this one, or has not answered. */
-    fun again(): SpeechPipe = SpeechPipe().also { n ->
-        synchronized(all) { for (b in all) n.put(b) }
+    /** The same sound in a new one, for a recogniser that was not ready for this one, or has not answered; [unnamed]: from after the name. */
+    fun again(unnamed: Boolean = false): SpeechPipe = SpeechPipe().also { n ->
+        var skip = if (unnamed) named else 0
+        if (!unnamed) n.named = named
+        synchronized(all) {
+            for (b in all) if (skip >= b.size) skip -= b.size else { n.put(if (skip == 0) b else b.copyOfRange(skip, b.size)); skip = 0 }
+        }
         if (ended) n.end()
     }
 

@@ -19,8 +19,8 @@ import com.abdllh.aura.ui.lp
 import com.abdllh.aura.voice.Amri
 
 /**
- * At the end of the voice page's row: does it hear its name from where he sits? A tap, and for half a minute each "عمري" lights one of five dots instead of waking the assistant. What is missing of the five says
- * which sensitivity suits him, on the row below.
+ * At the end of the voice page's row: does it hear its name from where he sits? A tap, and for half a minute each time he says it one of five dots lights instead of the assistant waking. What is missing of the
+ * five says which of the two names, and which sensitivity, suits him.
  */
 internal class NameTest(ctx: Context) : LinearLayout(ctx) {
     private val word = ctx.label(Type.rowValue, { Palette.ink2 }).apply { setText(R.string.voice_test_start) }
@@ -44,7 +44,7 @@ internal class NameTest(ctx: Context) : LinearLayout(ctx) {
         if (!Amri.tryName { onName() }) { word.setText(R.string.voice_test_off); return }
         running = true
         heard = 0
-        word.setText(R.string.voice_test_now)
+        word.text = context.getString(R.string.voice_test_now, context.getString(Amri.call.label))
         for (i in dots.indices) { dots[i].visibility = VISIBLE; paint(i) }
         main.removeCallbacks(over)
         main.postDelayed(over, FOR_MS)
@@ -68,6 +68,14 @@ internal class NameTest(ctx: Context) : LinearLayout(ctx) {
         running = false
         Amri.tryName(null)
         word.text = if (heard == FIVE) context.getString(R.string.voice_test_good) else context.getString(R.string.voice_test_some, heard, FIVE)
+    }
+
+    /** As if nobody had tried: it has another name now. */
+    fun fresh() {
+        end()
+        heard = 0
+        word.setText(R.string.voice_test_start)
+        for (d in dots) d.visibility = GONE
     }
 
     override fun onDetachedFromWindow() {

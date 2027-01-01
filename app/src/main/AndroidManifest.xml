@@ -15,7 +15,7 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
-    <!-- the voice assistant "عمري": its wake word, and the speech recogniser it asks (runtime permission) -->
+    <!-- the voice assistant: its name, and the speech recogniser it asks (runtime permission) -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- the names of the phone linked by Bluetooth, kept by the firmware's service com.bt.bc03 (its own permission, a normal one): the Phone screen -->
     <uses-permission android:name="com.nwd.bt.PHONEBOOK_READ" />
@@ -263,7 +263,7 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
-        <!-- listens for the wake word "عمري" (the microphone from the background needs a foreground service) -->
+        <!-- listens for the assistant's name (the microphone from the background needs a foreground service) -->
         <service
             android:name=".voice.AmriService"
             android:exported="false"

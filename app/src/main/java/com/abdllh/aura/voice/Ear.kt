@@ -4,7 +4,7 @@ import android.content.Context
 import android.util.Log
 
 /**
- * The ear: a small neural network that hears "عمري", and the short requests after it, in the microphone's sound, on the unit itself (tools/ear: the engine in C, and how the network came about). It gives a
+ * The ear: a small neural network that hears the assistant's two names, and the short requests after them, in the microphone's sound, on the unit itself (tools/ear: the engine in C, and how the network came about). It gives a
  * row of [outs] numbers every 80 ms; what they mean is [EarRules]'s. For one thread at a time.
  */
 internal class Ear private constructor(private var h: Long, @JvmField val outs: Int) {

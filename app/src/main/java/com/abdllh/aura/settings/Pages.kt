@@ -41,6 +41,7 @@ import com.abdllh.aura.update.UpdateManager
 import com.abdllh.aura.util.Fmt
 import com.abdllh.aura.util.Prefs
 import com.abdllh.aura.voice.Amri
+import com.abdllh.aura.voice.CallName
 
 /*
  * The six pages, each its few rows in the panel's one card, and the sub-pages they open. A switch that left holds the safe value in the code of what it switched, and what the old workshop only showed
@@ -206,8 +207,8 @@ class MusicPage(private val act: SettingsPanel) : Page(R.string.st_music, R.draw
     }
 }
 
-// ---------------------------------------------------------------------------------------------- عمري
-class AmriPage(private val act: SettingsPanel) : Page(R.string.amri_name, R.drawable.nav_mic) {
+// ---------------------------------------------------------------------------------------------- المساعد الصوتي
+class AmriPage(private val act: SettingsPanel) : Page(R.string.set_voice, R.drawable.nav_mic) {
     override val scrolls: Boolean get() = false
     override val keep: Boolean get() = false
     private var test: NameTest? = null
@@ -220,10 +221,13 @@ class AmriPage(private val act: SettingsPanel) : Page(R.string.amri_name, R.draw
             equal = true, maxW = act.controlW) { i -> Amri.sensitivity = i }.apply { select(Amri.sensitivity, animate = false) }
         val dots = NameTest(ctx)
         test = dots
+        val names = CallName.values()
+        val name = Segmented(ctx, names.map { ctx.getString(it.label) }, equal = true, maxW = act.controlW) { i -> Amri.call = names[i]; dots.fresh() }.apply { select(Amri.call.ordinal, animate = false) }
         return ctx.rows(
             ctx.switchRow(null, ctx.getString(R.string.st_wake), null, on) { want ->
                 if (!want) { Amri.enabled = false; dots.end() } else act.withMic { Amri.enabled = true; act.rebuild() }
             },
+            ctx.controlRow(ctx.getString(R.string.voice_name), name, act.controlW),
             ctx.settingRow(null, ctx.getString(R.string.voice_test), null, dots) { act.withMic { dots.begin() } },
             ctx.controlRow(ctx.getString(R.string.voice_sens), sens, act.controlW),
             ctx.settingRow(null, ctx.getString(R.string.voice_say), null, ctx.chevron()) { act.open(SayPage()) },
@@ -239,7 +243,7 @@ class SayPage : Page(R.string.voice_say) {
         val names = ctx.resources.getStringArray(R.array.say_kinds)
         val words = ctx.resources.getStringArray(R.array.say_words)
         col.addView(ctx.rows(*Array(names.size) { i -> ctx.settingRow(null, names[i], words[i]) }))
-        col.addView(ctx.hint(ctx.getString(R.string.say_note)), lp(MATCH, WRAP).apply { topMargin = Space.S })
+        col.addView(ctx.hint(ctx.getString(R.string.say_note, ctx.getString(Amri.call.label))), lp(MATCH, WRAP).apply { topMargin = Space.S })
         return col
     }
 }

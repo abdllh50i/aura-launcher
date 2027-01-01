@@ -677,7 +677,7 @@ class GalleryPanel(shell: HomeActivity) : Panel(shell, "gallery") {
         s.room()
         s.textR(Type.pageTitle, "الإعدادات", 1000, 44, { Palette.ink })
         val side = listOf(
-            R.drawable.ic_screen to "الشاشة والصوت", R.drawable.ic_map to "الخرائط", R.drawable.ic_music to "الموسيقى", R.drawable.ic_mic to "عمري",
+            R.drawable.ic_screen to "الشاشة والصوت", R.drawable.ic_map to "الخرائط", R.drawable.ic_music to "الموسيقى", R.drawable.ic_mic to "المساعد الصوتي",
             R.drawable.ic_iphone to "الجوال", R.drawable.ic_car to "السيارة والنظام", R.drawable.ic_info to "عن النظام"
         )
         for ((i, e) in side.withIndex()) s.addView(NavItemDemo(e.first, e.second, i == page), at(704, 92 + 60 * i, 306, 58))

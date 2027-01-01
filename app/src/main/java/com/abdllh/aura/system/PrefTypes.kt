@@ -31,7 +31,7 @@ object PrefTypes {
                 "zlinkOrigStyle",
             "l" to "lastUpdateAttempt lastUpdateCheck mapExtrasFetched offlineMapUpdated ofmTileTemplateAt powerOffAskedAt",
             "f" to "lastLat lastLon",
-            "s" to "amriPipe amriWakes apiBase auraRingInstalled availableTag barsReplacedStatus bootAnimInstalledMd5 bootAnimTries callWindowStockOff coverNote " +
+            "s" to "amriCall amriPipe amriWakes apiBase auraRingInstalled availableTag barsReplacedStatus bootAnimInstalledMd5 bootAnimTries callWindowStockOff coverNote " +
                 "dockPins homeAddress homeGuardNote lang lyricsHeard lyricsServer lyricsServerKey musicKeyNote musicKeyRulesOut musicSource " +
                 "musicSourceOwn navPackage nwdBootId offlineMapState ofmTileTemplate phoneLinkNote placeHome placeRecents placeWork " +
                 "powerOffAskedBoot releaseCache stockMusicApplied theme updateRepo volumeHudStockOff wifiOnStartBoot workAddress ytNote zlinkSession",

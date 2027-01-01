@@ -26,14 +26,14 @@ internal object Hearing {
     private const val TAG = "AuraAmri"
     /** The last 4 s. */
     private const val KEPT = RATE * 4
-    /** What goes to the writer before the name was heard out: the name itself, so the sentence is whole. */
-    private const val BEFORE = RATE * 11 / 10
+    /** What goes to the writer before the name was heard out: the name itself (said slowly it takes more than a second), so the sentence is whole. */
+    private const val BEFORE = RATE * 16 / 10
 
     private val main = Handler(Looper.getMainLooper())
     private val guard = WakeGuard()
     private val rules = EarRules { limit }
     /** How sure the ear must be of the name now: the setting's, and what the last unmeant wakes add. */
-    @Volatile private var limit = Amri.LIMITS[1]
+    @Volatile private var limit = CallName.SINDIBAD.limits[1]
     private var loop: SoundLoop? = null
     private var ear: Ear? = null
     private var tried = false
@@ -91,10 +91,6 @@ internal object Hearing {
         try { l.join(300) } catch (_: InterruptedException) { }
     }
 
-    /** Which way of saying the name it waits for ([EarRules.said]), and which one it heard last. */
-    fun way(w: Int) = synchronized(rules) { rules.said = w }
-    val was: Int get() = synchronized(rules) { rules.was }
-
     /** Waits for the name again. */
     fun forName() { pipe = null; retune(); synchronized(rules) { rules.name() } }
 
@@ -113,20 +109,29 @@ internal object Hearing {
             val n = minOf(written, KEPT.toLong(), (written - nameAt) + BEFORE).toInt().coerceAtLeast(0)
             val old = ShortArray(n)
             for (i in 0 until n) old[i] = ring[((written - n + i) % KEPT).toInt()]
+            // (the name is told a quarter of a second after its end; a little of its end may stay)
+            p.named = (n - (written - nameAt) - RATE / 3).toInt().coerceAtLeast(0) * 2
             p.give(old, n)
         }
         pipe = p
     }
 
-    /** A new one in [p]'s place, with all that one was given. */
-    fun again(p: SpeechPipe): SpeechPipe = synchronized(rules) { p.again().also { if (pipe === p) pipe = it } }
+    /** A new one in [p]'s place, with all that one was given ([unnamed]: but the name). */
+    fun again(p: SpeechPipe, unnamed: Boolean = false): SpeechPipe = synchronized(rules) { p.again(unnamed).also { if (pipe === p) pipe = it } }
 
     private var nameAt = 0L
 
     /** The name's number when it was last heard, before the sigmoid. */
     val score: Float get() = synchronized(rules) { rules.score }
+    /** ...and was it the name beyond doubt ([EarRules.sure])? */
+    val sure: Boolean get() = synchronized(rules) { rules.sure }
 
-    fun retune() { limit = Amri.LIMITS[Amri.sensitivity.coerceIn(0, 2)] + guard.more(android.os.SystemClock.elapsedRealtime()) }
+    /** The name it waits for, and how sure of it the ear must be, as the settings are now. */
+    fun retune() {
+        val name = Amri.call
+        synchronized(rules) { rules.said = name.out }
+        limit = name.limits[Amri.sensitivity.coerceIn(0, 2)] + guard.more(android.os.SystemClock.elapsedRealtime())
+    }
     fun unmeant() { guard.unmeant(android.os.SystemClock.elapsedRealtime()); retune() }
     fun meant() { guard.meant(); retune() }
 

@@ -150,10 +150,12 @@
     <string name="v_android_settings">إعدادات أندرويد</string>
 
     <!-- المساعد الصوتي -->
-    <string name="amri_name">عمري</string>
-    <string name="amri_notification">قل «عمري» واطلب اللي تبي</string>
+    <!-- اسمه: واحد من اثنين، تختاره في الإعدادات -->
+    <string name="name_sindibad">سندباد</string>
+    <string name="name_grendizer">غرندايزر</string>
+    <string name="amri_notification">قل «%1$s» واطلب اللي تبي</string>
     <string name="amri_listening">أسمعك…</string>
-    <string name="amri_no_permission">عمري يحتاج إذن الميكروفون: الإعدادات ← عمري</string>
+    <string name="amri_no_permission">%1$s يحتاج إذن الميكروفون: الإعدادات ← المساعد الصوتي</string>
     <string name="amri_no_recognizer">عشان أفهم طلبك: نزّل تطبيق «Google» من متجر Play</string>
     <string name="amri_recognizer_no_mic">تطبيق Google ما عنده إذن الميكروفون</string>
     <string name="amri_no_network">ما فيه إنترنت عشان أفهم الكلام</string>
@@ -175,7 +177,7 @@
     <string name="amri_home_screen">الشاشة الرئيسية</string>
     <string name="amri_time">الساعة %1$d و %2$d دقيقة</string>
     <string name="amri_cancel">تمام</string>
-    <string name="amri_offline_none">ما فيه إنترنت، وعمري يحتاجه عشان يفهم طلبك</string>
+    <string name="amri_offline_none">ما فيه إنترنت، و%1$s يحتاجه عشان يفهم طلبك</string>
     <string name="amri_offline_again">ما فيه إنترنت، قلها مرة ثانية</string>
     <string name="amri_offline_short">بدون إنترنت أفهم القصير: «برّد»، «قصّر الصوت»</string>
     <string name="set_voice">المساعد الصوتي</string>

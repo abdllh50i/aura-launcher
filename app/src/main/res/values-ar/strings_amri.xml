@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- المساعد الصوتي «عمري» (1.13): الأصوات اللي تعلّمها، والطلبات الجديدة -->
+<!-- المساعد الصوتي (1.13): الطلبات والردود، وصفحته في الإعدادات -->
 <resources>
 
     <!-- الطلبات والردود -->
@@ -26,7 +26,7 @@
     <string name="amri_song_offline">ما فيه إنترنت عشان أدوّر على الأغاني</string>
     <string name="amri_date">اليوم %1$s</string>
     <string name="amri_thanks">العفو، تامر أمر</string>
-    <string name="amri_who">أنا عمري، مساعدك في السيارة</string>
+    <string name="amri_who">أنا %1$s، مساعدك في السيارة</string>
     <string name="amri_slow">طوّلت عليك، جرّب مرة ثانية</string>
 
     <!-- اللي يدوّر عليه البحث القريب (يقولها في الرد) -->
@@ -71,14 +71,15 @@
     <string name="amri_help">قل: «برّد»، «قصّر الصوت»، «ودني البيت»، «اتصل على…»، «شغّل أغنية…»</string>
     <string name="amri_not_yet">هذي ما أقدر عليها للحين</string>
     <!-- صفحته في الإعدادات -->
+    <string name="voice_name">اسمه</string>
     <string name="voice_test">يسمع اسمه؟</string>
     <string name="voice_test_start">جرّب</string>
-    <string name="voice_test_now">قل «عمري» خمس مرات</string>
+    <string name="voice_test_now">قل «%1$s» خمس مرات</string>
     <string name="voice_test_good">سمعها كلها</string>
     <string name="voice_test_some">سمع %1$d من %2$d</string>
     <string name="voice_test_off">ما يسمع الحين</string>
     <string name="voice_say">وش تقدر تقول له</string>
-    <string name="say_note">قلها مع اسمه بنفس واحد: «عمري برّد». وتقدر تطلب شيئين: «برّد وشغّل الموسيقى». الأوامر القصيرة تشتغل بدون إنترنت.</string>
+    <string name="say_note">قلها مع اسمه بنفس واحد: «%1$s برّد». وتقدر تطلب شيئين: «برّد وشغّل الموسيقى». الأوامر القصيرة تشتغل بدون إنترنت.</string>
     <string-array name="say_kinds">
         <item>المكيف</item>
         <item>الصوت والأغاني</item>

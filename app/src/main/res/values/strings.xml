@@ -150,10 +150,12 @@
     <string name="v_android_settings">Android settings</string>
 
     <!-- the voice assistant -->
-    <string name="amri_name">Amri</string>
-    <string name="amri_notification">Say “Amri” and ask</string>
+    <!-- its name: one of two, chosen in Settings -->
+    <string name="name_sindibad">Sindibad</string>
+    <string name="name_grendizer">Grendizer</string>
+    <string name="amri_notification">Say “%1$s” and ask</string>
     <string name="amri_listening">Listening…</string>
-    <string name="amri_no_permission">Amri needs the microphone: Settings → Amri</string>
+    <string name="amri_no_permission">%1$s needs the microphone: Settings → Voice assistant</string>
     <string name="amri_no_recognizer">To understand requests: install the “Google” app from the Play Store</string>
     <string name="amri_recognizer_no_mic">The Google app has no microphone permission</string>
     <string name="amri_no_network">No internet for speech recognition</string>
@@ -175,7 +177,7 @@
     <string name="amri_home_screen">Home screen</string>
     <string name="amri_time">It is %1$d:%2$02d</string>
     <string name="amri_cancel">OK</string>
-    <string name="amri_offline_none">No internet: Amri needs it to understand you</string>
+    <string name="amri_offline_none">No internet: %1$s needs it to understand you</string>
     <string name="amri_offline_again">No internet: say it once more</string>
     <string name="amri_offline_short">Without the internet I know the short ones, in Arabic</string>
     <string name="set_voice">Voice assistant</string>

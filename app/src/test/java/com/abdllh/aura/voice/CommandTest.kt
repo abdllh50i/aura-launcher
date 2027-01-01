@@ -33,12 +33,12 @@ class CommandTest {
     private fun each(want: Command?, vararg said: String) = all(*said.map { it to want }.toTypedArray())
 
     @Test fun theAirOnAndOff() {
-        each(Air(ON), "شغل المكيف", "شغّل المكيف", "شغل التكييف", "افتح المكيف", "شغل لي المكيف", "شغل المكيف على البارد", "عمري شغل المكيف", "turn on the ac", "شغل المروحة")
+        each(Air(ON), "شغل المكيف", "شغّل المكيف", "شغل التكييف", "افتح المكيف", "شغل لي المكيف", "شغل المكيف على البارد", "سندباد شغل المكيف", "turn on the ac", "شغل المروحة")
         each(Air(OFF), "طف المكيف", "طفي المكيف", "سكر المكيف", "وقف المكيف", "اقفل المكيف", "طف التكييف", "طفي المروحة", "turn off the ac")
     }
 
     @Test fun warmerAndColder() {
-        each(Air(COLDER, 2), "برّد المكيف", "عمري بر", "بر المكيف", "زوّد البرودة", "زيد البرودة", "برّد علينا", "أبرد")
+        each(Air(COLDER, 2), "برّد المكيف", "سندباد بر", "بر المكيف", "زوّد البرودة", "زيد البرودة", "برّد علينا", "أبرد")
         each(Air(COLDER, 1), "برّد المكيف شوي")
         each(Air(WARMER, 2), "دفّي المكيف", "خفف البرودة")
         each(Air(COLDER, 2), "برد", "برّد السيارة", "بردها", "نزل الحرارة", "خفض الحرارة", "قلل الحرارة", "وطي الحرارة", "انا حران", "الجو حر", "حر", "نزل درجة الحرارة درجتين", "المكيف حار", "قصر الحرارة")
@@ -96,7 +96,7 @@ class CommandTest {
         each(Command.StopTrip, "وقف الملاحة", "ألغ الرحلة", "سكر الملاحة", "طف الملاحة", "وقف الرحلة")
         each(Command.OpenMaps, "افتح الخريطة", "الخريطة", "وريني الخريطة", "افتح الخرايط")
         each(Command.Eta, "كم باقي ونوصل", "متى نوصل", "كم الساعة نوصل", "كم باقي")
-        all("ودني المطار" to SearchPlace("المطار"), "وديني كورنيش الدمام" to SearchPlace("كورنيش الدمام"), "خذني شارع التحلية" to SearchPlace("شارع التحليه"))
+        all("ودني المطار" to SearchPlace("المطار"), "سندباد وادمي المطار" to SearchPlace("المطار") /* as the recogniser wrote it once */, "وديني كورنيش الدمام" to SearchPlace("كورنيش الدمام"), "خذني شارع التحلية" to SearchPlace("شارع التحليه"))
     }
 
     @Test fun theScreen() {
@@ -141,13 +141,13 @@ class CommandTest {
         fun several(said: String, vararg want: Command) = assertEquals(said, want.toList(), Command.parseAll(listOf(said)))
         several("نزل الحرارة وشغل أغنية", Air(COLDER, 2), Command.Play)
         several("قصر الصوت ونزل الحرارة", VolumeStep(false), Air(COLDER, 2))
-        several("عمري بر وارفع الصوت", Air(COLDER, 2), VolumeStep(true, 3))
+        several("سندباد بر وارفع الصوت", Air(COLDER, 2), VolumeStep(true, 3))
         several("برّد المكيف وشغل أغنية الليل", Air(COLDER, 2), PlaySong("الليل"))
         several("برد السيارة وودني البيت", Air(COLDER, 2), Navigate(true))
         several("نزل الحرارة والصوت", Air(COLDER, 2), VolumeStep(false))
         several("شغل المكيف ونزل الحرارة درجتين وشغل أغنية الليل", Air(ON), Air(COLDER, 2), PlaySong("الليل"))
         several("شغل أغنية الليل وقصر الصوت", PlaySong("الليل"), VolumeStep(false))
-        several("عمري طف المكيف وافتح الشباك", Air(OFF), Command.NotYet)
+        several("غرندايزر طف المكيف وافتح الشباك", Air(OFF), Command.NotYet)
         several("ودني المطار وبعدين برد السيارة", SearchPlace("المطار"), Air(COLDER, 2))
         // an "and" that belongs to a name
         several("شغل أغنية ليل وينك", PlaySong("ليل وينك"))
@@ -161,16 +161,66 @@ class CommandTest {
     }
 
     @Test fun onlyTheName() {
-        assertTrue(Command.onlyName(listOf("عمري")))
-        assertTrue(Command.onlyName(listOf("يا عمري", "يا عمري ايه")))
-        assertFalse(Command.onlyName(listOf("عمري برد")))
+        for (n in listOf("سندباد", "السندباد", "سند باد", "غرندايزر", "غراندايزر", "غرانديزر", "جرندايزر", "قرندايزر", "جرين دايزر", "غراند ايزر", "قراندايز", "فريندايزر", "سندباط", "Grendizer", "Sindbad")) {
+            assertTrue(n, Command.onlyName(listOf(n)))
+            assertTrue(n, Command.onlyName(listOf("يا $n", "يا $n ايه")))
+            assertTrue(n, Command.onlyName(listOf("$n يا $n")))
+            assertFalse(n, Command.onlyName(listOf("$n برد")))
+        }
         assertFalse(Command.onlyName(emptyList()))
+        assertFalse(Command.onlyName(listOf("")))
+        assertFalse(Command.onlyName(listOf("برد")))
     }
 
     @Test fun theNameIsNotShown() {
-        assertEquals("ودني المطار", Command.withoutName("عمري ودني المطار"))
-        assertEquals("برّد", Command.withoutName("يا عمري برّد"))
-        assertEquals("", Command.withoutName("عمري"))
+        assertEquals("ودني المطار", Command.withoutName("سندباد ودني المطار"))
+        assertEquals("ودني المطار", Command.withoutName("غراندايزر، ودني المطار"))
+        assertEquals("برّد", Command.withoutName("يا غرندايزر برّد"))
+        assertEquals("برّد", Command.withoutName("سند باد برّد"))
+        assertEquals("", Command.withoutName("سندباد"))
         assertEquals("متى صلاة العصر", Command.withoutName("متى صلاة العصر"))
+        assertEquals("يا سلام", Command.withoutName("يا سلام"))
+    }
+
+    @Test fun calledBeforeOrAfter() {
+        for (n in listOf("سندباد", "سند باد", "غرندايزر", "قراندايزر", "Grendizer")) {
+            each(Air(COLDER, 2), "$n برد", "يا $n برد المكيف", "$n، بر")
+            each(Navigate(true), "$n وديني البيت")
+            each(PlaySong("الليل"), "$n شغل أغنية الليل")
+            each(Call("ابوي"), "$n اتصل على ابوي")
+            each(SearchPlace("المطار"), "يا $n ودني المطار")
+        }
+        each(Air(COLDER, 2), "برد يا سندباد", "فريندايزر برا", "سندباد بر")
+        each(Command.Pause, "غرندايزر وقف", "غريندايزر واقف")
+        each(PlaySong("الليل"), "شغل أغنية الليل يا غرندايزر")
+        // ...but what is asked for may have that name
+        each(PlaySong("سندباد"), "شغل أغنية سندباد", "سندباد شغل أغنية سندباد")
+        each(PlaySong("غرندايزر"), "شغل أغنية غرندايزر")
+    }
+
+    @Test fun everydayWordsAreNoName() {
+        val taken = ("سند سداد استعداد بغداد صندوق سندويش شباب دباب حداد سباق السبت صوت بعد بيت سبب سيد صيد بلد غرفه قريب غرامه كرسي قرار جزر كرتون ديزل ديزر ليزر فريزر قرن جراند قراند قرين سنه سنتين سنبوك سنابات سنبله " +
+            "صنبور عمري").split(" ").filter { CallName.isOne(it) }
+        assertEquals(emptyList<String>(), taken)
+        // two words that only together look like one
+        assertEquals(0, CallName.lead(listOf("سند", "البيت")))
+        assertEquals(0, CallName.lead(listOf("قريب", "من", "هنا")))
+    }
+
+    /** The recogniser's second opinion: was there a name in it at all? */
+    @Test fun nobodyCalled() {
+        for (t in listOf("سندباد", "يا سندباد برد", "سنابات قصر الصوت", "سن باد", "سمباد وينك", "سند باد", "غرندايزر", "غريندايزر واقف", "فريندايزر", "قرن دايزر شغل", "غرانديزر", "كران دا يزر", "طيب يا غرندايزر ودني البيت", "grendizer next", "Sinbad"))
+            assertTrue(t, Command.called(listOf("ما فيه شي", t)))
+        val talk = listOf(
+            "ما ادري والله وش اقول لك عن الموضوع", "لازم نروح السوق قبل لا يسكر المحل", "قال لي بكره بعد الظهر ان شاء الله", "the door was open and nobody came home", "انا من زمان ما شفته ولا كلمته",
+            "والله يا خوي الشغل هناك مره متعب", "اشتريت سياره جديده من المعرض امس", "يقول ان المدير ما وافق على الاجازه"
+        )
+        for (t in talk) { assertFalse(t, Command.called(listOf(t))); assertTrue(t, Command.talk(t)); assertTrue(t, Command.strange(listOf(t))) }
+        // too early to tell, and his own call
+        for (t in listOf("ما ادري والله", "سندباد ما ادري والله وش اقول لك")) assertFalse(t, Command.talk(t))
+        // without the name a plain request is one, and nobody is called and nowhere is driven to
+        for (t in listOf("برد", "زيد الصوت شوي", "التالي", "ودني البيت")) assertFalse(t, Command.strange(listOf(t)))
+        for (t in listOf("اتصل على ابوي", "ودني المطار", "شغل اغنية هادئه", "طيب", "", "قلت له يشغل المكيف لين يبرد المكان")) assertTrue(t, Command.strange(listOf(t)))
+        for (t in listOf("سندباد اتصل على ابوي", "غريندايزر ودني المطار", "سنابات شغل اغنية هادئه", "سندباد وش ذا الكلام اللي ما له داعي")) assertFalse(t, Command.strange(listOf(t)))
     }
 }

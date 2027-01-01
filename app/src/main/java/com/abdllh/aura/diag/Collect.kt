@@ -355,8 +355,8 @@ internal object Collect {
         o.put("defaultTts", Settings.Secure.getString(c.contentResolver, "tts_default_synth") ?: JSONObject.NULL)
         o.put("defaultRecogniser", Settings.Secure.getString(c.contentResolver, "voice_recognition_service") ?: JSONObject.NULL)
         // the assistant's own: what its pages no longer say. The microphone it holds to, by id, among the inputs there are (id:type)
-        o.put("amriName", com.abdllh.aura.voice.Amri.enabled).put("amriSens", com.abdllh.aura.voice.Amri.sensitivity).put("amriWay", com.abdllh.aura.voice.Amri.way).put("amriMic", com.abdllh.aura.voice.Amri.micId)
-        // its ear: whether it runs here, for how long since the app started, at what share of one core; the last wakes, each "when:how sure:meant" (numbers only)
+        o.put("amriName", com.abdllh.aura.voice.Amri.enabled).put("amriSens", com.abdllh.aura.voice.Amri.sensitivity).put("amriCall", com.abdllh.aura.voice.Amri.call.key).put("amriMic", com.abdllh.aura.voice.Amri.micId)
+        // its ear: whether it runs here, for how long since the app started, at what share of one core; the last wakes, each "when:how sure:meant:by which name" (numbers only)
         o.put("amriEar", com.abdllh.aura.voice.Hearing.able(c)).put("amriListening", com.abdllh.aura.voice.Hearing.running).put("amriMinutes", com.abdllh.aura.voice.Hearing.minutes)
         o.put("amriLoad", Math.round(com.abdllh.aura.voice.Hearing.load * 10) / 10.0).put("amriPipe", com.abdllh.aura.voice.SpeechPipe.known(c) ?: JSONObject.NULL)
         o.put("amriWakes", com.abdllh.aura.voice.WakeDiary.all().joinToString(" "))
@@ -393,7 +393,7 @@ internal object Collect {
         "theme", "accent", "clock24", "dockLabels", "lang", "updateAuto", "updateBeta", "updateRepo", "hideStatusBar", "screenAnimations", "pressTick", "saherTone", "mapView",
         "volumeHud", "musicKeysAura", "btCoverOnline", "lyricsWords", "replaceStockMusic", "btDelayMs", "callCard", "auraRing",
         "hideAndroidNotices", "showPhoneMessages", "showMessageText", "builtInMaps", "navPackage", "offlineMapState", "offlineMapUpdated",
-        "mapExtrasFetched", "markCameraButton", "wifiKeeper", "wifiOnStart", "zlinkGuard", "fullOffOnAccOff", "amriName", "amriSens", "amriSpeak",
+        "mapExtrasFetched", "markCameraButton", "wifiKeeper", "wifiOnStart", "zlinkGuard", "fullOffOnAccOff", "amriName", "amriCall", "amriSens", "amriSpeak",
         "amriMic", "navVoice", "musicSource", "musicSourceOwn", "musicLyrics", "musicLyricsFull", "keyRouting", "tripRecOn", "handbrakeSeen", "handbrakeFake",
         "crashes", "crashDisabled", "stockMusicApplied", "volumeHudStockOff", "callWindowStockOff", "lastUpdateCheck", "availableTag")
 

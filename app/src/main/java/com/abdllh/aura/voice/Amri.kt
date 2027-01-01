@@ -38,8 +38,8 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 /**
- * "عمري", the voice assistant. The owner says its name ([AmriService] and [Hearing] listen for it on the unit itself, with nobody's voice to be learned first) or taps the microphone. A short request in the same
- * breath ("عمري برّد", "عمري قصّر الصوت") is understood by the ear too and done at once, without the internet. Anything else is written down by Android's speech recogniser (the Google app's, in Arabic: the
+ * The voice assistant. The owner says its name, the one of two that he chose ([CallName]; [AmriService] and [Hearing] listen for it on the unit itself, with nobody's voice to be learned first), or taps the microphone. A short
+ * request in the same breath ("سندباد برّد", "غرندايزر قصّر الصوت") is understood by the ear too and done at once, without the internet. Anything else is written down by Android's speech recogniser (the Google app's, in Arabic: the
  * unit's firmware has none, the owner installs it from the Play Store): from the same sound where it reads it ([SpeechPipe]), else after a chime, from the microphone. [Command] tells what was asked; it is done
  * and answered with a line on screen ([AmriOverlay]), and in words where the answers are spoken. Music playing is paused while it listens and plays on afterwards.
  */
@@ -64,6 +64,8 @@ object Amri {
     /** How long the recogniser may take for its answer once he has finished ([hurry]), and how long after the last of what it writes it is not done yet. */
     private const val ANSWER_MS = 2_500L
     private const val WRITES_MS = 900L
+    /** So long talk without the name stands there, and is not taken back, until the assistant leaves it alone. */
+    private const val STRANGE_MS = 500L
     private const val TRIES = 3
     /** SpeechRecognizer.ERROR_SERVER_DISCONNECTED (Android 12). */
     private const val SERVER_GONE = 11
@@ -72,7 +74,6 @@ object Amri {
     /** So long at most to see whether a recogniser reads the sound it is given. */
     private const val PROBE_MS = 2500
     private const val READ_MS_PER_LETTER = 120L
-    private val NAMES = listOf("عمري", "AMRI", "Amri")
 
     enum class State { IDLE, LISTENING, ANSWERING }
 
@@ -110,13 +111,20 @@ object Amri {
     /** Answers are spoken (text to speech); otherwise only shown. Its switch went in 2.0.0-beta.3: as it was left (off on the owner's unit). */
     val spoken: Boolean get() = Prefs.raw.getBoolean("amriSpeak", true)
 
-    /** 0 strict, 1 normal, 2 relaxed: how sure of the name the ear must be ([LIMITS]). */
+    /** What it is called. */
+    var call: CallName
+        get() = CallName.of(Prefs.raw.getString("amriCall", null))
+        set(v) {
+            if (v == call) return
+            Prefs.raw.edit().putString("amriCall", v.key).apply()
+            Hearing.retune()
+            AmriService.renamed()
+        }
+
+    /** 0 strict, 1 normal, 2 relaxed: how sure of the name the ear must be ([CallName.limits]). */
     var sensitivity: Int
         get() = Prefs.raw.getInt("amriSens", 1)
         set(v) { Prefs.raw.edit().putInt("amriSens", v.coerceIn(0, 2)).apply(); Hearing.retune() }
-
-    /** For each of them, the name's number before the sigmoid. Measured on voices the network never heard (docs/DEV.md, the assistant). */
-    internal val LIMITS = floatArrayOf(3.0f, 1.9f, 1.1f)
 
     /** The microphone (an AudioDeviceInfo id; 0, or one that is gone: the system's choice). As it was left when its row went (2.0.0-beta.3). */
     val micId: Int get() = Prefs.raw.getInt("amriMic", 0)
@@ -129,7 +137,6 @@ object Amri {
     fun init(ctx: Context) {
         if (app != null) return
         app = ctx.applicationContext
-        Hearing.way(way)
         refresh(ctx)
         try {
             ctx.applicationContext.registerReceiver(object : BroadcastReceiver() {
@@ -163,6 +170,7 @@ object Amri {
                     i.getStringExtra("say")?.let { written(LocaleHelper.wrap(c.applicationContext), listOf(it), simulated = true); return }
                     i.getStringExtra("card")?.let { debugCard(LocaleHelper.wrap(c.applicationContext), it, i.getStringExtra("text")); return }
                     if (i.getBooleanExtra("wake", false)) wake(c)
+                    i.getStringExtra("call")?.let { call = CallName.of(it) } // what it is called from now on: --es call grendizer
                     // a recording (16 kHz mono WAV in the app's files) heard as if the microphone gave it: --es hear x.wav
                     i.getStringExtra("hear")?.let { f -> DebugWav.hear(c.applicationContext, f) }
                     if (i.getBooleanExtra("endwake", false)) cancel(c)
@@ -177,23 +185,13 @@ object Amri {
     /** Can this unit hear the name at all ([Ear])? */
     fun canHearName(c: Context) = Hearing.able(c)
 
-    /**
-     * Settings tries whether it hears its name ([com.abdllh.aura.settings.NameTest]): each time it does, [then] runs and nothing wakes; null: as always again. False: it does not listen now. Meanwhile it hears
-     * the name said either way, as the family's or as "my life"; the way most of them were said is the one it wakes for from then on.
-     */
+    /** Settings tries whether it hears its name ([com.abdllh.aura.settings.NameTest]): each time it does, [then] runs and nothing wakes; null: as always again. False: it does not listen now. */
     fun tryName(then: (() -> Unit)?): Boolean {
         if (then != null && !Hearing.running) return false
-        if (then == null && trying != null && ways.sum() >= 3) Prefs.raw.edit().putInt("amriWay", if (ways[1] > ways[0]) 1 else 0).apply()
         trying = then
-        ways.fill(0)
-        Hearing.way(if (then != null) EarRules.EITHER else way)
         return true
     }
     private var trying: (() -> Unit)? = null
-    private val ways = IntArray(2)
-
-    /** How the owner says the name: 0 as the family's ('amri), 1 as "my life" ('umri). */
-    val way: Int get() = Prefs.raw.getInt("amriWay", 0).coerceIn(0, 1)
 
     /** Starts or stops listening for the name to match the settings. */
     fun refresh(ctx: Context) {
@@ -214,7 +212,7 @@ object Amri {
     /**
      * A phone call through the unit's own Bluetooth module (com.bt.*; the Android audio mode does not change for those
      * calls on this firmware, the music player knows them the same way): no assistant and no listening for its name
-     * ("عمري" is a common endearment). Until the call ends, or at most two minutes of ringing or an hour of talking
+     * (who talks to somebody else is not calling it). Until the call ends, or at most two minutes of ringing or an hour of talking
      * should the end never be announced.
      */
     @Volatile private var callUntil = 0L
@@ -248,7 +246,7 @@ object Amri {
         if (state == State.ANSWERING && !inCall && !reversing && (saying || !named)) drop()
         if (state != State.IDLE || inCall || reversing) { if (named && state == State.IDLE) Hearing.forName(); return }
         if (!hasMicPermission(c)) {
-            AmriOverlay.show(c, AmriOverlay.Mode.ERROR, c.getString(R.string.amri_no_permission), FAULT_MS, actions = settingsChip(c))
+            AmriOverlay.show(c, AmriOverlay.Mode.ERROR, c.getString(R.string.amri_no_permission, c.getString(call.label)), FAULT_MS, actions = settingsChip(c))
             return
         }
         state = State.LISTENING
@@ -257,7 +255,8 @@ object Amri {
         followed = false
         asked = 0
         again = 0
-        unjudged = if (named) WakeDiary.Wake(Hearing.score) else null
+        bare = false
+        unjudged = if (named) WakeDiary.Wake(Hearing.score, call) else null
         speechBegun = false
         wokeAt = SystemClock.elapsedRealtime()
         playingAtWake = MediaMonitor.current
@@ -289,7 +288,7 @@ object Amri {
         val ctx = app ?: return
         if (e == EarRules.Event.Name) {
             Log.i(TAG, "the name: %.1f".format(Locale.ROOT, Hearing.score))
-            trying?.let { ways[Hearing.was]++; it(); Hearing.forName(); return }
+            trying?.let { it(); Hearing.forName(); return }
             begin(ctx, named = true)
             return
         }
@@ -322,15 +321,21 @@ object Amri {
                 }
             }
             // nobody spoke after the chime. A wake by the name was a mistake, then: everything as it was, without a word
-            EarRules.Event.Nothing -> if (byName) {
-                unmeant(c, "nothing said")
-                session++
-                release()
-                AmriOverlay.hide()
-                requestOver(c, null)
-            } else { release(); finish(c, AmriOverlay.Mode.ERROR, c.getString(R.string.amri_not_heard), null) }
+            EarRules.Event.Nothing -> if (byName) leave(c, "nothing said") else { release(); finish(c, AmriOverlay.Mode.ERROR, c.getString(R.string.amri_not_heard), null) }
             EarRules.Event.Name -> {}
         }
+    }
+
+    /** Called by its name, as the ear thinks, and it is not sure: what the recogniser makes of the same sound decides then. */
+    private val doubtful: Boolean get() = byName && !Hearing.sure
+
+    /** Nobody called it: everything as it was, without a word. */
+    private fun leave(c: Context, why: String) {
+        unmeant(c, why)
+        session++
+        release()
+        AmriOverlay.hide()
+        requestOver(c, null)
     }
 
     /** How often this session has sounded the chime. */
@@ -348,7 +353,7 @@ object Amri {
                 google && online(c) -> if (Hearing.able(c) && SpeechPipe.known(c) != false) piped(c, s) else given(c, s)
                 Hearing.able(c) -> byEar(c, s)
                 !google -> finish(c, AmriOverlay.Mode.ERROR, c.getString(R.string.amri_no_recognizer), null)
-                else -> finish(c, AmriOverlay.Mode.ERROR, c.getString(R.string.amri_offline_none), null)
+                else -> finish(c, AmriOverlay.Mode.ERROR, c.getString(R.string.amri_offline_none, c.getString(call.label)), null)
             }
         }
     }
@@ -484,15 +489,20 @@ object Amri {
                 if (text == null && again < TRIES) {
                     again = TRIES
                     val q = Hearing.again(p)
-                    release()
-                    listen(c, s, q)
-                    hurry(c, s, q)
+                    onceMore(c, s, q) { hurry(c, s, q) }
                     return
                 }
                 release()
-                if (text != null) written(c, listOf(text), simulated = false) else finish(c, AmriOverlay.Mode.ERROR, c.getString(R.string.amri_no_network), null)
+                if (text != null) written(c, listOf(text), simulated = false, named = p.named > 0) else finish(c, AmriOverlay.Mode.ERROR, c.getString(R.string.amri_no_network), null)
             }
         }, ANSWER_MS)
+    }
+
+    /** The next try, on [q], the same sound: the recogniser that was just let go needs a moment before another can be had (asked at once, its service is "gone"). */
+    private fun onceMore(c: Context, s: Int, q: SpeechPipe?, then: () -> Unit = {}) {
+        release()
+        pipe = q
+        main.postDelayed({ if (session == s && state == State.LISTENING && recognizer == null) { listen(c, s, q); then() } else q?.close() }, 250L)
     }
 
     /** The recogniser on this request: it reads [p]; without one it listens to the microphone itself. */
@@ -505,6 +515,20 @@ object Amri {
         soFar = null
         val began = SystemClock.elapsedRealtime()
         r.setRecognitionListener(object : RecognitionListener {
+            /** Since when what it writes is other people's talk. */
+            private var strange = 0L
+
+            /** He spoke, and it could write nothing: the name before it is no word to every recogniser. Once more, from after the name. */
+            private fun unnamed(): Boolean {
+                if (p == null || p.named == 0 || !speechBegun || state != State.LISTENING || again >= TRIES) return false
+                again = TRIES
+                bare = true
+                Log.i(TAG, "once more, without the name")
+                val q = Hearing.again(p, unnamed = true)
+                onceMore(c, s, q) { if (q.over) hurry(c, s, q) }
+                return true
+            }
+
             override fun onReadyForSpeech(params: Bundle?) {
                 readyAt = SystemClock.elapsedRealtime()
                 if (p == null) readyMs = (readyMs * 2 + (readyAt - began).coerceIn(50L, 1500L)) / 3
@@ -520,11 +544,17 @@ object Amri {
                 if (BuildConfig.DEBUG) Log.d(TAG, "so far: $text")
                 soFar = text
                 soFarAt = SystemClock.elapsedRealtime()
-                Command.withoutName(text).let { if (it.isNotEmpty()) AmriOverlay.text(it) }
+                // it has the name's own sound too, and the talk goes on without one: a second opinion, and the better one
+                val asks = doubtful && p != null && p.named > 0
+                if (!asks || !Command.talk(text)) strange = 0L
+                else if (strange == 0L) strange = soFarAt
+                else if (soFarAt - strange > STRANGE_MS) { leave(c, "no name in it"); return }
+                // (talk that the name is not in is not the card's to show)
+                if (!asks || Command.called(listOf(text))) Command.withoutName(text).let { if (it.isNotEmpty()) AmriOverlay.text(it) }
                 // a whole request that has stood still for a moment: nothing more is coming, and the recogniser takes a second to say so
                 val n = ++partial
                 val cmds = if (' ' in text.trim()) Command.parseAll(listOf(text)) else emptyList()
-                if (cmds.isNotEmpty() && cmds.all { it.closed }) main.postDelayed({
+                if (cmds.isNotEmpty() && cmds.all { it.closed } && !(asks && Command.strange(listOf(text)))) main.postDelayed({
                     if (n == partial && session == s && state == State.LISTENING && !Hearing.speech && EarRules.enough(Command.withoutName(text), Hearing.talked)) {
                         Log.i(TAG, "heard so far, and no more: ${forLog(cmds, text)}")
                         release()
@@ -537,8 +567,9 @@ object Amri {
                 // (some end with an empty line after they wrote the sentence: what stood there last counts)
                 val guesses = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().filter { it.isNotBlank() }.ifEmpty { listOfNotNull(soFar) }
                 if (p != null && guesses.any { it.isNotBlank() }) { deafPipes = 0; if (SpeechPipe.known(c) != true) SpeechPipe.learnt(c, true) }
+                if (guesses.isEmpty() && unnamed()) return
                 release()
-                written(c, guesses, simulated = false)
+                written(c, guesses, simulated = false, named = p != null && p.named > 0)
             }
             override fun onError(error: Int) {
                 if (session != s) return
@@ -546,19 +577,19 @@ object Amri {
                 // still busy with the one before, or just coming up: a moment, and once more, from the first word
                 if (state == State.LISTENING && (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SERVER_GONE) && SystemClock.elapsedRealtime() - began < 1_500L && again < TRIES) {
                     again++
-                    val q = p?.let { Hearing.again(it) }
-                    release()
-                    pipe = q
-                    main.postDelayed({ if (session == s && state == State.LISTENING && recognizer == null) listen(c, s, q) else q?.close() }, 250L)
+                    onceMore(c, s, p?.let { Hearing.again(it) })
                     return
                 }
+                if (error == SpeechRecognizer.ERROR_NO_MATCH && unnamed()) return
                 release()
                 if (state != State.LISTENING) return
                 val nothing = error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT || error == SpeechRecognizer.ERROR_NO_MATCH
-                // it was given the sound, and could not use it: the microphone then, from now on if it goes on like that
+                // it was given the sound, and could not use it: the microphone then, from now on if it goes on like that (a film or a song taken for the name says nothing about that, nor does a service that
+                // was not there)
                 if (p != null && !(nothing && !speechBegun)) {
-                    if (SpeechPipe.known(c) != true || ++deafPipes >= 3) { deafPipes = 0; SpeechPipe.learnt(c, false) }
-                    if (error == SpeechRecognizer.ERROR_AUDIO || error == SpeechRecognizer.ERROR_CLIENT) { ask(c, s); return }
+                    val refused = error == SpeechRecognizer.ERROR_AUDIO || error == SpeechRecognizer.ERROR_CLIENT
+                    if ((refused || !doubtful) && error != SERVER_GONE && (SpeechPipe.known(c) != true || ++deafPipes >= 3)) { deafPipes = 0; SpeechPipe.learnt(c, false) }
+                    if (refused) { ask(c, s); return }
                 }
                 // no internet after all: the short requests, by the ear
                 val net = error == SpeechRecognizer.ERROR_NETWORK || error == SpeechRecognizer.ERROR_NETWORK_TIMEOUT || error == SpeechRecognizer.ERROR_SERVER
@@ -568,6 +599,8 @@ object Amri {
                     byEar(c, s)
                     return
                 }
+                // not a word of it, with the name or without: a film, a song (who answered the chime is told that he was not understood)
+                if (doubtful && (nothing && (p != null || !speechBegun) || error == SERVER_GONE && bare)) { leave(c, "nothing to write"); return }
                 // nothing said after the chime: the wake was probably not meant
                 if (nothing) unmeant(c, "recogniser $error")
                 val msg = when (error) {
@@ -606,6 +639,8 @@ object Amri {
 
     /** How often this session has had to ask a recogniser that was not ready yet. */
     private var again = 0
+    /** ...and it has been asked once more, for what came after the name alone. */
+    private var bare = false
 
     /** Requests one after another that were given to the recogniser as sound, were spoken, and came to nothing. */
     private var deafPipes = 0
@@ -679,7 +714,7 @@ object Amri {
             "go" -> AmriOverlay.ask(c, words("كورنيش الدمام · 21.8 كم", "Dammam Corniche · 21.8 km"), listOf(AmriOverlay.Action(c.getString(R.string.amri_go), R.drawable.ic_nav) { }), 20_000L, onTimeout = null)
             "yesno" -> AmriOverlay.ask(c, words("تبدّل رحلتك؟", "Change your trip?"), listOf(AmriOverlay.Action(c.getString(R.string.link_replace)) { }, AmriOverlay.Action(c.getString(R.string.link_keep), primary = false) { }), 20_000L, onTimeout = null)
             "error" -> AmriOverlay.show(c, AmriOverlay.Mode.ERROR, c.getString(R.string.amri_recognizer_no_mic), 20_000, actions = settingsChip(c))
-            "long" -> AmriOverlay.show(c, AmriOverlay.Mode.DONE, c.getString(R.string.amri_offline_none), 20_000)
+            "long" -> AmriOverlay.show(c, AmriOverlay.Mode.DONE, c.getString(R.string.amri_offline_none, c.getString(call.label)), 20_000)
             else -> { AmriOverlay.endAsk(); AmriOverlay.hide() }
         }
     }
@@ -694,11 +729,7 @@ object Amri {
         if (!WakeTurn.givesWay(state == State.LISTENING, byName, speechBegun, SystemClock.elapsedRealtime() - wokeAt)) return false
         Log.i(TAG, "a turn prompt comes first: nothing was said to this wake")
         val w = LocaleHelper.wrap(c)
-        unmeant(w, "a turn prompt")
-        session++
-        release()
-        AmriOverlay.hide()
-        requestOver(w, null)
+        leave(w, "a turn prompt")
         return true
     }
 
@@ -712,14 +743,15 @@ object Amri {
         try { r.destroy() } catch (_: Throwable) { }
     }
 
-    /** What the recogniser has written: its guesses, the best first (or, in debug builds, a typed request). */
-    private fun written(c: Context, guesses: List<String>, simulated: Boolean) {
+    /** What the recogniser has written: its guesses, the best first (or, in debug builds, a typed request); [named]: of a sound with the name in it. */
+    private fun written(c: Context, guesses: List<String>, simulated: Boolean, named: Boolean = false) {
         Log.i(TAG, "heard: ${forLog(Command.parseAll(guesses), guesses)}")
         if (simulated && state == State.IDLE) { state = State.LISTENING; session++; byName = false; unjudged = null; VoiceTurn.take(VoiceTurn.Who.AMRI) }
         val said = guesses.firstOrNull().orEmpty()
         // only called again: he still waits to be asked
         if (!simulated && asked < 2 && Command.onlyName(guesses)) { ask(c, session); return }
         val cmds = Command.parseAll(guesses)
+        if (named && doubtful && Command.strange(guesses)) { leave(c, "no name in it"); return }
         if (cmds.isEmpty()) {
             finish(c, AmriOverlay.Mode.ERROR, c.getString(R.string.amri_not_understood), said.ifBlank { null })
             return
@@ -846,7 +878,7 @@ object Amri {
             is Command.OpenApp -> openApp(c, cmd.name)
             is Command.PlaySong -> playSong(c, cmd.query)
             Command.Thanks -> Answer(s(R.string.amri_thanks))
-            Command.Who -> Answer(s(R.string.amri_who))
+            Command.Who -> Answer(c.getString(R.string.amri_who, c.getString(call.label)))
             is Command.Air -> air(c, cmd)
             is Command.Call -> call(c, cmd.who)
             is Command.PrayerTime -> prayer(c, cmd.which)
@@ -1192,7 +1224,7 @@ object Amri {
         }
         if (speak && spoken && mode == AmriOverlay.Mode.DONE) {
             saying = true
-            if (NAMES.none { it in text }) Hearing.forName() // (he may call it meanwhile; its own voice must not)
+            if (c.getString(call.label) !in text) Hearing.forName() // (he may call it meanwhile; its own voice must not)
             say(c, text, then = done)
         } else main.postDelayed({ done() }, OVER_MS)
         main.postDelayed({ done() }, 8000) // a voice that never finishes must not leave it deaf

@@ -2,8 +2,9 @@
  * The assistant's ear: a small convolutional network run over the microphone's sound as it comes, one answer every 80 ms.
  *
  * 16 kHz samples become 32 mel bands every 10 ms; those go through a chain of convolutions (the pre-trained speech embedding, Google's speech_embedding, Apache-2.0) to 96 numbers every 80 ms, and
- * these through one or more small heads of our own: is that the name, which request is it. Time is never padded in the network, so every layer keeps only its last few frames and nothing is worked
- * out twice: about 70 million multiply-adds a second. The file says what the layers are (export.py); nothing here knows the words.
+ * these through small heads of our own: is that the name, which request is it. Several heads may answer at one place: what they say is added up (each has its share of it in its last weights already).
+ * Time is never padded in the network, so every layer keeps only its last few frames and nothing is worked out twice: close to a hundred million multiply-adds a second. The file says what the layers are;
+ * nothing here knows the words.
  *
  * Built by build.sh into jniLibs (ear_jni.c is the door to Kotlin); ear_main.c is the same code over a raw sound file.
  */
@@ -16,7 +17,7 @@
 #define HOP 160
 #define BINS (FFT / 2 + 1)
 #define MELS 32
-#define MAX_CHAINS 6
+#define MAX_CHAINS 32
 #define MAX_LAYERS 32
 #define MAX_TAPS 8
 #define SILENT (-30.0f)
@@ -38,6 +39,7 @@ struct Ear {
     int chains, outs;
     Chain c[MAX_CHAINS];            /* the first is the embedding, the others its heads */
     int first[MAX_CHAINS];          /* where a head's answers start in a step's row */
+    int adds[MAX_CHAINS];           /* an earlier head answers there too */
     float window[FFT], cs[FFT / 2], sn[FFT / 2];
     int rev[FFT], lo[MELS], len[MELS];
     float *bank[MELS];
@@ -80,7 +82,10 @@ static void push(Ear *e, int chain, int i, const float *x) {
         if (chain == 0) {
             e->stepped = 1;
             for (int h = 1; h < e->chains; h++) push(e, h, 0, x);
-        } else memcpy(e->row + e->first[chain], x, c->l[c->n - 1].cout * sizeof(float));
+        } else {
+            float *y = e->row + e->first[chain];
+            for (int o = 0; o < c->l[c->n - 1].cout; o++) y[o] = e->adds[chain] ? y[o] + x[o] : x[o];
+        }
         return;
     }
     Layer *l = &c->l[i];
@@ -192,7 +197,7 @@ Ear *ear_make(const uint8_t *file, int size) {
     In r = { file, file + size, 0 };
     Ear *e = calloc(1, sizeof(Ear));
     if (!e) return NULL;
-    if (i32(&r) != 0x31524145 /* "EAR1" */) goto bad;
+    if (i32(&r) != 0x32524145 /* "EAR2" */) goto bad;
     e->chains = i32(&r);
     if (r.bad || e->chains < 2 || e->chains > MAX_CHAINS) goto bad;
     e->floor = f32(&r); e->slope = f32(&r);
@@ -211,7 +216,7 @@ Ear *ear_make(const uint8_t *file, int size) {
         const int n = i32(&r);
         if (r.bad || n < 1 || n > MAX_LAYERS) goto bad;
         int bands = c == 0 ? MELS : 1, ch = c == 0 ? 1 : 0;
-        if (c > 0) { const Layer *q = &e->c[0].l[e->c[0].n - 1]; ch = q->cout; bands = q->fout; }
+        if (c > 0) { const Layer *q = &e->c[0].l[e->c[0].n - 1]; ch = q->cout; bands = q->fout; e->first[c] = i32(&r); }
         for (int i = 0; i < n; i++) {
             Layer *l = &h->l[i];
             h->n = i + 1;
@@ -231,7 +236,11 @@ Ear *ear_make(const uint8_t *file, int size) {
             if (!l->out) goto bad;
             bands = l->fout; ch = l->cout;
         }
-        if (c > 0) { if (bands != 1) goto bad; e->first[c] = e->outs; e->outs += ch; }
+        if (c > 0) {
+            e->adds[c] = e->first[c] < e->outs;
+            if (r.bad || bands != 1 || e->first[c] < 0 || e->first[c] > e->outs || (e->adds[c] && e->first[c] + ch > e->outs)) goto bad;
+            if (!e->adds[c]) e->outs += ch;
+        }
     }
     if (r.bad || !(e->row = malloc(e->outs * sizeof(float)))) goto bad;
     for (int i = 0; i < FFT / 2; i++) { const double a = -2 * 3.14159265358979323846 * i / FFT; e->cs[i] = (float) cos(a); e->sn[i] = (float) sin(a); }

@@ -29,17 +29,22 @@ class AmriService : Service() {
     override fun onCreate() {
         super.onCreate()
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, getString(R.string.amri_name), NotificationManager.IMPORTANCE_MIN))
-        startForeground(ID, Notification.Builder(this, CHANNEL)
-            .setSmallIcon(R.drawable.ic_mic)
-            .setContentTitle(getString(R.string.amri_name))
-            .setContentText(getString(R.string.amri_notification))
-            .setOngoing(true)
-            .build())
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, applicationContext.getString(R.string.set_voice), NotificationManager.IMPORTANCE_MIN))
+        startForeground(ID, notice())
         instance = this
         state = RUNNING
         sync()
         main.postDelayed(watch, 2000)
+    }
+
+    /** In AMRI's own language, which the application's resources speak whatever the unit's is. */
+    private fun notice(): Notification = applicationContext.let { c ->
+        Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_mic)
+            .setContentTitle(c.getString(R.string.set_voice))
+            .setContentText(c.getString(R.string.amri_notification, c.getString(Amri.call.label)))
+            .setOngoing(true)
+            .build()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -116,6 +121,9 @@ class AmriService : Service() {
             state = STOPPED
             try { ctx.stopService(Intent(ctx, AmriService::class.java)) } catch (_: Throwable) { }
         }
+
+        /** It has another name now: the notification says it. */
+        fun renamed() { instance?.let { it.getSystemService(NotificationManager::class.java).notify(ID, it.notice()) } }
 
         /** On the microphone or off it, as things are now. */
         fun resumeMic() { instance?.sync() }

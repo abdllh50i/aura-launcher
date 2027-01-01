@@ -1,8 +1,9 @@
 package com.abdllh.aura.voice
 
 /**
- * What the ear's numbers mean ([Ear]): a row every 80 ms, first the name's as the family's name is said ('amri), then the same letters said as "my life" ('umri), which everybody says to those they love and which
- * is the name only for an owner who says it so ([said]), then which of the short requests was just said and has ended ([LOCAL], after the number for none of them), and last whether somebody speaks now. It waits for the name; once that was said, for what follows it: nothing, and he waits for an answer, or the request in the same breath.
+ * What the ear's numbers mean ([Ear]): a row every 80 ms, first one number for each of the two names it can be called by ([CallName]; only the chosen one counts, [said]), then which of the short requests was just
+ * said and has ended ([LOCAL], after the number for none of them), and last whether somebody speaks now. It waits for the name; once that was said, for what follows it: nothing, and he waits for an answer, or the
+ * request in the same breath.
  * No Android in it (EarRulesTest).
  */
 internal class EarRules(
@@ -45,10 +46,13 @@ internal class EarRules(
     /** The name's number in the row it was last heard in, for the log. */
     @JvmField var score = 0f
 
-    /** Which of the two ways of saying the name it waits for: 0 or 1; [EITHER] while the owner shows how he says it. */
+    /** ...and the highest it came to in the half second after that. */
+    private var peak = 0f
+    /** Was that the name, beyond doubt? */
+    val sure: Boolean get() = peak >= SURELY
+
+    /** Which of the names it waits for ([CallName.out]). The other one is a word like any other. */
     @JvmField var said = 0
-    /** ...and which it was. */
-    @JvmField var was = 0
 
     /** Waits for the name again. */
     fun name() { mode = Mode.NAME }
@@ -69,24 +73,24 @@ internal class EarRules(
     /** The next row, at [o] in [r]. */
     fun row(r: FloatArray, o: Int = 0): Event? {
         t++
+        if (t - last <= TOP) peak = maxOf(peak, r[o + said])
         when (mode) {
             Mode.OFF -> return null
             Mode.NAME -> {
-                val way = if (said != EITHER) said else if (r[o + 1] > r[o]) 1 else 0
-                if (r[o + way] < limit() || t - last < APART) return null
-                score = r[o + way]
-                was = way
+                if (r[o + said] < limit() || t - last < APART) return null
+                score = r[o + said]
+                peak = score
                 last = t
                 at = t
                 mode = Mode.AFTER
                 return Event.Name
             }
             Mode.AFTER -> {
-                // (the name's own end is still in the first of them)
-                if (t - at < OWN) return null
-                asked(r, o)?.let { return it }
-                if (speaks(r, o)) { mode = Mode.REQUEST; spoke = true; quiet = 0; from = at; till = t; return Event.GoesOn }
-                if (t - at >= WAIT) { request(0); return Event.Silence }
+                // (the name's own end is still in the first of them; a word as short as "stop" straight after it is over by then, so a loud yes counts there)
+                val n = (t - at).toInt()
+                if (n >= OWN) asked(r, o)?.let { return it }
+                if (voice(r, o) > ON[minOf(n, ON.size) - 1]) { mode = Mode.REQUEST; spoke = true; quiet = 0; from = at; till = t; return Event.GoesOn }
+                if (n >= WAIT) { request(0); return Event.Silence }
                 return null
             }
             Mode.REQUEST -> {
@@ -105,7 +109,9 @@ internal class EarRules(
         }
     }
 
-    private fun speaks(r: FloatArray, o: Int) = r[o + NONE + LOCAL.size + 1] > 0f
+    private fun voice(r: FloatArray, o: Int) = r[o + NONE + LOCAL.size + 1]
+
+    private fun speaks(r: FloatArray, o: Int) = voice(r, o) > 0f
 
     private fun asked(r: FloatArray, o: Int): Event? {
         // the likeliest of them and how likely it is, among all of them and none
@@ -125,11 +131,16 @@ internal class EarRules(
 
     companion object {
         const val STEP_MS = 80
-        const val EITHER = 2
         /** 1.5 s between two names. */
         private const val APART = 19L
-        private const val OWN = 3L
-        private const val WAIT = 5L
+        private const val OWN = 3
+        private const val WAIT = 5
+        /** How sure it must be in each step after the name that he speaks on. Measured: 99.4 of 100 such noticed (98.1 with a plain yes from the third on), one in 200 imagined, which costs a second. */
+        private val ON = floatArrayOf(2f, 0f, -1f, -1f, -1f)
+        /** From here on a name is a name. Below it the recogniser is asked too ([Command.strange]): of a hundred real calls four are there, and two in three of the false ones. */
+        private const val SURELY = 2.5f
+        /** The number is at its highest within so many steps. */
+        private const val TOP = 5
         /** So long after the last of his voice he has finished: a short request has been told by then. */
         private const val OVER = 9
         /** 5 s: who called it by mistake says nothing, and the music waits. */
@@ -137,6 +148,7 @@ internal class EarRules(
         /** 10 s: nobody asks for that long. */
         private const val LONGEST = 125L
         private const val SURE = 0.8
+        /** After the names' numbers. */
         private const val NONE = 2
 
         /**

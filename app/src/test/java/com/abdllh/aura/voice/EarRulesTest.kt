@@ -2,6 +2,7 @@ package com.abdllh.aura.voice
 
 import com.abdllh.aura.voice.EarRules.Event
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -13,14 +14,14 @@ class EarRulesTest {
     private val heard = ArrayList<Pair<Int, Event>>()
     private var step = 0
 
-    /** [n] rows: the name's number, which of the requests (-1: none) with what lead, whether somebody speaks. */
-    private fun rows(n: Int, name: Float = -8f, ask: Int = -1, lead: Float = 6f, speech: Boolean = false) {
+    /** [n] rows: the name's number, which of the requests (-1: none) with what lead, whether somebody speaks ([voice]: that number itself). */
+    private fun rows(n: Int, name: Float = -8f, ask: Int = -1, lead: Float = 6f, speech: Boolean = false, voice: Float = if (speech) 4f else -4f) {
         repeat(n) {
             val r = FloatArray(EarRules.OUTS) { -4f }
             r[0] = name
             r[2] = if (ask < 0) 3f else 0f
             if (ask >= 0) r[3 + ask] = lead
-            r[EarRules.OUTS - 1] = if (speech) 4f else -4f
+            r[EarRules.OUTS - 1] = voice
             rules.row(r)?.let { heard.add(step to it) }
             step++
         }
@@ -39,11 +40,32 @@ class EarRulesTest {
     }
 
     @Test fun theNameAndNothingMore() {
-        rows(3, name = 5f, speech = true)
-        rows(6)
+        // (its own end still sounds a little)
+        rows(1, name = 5f, speech = true)
+        rows(1, name = 5f, voice = 1.5f)
+        rows(1, voice = -.5f)
+        rows(6, voice = -2f)
         assertEquals(listOf(Event.Name, Event.Silence), events())
         // ...less than half a second after it
         assertTrue(heard[1].first - heard[0].first <= 6)
+    }
+
+    @Test fun howSureOfTheName() {
+        limit = 1.5f
+        rows(1, name = 2.45f, speech = true)
+        rows(1, name = 2.2f, speech = true)
+        assertEquals(listOf(Event.Name, Event.GoesOn), events())
+        assertFalse(rules.sure)
+        // (it rises for a step or two more, whatever follows; what comes later is another word)
+        rows(1, name = 6f, speech = true)
+        assertTrue(rules.sure)
+        rules.name()
+        rows(30)
+        rows(1, name = 2.45f)
+        rows(5)
+        rules.request(0)
+        rows(1, name = 9f)
+        assertFalse(rules.sure)
     }
 
     @Test fun aRequestInOneBreath() {
@@ -54,6 +76,23 @@ class EarRulesTest {
         rows(20)
         assertEquals(listOf(Event.Name, Event.GoesOn, Event.Ask(2)), events())
         assertEquals(Command.Air(Command.AirAsk.COLDER, 2), EarRules.LOCAL[2])
+    }
+
+    @Test fun aShortWordStraightAfterIt() {
+        // "غرندايزر وقف": it is over when the name is told, and not one the ear is sure of: the recogniser's, not silence
+        rows(1, name = 7.3f, speech = true)
+        rows(1, voice = 3.3f)
+        rows(1, voice = -.8f)
+        rows(20, voice = -2f)
+        assertEquals(listOf(Event.Name, Event.GoesOn, Event.Ended), events())
+    }
+
+    @Test fun aQuietWordAfterIt() {
+        rows(1, name = 7.3f, speech = true)
+        rows(2, voice = -1.5f)
+        rows(1, voice = -.5f)
+        rows(1, voice = -2f)
+        assertEquals(listOf<Event>(Event.Name, Event.GoesOn), events())
     }
 
     @Test fun aLongSentence() {
@@ -158,20 +197,26 @@ class EarRulesTest {
         assertEquals(0f, g.more(3_001), 0f)
     }
 
-    @Test fun theOtherWayOfSayingIt() {
-        fun both(a: Float, u: Float): Event? = rules.row(FloatArray(EarRules.OUTS) { -4f }.also { it[0] = a; it[1] = u })
-        assertNull(both(-5f, 8f)) // "my life" is nobody's name
-        rules.said = EarRules.EITHER
-        assertEquals(Event.Name, both(-5f, 8f))
-        assertEquals(1, rules.was)
-        rules.name()
-        repeat(20) { both(-5f, -5f) }
+    @Test fun onlyTheChosenNameWakesIt() {
+        fun both(s: Float, g: Float): Event? = rules.row(FloatArray(EarRules.OUTS) { -4f }.also { it[CallName.SINDIBAD.out] = s; it[CallName.GRENDIZER.out] = g })
+        rules.said = CallName.SINDIBAD.out
+        repeat(3) { assertNull(both(-5f, 8f)) }
         assertEquals(Event.Name, both(7f, 1f))
-        assertEquals(0, rules.was)
+        assertEquals(7f, rules.score, 0f)
         rules.name()
-        rules.said = 1
-        repeat(20) { both(7f, -5f) }
-        assertEquals(Event.Name, both(-5f, 7f))
+        rules.said = CallName.GRENDIZER.out
+        repeat(20) { assertNull(both(7f, -5f)) }
+        assertEquals(Event.Name, both(-5f, 8f))
+        assertEquals(8f, rules.score, 0f)
+    }
+
+    @Test fun everyNameHasItsNumberAndItsLimits() {
+        assertEquals(listOf(0, 1), CallName.values().map { it.out }.sorted())
+        for (n in CallName.values()) {
+            assertEquals(3, n.limits.size)
+            // strict asks for more than normal, and that for more than relaxed
+            assertTrue(n.key, n.limits[0] > n.limits[1] && n.limits[1] > n.limits[2])
+        }
     }
 
     @Test fun aRowWithoutEnoughHeard() {

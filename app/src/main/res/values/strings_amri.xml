@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The voice assistant "Amri" (1.13): learned sounds, new requests. Arabic in values-ar/strings_amri.xml. -->
+<!-- The voice assistant (1.13): requests and answers, its page in Settings. Arabic in values-ar/strings_amri.xml. -->
 <resources>
 
     <!-- requests and answers -->
@@ -26,7 +26,7 @@
     <string name="amri_song_offline">No internet to look for songs</string>
     <string name="amri_date">Today is %1$s</string>
     <string name="amri_thanks">You\'re welcome</string>
-    <string name="amri_who">I\'m Amri, your car\'s assistant</string>
+    <string name="amri_who">I\'m %1$s, your car\'s assistant</string>
     <string name="amri_slow">That took too long</string>
 
     <!-- what the nearby search looks for (spoken in the answers) -->
@@ -71,14 +71,15 @@
     <string name="amri_help">Say “cooler”, “volume down”, “take me home”, “call…”, “play…”</string>
     <string name="amri_not_yet">That is not in my hands yet</string>
     <!-- Its page in Settings -->
+    <string name="voice_name">Its name</string>
     <string name="voice_test">Does it hear its name?</string>
     <string name="voice_test_start">Try it</string>
-    <string name="voice_test_now">Say “Amri” five times</string>
+    <string name="voice_test_now">Say “%1$s” five times</string>
     <string name="voice_test_good">Heard them all</string>
     <string name="voice_test_some">Heard %1$d of %2$d</string>
     <string name="voice_test_off">Not listening now</string>
     <string name="voice_say">What you can say</string>
-    <string name="say_note">Say it with its name in one breath: “Amri, cooler”. Two things at once work too. The short ones work without the internet, in Arabic.</string>
+    <string name="say_note">Say it with its name in one breath: “%1$s, cooler”. Two things at once work too. The short ones work without the internet, in Arabic.</string>
     <string-array name="say_kinds">
         <item>Air conditioning</item>
         <item>Sound and music</item>

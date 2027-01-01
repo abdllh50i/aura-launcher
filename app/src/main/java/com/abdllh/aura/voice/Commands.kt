@@ -153,16 +153,25 @@ internal sealed class Command {
         private val THINGS = listOf("الصوت", "الحراره", "المروحه", "الاضاءه", "المكيف").map { normalize(it) }
 
         /** Nothing but the name: called again, and the request is still to come. */
-        fun onlyName(heard: List<String>): Boolean = heard.isNotEmpty() && normalize(heard[0]).let { it.isNotEmpty() && it.split(' ').all { w -> w in NAMES || w == "يا" } }
+        fun onlyName(heard: List<String>): Boolean = heard.isNotEmpty() && normalize(heard[0]).split(' ').let { w -> CallName.lead(w).let { n -> n > 0 && w.drop(n).all { it == "يا" } } }
+
+        /** Is the name in one of [heard], or what a recogniser made of it? */
+        fun called(heard: List<String>): Boolean = heard.any { CallName.near(normalize(it).split(' ')) }
+
+        /** More words than a request needs, and the name is not among them. */
+        fun talk(soFar: String): Boolean = soFar.trim().split(' ').size >= 5 && !called(listOf(soFar))
+
+        /**
+         * Is [heard] nothing for the assistant? Asked where the ear was not sure of the name ([EarRules.SURELY]) and the recogniser had the same sound: when it has no name in it either, only a short and plain
+         * request counts ("زيد الصوت شوي"). People talk of calls, trips and songs; none begins on that.
+         */
+        fun strange(heard: List<String>): Boolean = !called(heard) && (heard.isEmpty() || talk(heard[0]) || parseAll(heard).let { c -> c.isEmpty() || c.any { it is Call || it is SearchPlace || it is PlaySong || it is OpenApp || it is Open } })
 
         /** What he said without the name before it, as it was written; empty while there is only the name. */
-        fun withoutName(heard: String): String = heard.trim().split(' ').dropWhile { w -> normalize(w).let { it in NAMES || it == "يا" } }.joinToString(" ")
-
-        /** What the recognisers write for the name at the sentence's beginning. */
-        private val NAMES = setOf("عمري", "عمر", "امري", "عامري", "amri", "omri", "amry")
+        fun withoutName(heard: String): String = heard.trim().split(' ').let { w -> w.drop(CallName.lead(w.map { normalize(it) })) }.joinToString(" ")
 
         fun parse(text: String): Command? {
-            val t = normalize(text).split(' ').let { all -> if (all.size > 1 && all[0] in NAMES) all.drop(1) else all }.joinToString(" ")
+            val t = CallName.uncalled(normalize(text).split(' ')).joinToString(" ")
             if (t.isBlank()) return null
             val words = t.split(' ')
             // each word also without a joined "و" (and), and "لل" (to the) read as "ال": "للبيت" is "البيت"
@@ -176,7 +185,7 @@ internal sealed class Command {
                 if (' ' in key) t.contains(key) else w.any { it == key || it.startsWith(key) }
             }
             fun word(vararg k: String) = k.any { raw -> val key = normalize(raw); w.any { it == key } }
-            val stop = has("طف", "طفي", "طفها", "وقف", "وقفها", "اوقف", "سكر", "اسكت", "pause", "stop")
+            val stop = has("طف", "طفي", "طفها", "وقف", "وقفها", "اوقف", "سكر", "اسكت", "pause", "stop") || t == "واقف" // ("وقّف" said alone, as some write it)
             // ("على" is written like "علّي" once normalised: only the verb counts. "قوّي الصوت" asks for more of it, "الصوت قوي" has had enough.)
             val raise = text.split(' ', '\n').any { it != "على" && normalize(it).let { n -> n == "علي" || n == "عل" || n == "عليه" } }
             val strong = words.indexOfFirst { it == "قوي" || it == "قويه" || it == "قو" }
@@ -263,10 +272,10 @@ internal sealed class Command {
             if (word("اكتم", "كتم", "mute")) return Mute
 
             // places and screens
-            val go = has("ودن", "وديني", "ودينا", "خذني", "خذنا", "وصلني", "وصلنا", "روح", "نروح", "رح", "طريق", "go", "take", "navigate")
+            val go = has("ودن", "وادني", "وادمي", "ودمي", "وديني", "ودينا", "خذني", "خذنا", "وصلني", "وصلنا", "روح", "نروح", "رح", "طريق", "go", "take", "navigate")
             if (has("البيت", "بيتي", "المنزل", "home") && go && !has("home screen")) return Navigate(true)
             if (has("الدوام", "الشغل", "العمل", "work") && go) return Navigate(false)
-            val dest = if (!go) null else after(words, "ودني", "وديني", "ودنا", "ودينا", "خذني", "خذنا", "وصلني", "وصلنا", "روح", "نروح", "رح", "take", "go", "navigate",
+            val dest = if (!go) null else after(words, "ودني", "وادني", "وادمي", "ودمي", "وديني", "ودنا", "ودينا", "خذني", "خذنا", "وصلني", "وصلنا", "روح", "نروح", "رح", "take", "go", "navigate",
                 drop = setOf("على", "الى", "الي", "لين", "عند", "me", "to", "the", "يا", "لي"))
             // (a university is no mosque: "جامعة" starts like "جامع")
             Place.values().firstOrNull { p -> has(*p.keys) && !(p == Place.MOSQUE && word("جامعه", "الجامعه") && !has("مسجد", "المسجد")) }?.let { p ->
@@ -368,8 +377,8 @@ internal sealed class Command {
                 else -> FEW
             }
             val set = n != null && n > MOST
-            // (the recognisers lose the end of "برّد" said alone: "بر")
-            val cool = w("برد", "ابرد", "بردي", "بردها", "بردنا", "بردلي", "بردوا", "cooler", "colder") || (words[0] == "بر" && (words.size == 1 || unit)) || t.contains("cool down")
+            // (the recognisers lose the end of "برّد" said alone: "بر", "برا")
+            val cool = w("برد", "ابرد", "بردي", "بردها", "بردنا", "بردلي", "بردوا", "cooler", "colder") || (words[0] == "بر" && (words.size == 1 || unit)) || t == "برا" || t.contains("cool down")
             val warm = w("دف", "دفي", "ادفى", "دفيها", "دفينا", "دفيني", "دفوا", "سخن", "سخنها", "سخني", "warmer") || t.contains("warm up")
             if (h("البروده", "بروده", "coolness")) return Air(if (down) AirAsk.WARMER else AirAsk.COLDER, steps)
             val tooMuch = w("قوي", "قويه", "عالي", "عاليه", "مزعج", "مزعجه", "strong", "loud")
