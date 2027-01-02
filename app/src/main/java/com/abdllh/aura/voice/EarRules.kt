@@ -7,6 +7,8 @@ package com.abdllh.aura.voice
  * No Android in it (EarRulesTest).
  */
 internal class EarRules(
+    /** Does the car stand so already that this one of [LOCAL] would change nothing? Who asks for it most likely said its opposite, which sounds much the same. */
+    private val already: (Command) -> Boolean = { false },
     /** How sure of the name it must be (before the sigmoid). */
     private val limit: () -> Float
 ) {
@@ -43,6 +45,9 @@ internal class EarRules(
     /** Somebody is speaking now, or was less than a quarter of a second ago. */
     val speech: Boolean get() = mode == Mode.REQUEST && spoke && quiet < 3
 
+    /** What it took him to ask for in this turn, and would have changed nothing: nobody acted on it ([already]). */
+    @JvmField var doubted: Command? = null
+
     /** The name's number in the row it was last heard in, for the log. */
     @JvmField var score = 0f
 
@@ -61,6 +66,7 @@ internal class EarRules(
     fun request(deafMs: Int) {
         mode = Mode.REQUEST
         at = t
+        doubted = null
         spoke = false
         quiet = 0
         deaf = deafMs / STEP_MS + if (deafMs > 0) 1 else 0
@@ -83,6 +89,7 @@ internal class EarRules(
                 last = t
                 at = t
                 mode = Mode.AFTER
+                doubted = null
                 return Event.Name
             }
             Mode.AFTER -> {
@@ -125,6 +132,8 @@ internal class EarRules(
         if (best == 0) return null
         for (i in 0..LOCAL.size) sum += Math.exp((r[o + NONE + i] - top).toDouble())
         if (1.0 / sum < SURE) return null
+        // ("turn it on" for "turn it off" while it is off: the recogniser, who gets the same sound, decides)
+        LOCAL[best - 1].let { if (already(it)) { doubted = it; return null } }
         mode = Mode.OFF
         return Event.Ask(best - 1)
     }
@@ -137,7 +146,7 @@ internal class EarRules(
         private const val WAIT = 5
         /** How sure it must be in each step after the name that he speaks on. Measured: 99.4 of 100 such noticed (98.1 with a plain yes from the third on), one in 200 imagined, which costs a second. */
         private val ON = floatArrayOf(2f, 0f, -1f, -1f, -1f)
-        /** From here on a name is a name. Below it the recogniser is asked too ([Command.strange]): of a hundred real calls four are there, and two in three of the false ones. */
+        /** From here on a name is a name. Below it the recogniser is asked too ([Command.strange]): of a hundred real calls five are there, and two in three of the false ones. */
         private const val SURELY = 2.5f
         /** The number is at its highest within so many steps. */
         private const val TOP = 5

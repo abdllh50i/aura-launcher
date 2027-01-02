@@ -15,7 +15,8 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * The car's air conditioning by its own buttons: the CAN box takes a press of each of them and passes it on to the car ([CarWire.airOrder]), and lets it go again 50 ms later. Tried on the owner's
- * car on 2026-12-31, each by itself and with the owner's word on it; [Key.POWER] is the only one here without one. What it stands at the box says only when it is asked ([ask]): [CarClimate].
+ * car on 2026-12-31, each by itself and with the owner's word on it; [Key.POWER] is the only one here without one. For on and off there is better: an order for each ([Said]), seen to work by the car's
+ * own answers on 2027-01-02. What it stands at the box says only when it is asked ([ask]): [CarClimate].
  *
  * The order goes to the box's port itself, where the firmware's CAN app also writes: it has a door of its own for such orders, but that one refuses the inside air for this car. The port is open to
  * every app of this unit; should it not be one day, the unit's own shell writes the same bytes, as it did in the trials.
@@ -26,6 +27,9 @@ object CarAir {
         POWER(0, 0x80), COOL(0, 0x02), INSIDE(0, 0x04), FRONT(0, 0x10), WAY(0, 0x40),
         FAN_UP(1, 0x02), FAN_DOWN(1, 0x01), WARMER(3, 0x02), COLDER(3, 0x01)
     }
+
+    /** What the car does when it is told to by number ([CarWire.said]): the same each time, where the power button does the other of the two. */
+    enum class Said(val n: Int) { OFF(3), ON(4) }
 
     private const val TAG = "AuraCarAir"
     private const val PORT = "/dev/ttyS2"
@@ -58,17 +62,22 @@ object CarAir {
     internal fun lasts(times: Int): Long = times * (HELD_MS + if (times == 1) APART_MS else STEPS_MS)
 
     /** One press of [key], or [times] of them one after another ("نزّل الحرارة ثلاث درجات"). Main thread; it is on its way when this returns. */
-    fun press(ctx: Context, key: Key, times: Int = 1) {
+    fun press(ctx: Context, key: Key, times: Int = 1) = go(ctx, key.name, times) { send(key) }
+
+    /** Tells it to. As [press]. */
+    fun say(ctx: Context, what: Said) = go(ctx, what.name, 1) { send(what) }
+
+    private fun go(ctx: Context, name: String, times: Int, send: () -> String?) {
         if (waiting.get() >= MOST) return
         waiting.incrementAndGet()
         worker.execute {
             try {
                 for (i in 0 until times) {
-                    val why = send(key)
+                    val why = send()
                     if (why != null) {
                         failed++
                         lastError = why
-                        Log.w(TAG, "$key: $why")
+                        Log.w(TAG, "$name: $why")
                         Snack.show(ctx, R.string.climate_failed)
                         break
                     }
@@ -97,17 +106,21 @@ object CarAir {
         }
     }
 
-    /** Null: it went out. */
-    private fun send(key: Key): String? {
-        val down = CarWire.airOrder(key.at, key.bit)
-        val up = CarWire.airOrder(0, 0)
+    private fun send(key: Key): String? = out(key.name, CarWire.airOrder(key.at, key.bit), CarWire.airOrder(0, 0)) { PlayedAir.press(key) }
+    private fun send(what: Said): String? = out(what.name, CarWire.said(what.n)) { PlayedAir.say(what) }
+
+    /** Null: [parts] went out, one after the other with [HELD_MS] between them (a button's press and its letting go). [play]: what the car that is not there does. */
+    private fun out(name: String, vararg parts: ByteArray, play: () -> Unit): String? {
         if (played) {
-            Log.i(TAG, "$key ${CarWire.hex(down)} ${CarWire.hex(up)}")
-            PlayedAir.press(key)
+            Log.i(TAG, "$name ${parts.joinToString(" ") { CarWire.hex(it) }}")
+            play()
             return null
         }
-        val own = if (byShell) null else itself { fd -> write(fd, down); try { Thread.sleep(HELD_MS) } finally { write(fd, up) } } ?: return null
-        val shell = shell(down, up)
+        val own = if (byShell) null else itself { fd ->
+            write(fd, parts[0])
+            for (i in 1 until parts.size) try { Thread.sleep(HELD_MS) } finally { write(fd, parts[i]) }
+        } ?: return null
+        val shell = shell(parts)
         byShell = shell == null // (once it had to go this way the next one does at once; if that failed too, both are tried again)
         return shell?.let { listOfNotNull(own, it).joinToString("; ") }
     }
@@ -131,8 +144,8 @@ object CarAir {
 
     private fun echo(b: ByteArray) = "printf '${b.joinToString("") { "\\x%02x".format(it) }}' > $PORT"
 
-    private fun shell(down: ByteArray, up: ByteArray): String? {
-        val r = LocalAdb.run("${echo(down)} && sleep 0.05 && ${echo(up)} && echo sent", 4000)
+    private fun shell(parts: Array<out ByteArray>): String? {
+        val r = LocalAdb.run(parts.joinToString(" && sleep 0.05 && ") { echo(it) } + " && echo sent", 4000)
         return if (r.ok && r.output.contains("sent")) null else "shell: ${r.output.trim().take(120)}"
     }
 

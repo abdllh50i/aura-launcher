@@ -2269,7 +2269,7 @@ taught one by one, `WakeWord`, `WakeNegatives`, `OfflineCommands`, `EnrollDialog
 **The ear** (`assets/voice/amri.ear`, 5.1 MB; `Ear.kt`, `tools/ear/ear.c`). One small network over the microphone's sound as it comes, an answer every 80 ms. Its first part is Google's pre-trained
 `speech_embedding` (Apache 2.0, by way of openWakeWord's ONNX files), taught on by us: 32 mel bands every 10 ms in, 96 numbers every 80 ms out. Heads of our own stand on it: eight for each **name** (12 steps
 of context, one output; what the app gets is their mean, added up in the engine) and one for the **requests** (33 steps, 28 outputs: none, twenty-six short requests in the order of `EarRules.LOCAL`, and "somebody is
-speaking"). Nothing has to be recorded by the owner, and nothing said is kept or sent: the recogniser gets sound only after the name. The engine is 400 lines of C without a library (NEON on the unit, SSE here),
+speaking"). Nothing has to be recorded to use it, and nothing said is kept or sent: the recogniser gets sound only after the name. The engine is 400 lines of C without a library (NEON on the unit, SSE here),
 97 million multiply-adds a second (27 of them the heads'); `tools/ear/build.sh <ndk>` builds `libaura-ear.so` for both ABIs and `ear_main`, the same code over a raw file, to time it. The file says for each head where its
 numbers go (`EAR2`): heads with the same place are added.
 
@@ -2280,10 +2280,10 @@ chosen name counts, and the other one is a word like any other. `CallName.writte
 asked for ("شغل أغنية سندباد"). The system's own name stays AMRI, عمري.
 
 **The rules** (`EarRules.kt`, no Android in it, `EarRulesTest`). The name counts when its logit passes the limit of the sensitivity in Settings (`CallName.limits`, each name its own), once in 1.5 s.
-A request counts from .8, and not while he still speaks. Whether he speaks on after the name is asked in each of the next five steps, and less is enough each time (`EarRules.ON`): a short word straight after it
+A request counts from .8, and not while he still speaks; one that would change nothing, as the car stands (`CarClimate.already`: "off" while the air conditioning is off), is left to the recogniser, since "شغّل المكيف" and "قفّل المكيف", said fast, are one sound apart (beta.29). Whether he speaks on after the name is asked in each of the next five steps, and less is enough each time (`EarRules.ON`): a short word straight after it
 ("غرندايزر وقف") was taken for silence when the first steps were left out. `WakeGuard`: every wake he did not mean (nothing asked, tapped away, "خلاص") raises the limit by .8, at most 2.4, fading over ten minutes each; one that was
 meant takes it back. `WakeDiary` keeps the last sixty wakes as numbers for the Screen check: no sound, no words.
-**A second opinion:** the recogniser gets the name's own sound too. Where the ear was not sure (`EarRules.SURELY`: two to four real calls in a hundred, and more than half of the false ones) and there is nothing like a name in what it
+**A second opinion:** the recogniser gets the name's own sound too. Where the ear was not sure (`EarRules.SURELY`: four to six real calls in a hundred, and more than half of the false ones) and there is nothing like a name in what it
 writes (`CallName.near`: the letters recognisers mix up count as one, one may be wrong), only a short plain request counts; no call, trip or song begins on it, talk that goes on past five words is left alone after half a second, its words
 do not show on the card, and the card goes without a word (`Command.strange`, `Amri.leave`).
 Who asks for something begins with it, and in talk the same word stands anywhere ("عندي شغل", "امس كان الجو حر"): without the name in the text a request counts only where it stands first, also after "ممكن", "لو سمحت" and the like; where the
@@ -2330,22 +2330,37 @@ setting. So that the next number would be worth something the talk was cut in tw
 "غرندايزر" gained from it, "سندباد" was rare already. Since beta.25 "غرندايزر" has eight heads taught with both parts; "سندباد" has the five of that test that came first and three of beta.24's lessons, which together did best on the films below. That talk
 can no longer examine them (they wake once in the three times 14.6 hours, which says only that they learnt it); the films no lesson has seen still can: at 92, 93, 94 and 95 heard of 100 "غرندايزر" wakes 5, 12, 21 and 30 times in the 18.8 hours below, where beta.24 woke 15, 21, 29 and 33 times.
 Reading the number over two to six steps instead of one brought nothing, nor did a limit that goes with the noise.
+**The owner's own voice** (beta.29). On 2027-01-02 a recording of the owner came: both names, ten and eleven times, four requests, six other words, 75 seconds, said in the car and taken down by a phone through the car's hands-free line, which cuts everything over 3.7 kHz. Beta.25 to beta.28's heads heard **22 of 100** of those calls of "سندباد" and **48** of "غرندايزر" as they are on it, and 6 and 20 over the sounds of a drive, where the computer voices of their exam got 92. So the exam had measured the voices, not people: real calls are said in .45 s and run together, the s is a breath. The narrow line alone does no harm to a computer voice, nor do speed and pitch alone.
+What was done: every call of the recording many times over, each time a little faster or slower, higher or lower, with an s put back, the cut sounds guessed, a request of the same voice behind it, in the cabin and over its sounds; the computer voices once more, 5 to 60 % faster and through such a line; and both beside the whole of what the heads learnt before, eight new heads a name (176 rows of a step from the bank, 144 of the faster voices, 128 of the recording). To have an honest number two heads each were first taught with one half of the calls and examined on the other. At the normal setting, calls **no lesson had**, of 100:
+
+| | quiet | town 15 dB | motorway 10 dB | motorway 5 dB | music 10 dB | all |
+| --- | --- | --- | --- | --- | --- | --- |
+| سندباد, beta.28 | 10 | 7 | 6 | 3 | 6 | 6 |
+| سندباد, **beta.29** | 98 | 85 | 72 | 54 | 69 | 76 |
+| غرندايزر, beta.28 | 43 | 30 | 11 | 3 | 15 | 20 |
+| غرندايزر, **beta.29** | 98 | 90 | 86 | 68 | 83 | 85 |
+
+It is one voice and one recording, through a telephone line: how the unit's own microphone hears the same calls in the real cabin is not in these numbers. The recording stays on the owner's PC; in the public app are only the heads' numbers that were taught with it. Mixing beta.28's heads in made the real calls worse.
+The head of the short requests was taught on in the same way, first without the owner's requests (then "شغّل المكيف" was taken for "طفّ المكيف" in 3 of 64 over a road, where it had been 11), then with them.
+
 Seven voices, eleven hours of films and series and twenty songs were kept out of all that. Counted on those, at the three settings (calls: ten kinds of sound, from a quiet car to a motorway as loud as the voice):
 
 | | limit | calls heard of 100 | 6.3 h of Arabic films, loud and again quiet | 5 h of other series | 1.1 h of songs | near words, an hour |
 | --- | --- | --- | --- | --- | --- | --- |
-| سندباد, strict | 2.4 | 89 | 0 | 2 | 0 | .2 |
-| سندباد, **normal** | 1.5 | 92 | 2 | 3 | 0 | .5 |
-| سندباد, relaxed | .5 | 95 | 9 | 5 | 0 | 1.2 |
-| غرندايزر, strict | 3.0 | 89 | 0 | 1 | 0 | 0 |
-| غرندايزر, **normal** | 1.5 | 92 | 4 | 1 | 0 | 0 |
-| غرندايزر, relaxed | .6 | 95 | 18 | 6 | 1 | 1.4 |
+| سندباد, strict | 2.6 | 84 | 2 | 1 | 0 | .5 |
+| سندباد, **normal** | 1.5 | 90 | 2 | 5 | 0 | .5 |
+| سندباد, relaxed | .9 | 93 | 8 | 7 | 1 | 1.0 |
+| غرندايزر, strict | 2.4 | 87 | 0 | 2 | 0 | 0 |
+| غرندايزر, **normal** | 1.5 | 90 | 4 | 2 | 0 | .5 |
+| غرندايزر, relaxed | .6 | 92 | 14 | 6 | 0 | 1.2 |
+| سندباد, normal (beta.28) | 1.5 | 92 | 2 | 3 | 0 | .5 |
+| غرندايزر, normal (beta.28) | 1.5 | 92 | 4 | 1 | 0 | 0 |
 | عمري (beta.23), normal | 1.9 | 95 | 1 in the loud ones | - | 1 | 7.5 |
 
-At the normal setting, سندباد / غرندايزر: quiet 100 / 100, town at 15 dB 98 / 98, motorway at 10 dB 98 / 97, at 5 dB 90 / 90, at 0 dB 63 / 58, music at 10 dB 96 / 98, at 5 dB 91 / 93. Talk that begins with a near word (سندان، امتداد، من دبي، جراند مول، رايزر ...:
-sixteen sentences, each at eight places against the ear's 80 ms steps) stays under that setting's limit; the plain name, said by a voice no lesson had, passes it at all eight.
-The streams are made of the words that come closest to a name, far denser than a drive: they compare versions, they are not what the car will see. Requests at .8, right / wrong: quiet 99 / .5 %, motorway at 10 dB 91 / 1.7, at 5 dB 65 / 2.6, music at 10 dB 89 / .8;
-what is not sure goes to the recogniser. **Not known until it runs on the unit:** his own voice, the real cabin, the
+At the normal setting, سندباد / غرندايزر: quiet 98 / 99, town at 15 dB 99 / 98, motorway at 10 dB 96 / 95, at 5 dB 85 / 85, at 0 dB 52 / 50, music at 10 dB 96 / 96, at 5 dB 90 / 89. Talk that begins with a near word (سندان، امتداد، من دبي، جراند مول، رايزر ...) stays under that setting's limit.
+One clear and slow "سندباد" of a voice no lesson had lies just under it now, where beta.28 heard it.
+The streams are made of the words that come closest to a name, far denser than a drive: they compare versions, they are not what the car will see. Requests at .8, right / wrong, in all ten kinds of sound: 81 / .7 % (beta.28: 80 / .8), by voices made faster and sent through a telephone line 76 / 2.9 (70 / 2.9), other talk taken for one 1.2 % (1.9);
+what is not sure goes to the recogniser. **Not known until it runs on the unit:** the real cabin and its microphone, the
 engine's time on the A53, and whether the Google app there reads the sound it is given. The cartoons' own songs have these names in them and may wake it.
 
 **The unit's own code, here:** the x86 image of Android TV 36 (`system-images;android-36;android-tv;x86`) translates armeabi-v7a, which the phone images no longer do. `ear_main` of that ABI gives there what the PC's gives (five minutes of sound, largest difference 4.5e-5), and the release file itself installs and runs, the ear included.
@@ -4089,13 +4104,14 @@ The owner's words, once the box spoke: "المفروض اقدر اتحكم اف�
 
 | Byte and bit | Button | On the owner's car |
 |---|---|---|
-| b0 80 | on and off | sent four times, **no word on it yet** |
+| b0 80 | on and off | sent four times, **no word on it yet**; since beta.29 only used where the two orders below do nothing |
 | b0 02, 04, 10, 40 | A/C, inside air, front window, direction of the air | work |
 | b1 02, 01 | more and less fan | work |
 | b3 02, 01 | warmer, colder | work |
 | b0 01, 20, 08; b1 04, 08; b2; b5 04 | full cold, automatic, outside air; rear window, both sides alike; face, feet, glass; the lock behind | do nothing, or no word on them. Not in AMRI |
 
 * `CarAir` writes to the box's port itself, `/dev/ttyS2`: 666 and SELinux permissive on this unit, the firmware's CAN app has it open too and set it up (38400), and ten bytes in one `write` are not torn by its own. 50 ms between press and let go. The firmware's door for apps, the broadcast `com.nwd.ACTION_CAN_AC_CONTROL`, was not used: for this car its code refuses the inside air. Should the port not open, the unit's own adbd writes the same bytes (that is how the trials went), and if that fails too a line at the bottom says so. **Not tried on the unit:** AMRI's own `write`; the shell's is.
+* **On and off are two orders of their own** (2.0.0-beta.29: `CarWire.said`, `CarAir.Said`): `2E A6 02 <number> <value> <check>`, the list the maker's own voice control asks by. On the owner's car on 2027-01-02, pressed by the owner one at a time, with the box asked for the climate's state once a second: **3 is off** (twice, `0C 01 00 03` became `04 00 00 03`) and **4 is on**; 6 is air from outside (`0C` became `08`), 5 most likely air from inside. They do the same however it stands, where the button does the other of the two, so `CarClimate.power` sends them, looks what came of it, and only if nothing did presses the button, and then the fan. 7, 8, 9 and 16 to 24 with the value 0 did nothing, nor did 2 and 13 to 23 of the maker's other list (`2E EF 03 7D <number> 01`). **No order for the doors' locks** was found, neither there nor in the firmware for any car with this box: it only knows settings about them.
 * At most two presses wait, so a finger that stays does not run on after it is gone.
 * **The bar** (`ClimateBar`): the row's seventh tile opens it over whatever screen is up, between that and the row, x 16..1008, y 396..508. It is a `Sheet` of a third kind (`low`): glass on a picture of what is under it, no dimming, up from the row in 240 ms. It closes at a touch outside (which does what it touches, as beside the quick settings), at a second tap on the tile, with the screen, and 10 s after the last touch. Warmer, colder and the fan answer when the finger comes down and go on every 300 ms while it stays; the others when it is let go. No number and no "on" anywhere, since the car never says. What a press gives back is the tick and a light in its button.
 * The tile is there only where `can_config_app_cartype_json` names the parser `changan.raise` and the port exists. Six tiles stand where they stood; seven have 102 px each and a narrower lens (`lens7-*`, `tools/glass/glass.py`).
@@ -4129,7 +4145,7 @@ The owner's words, once the box spoke: "المفروض اقدر اتحكم اف�
 * The firmware answers such a message with a window of its own over the whole screen, ten seconds at each change. It is put away first (`car_config_air_switch`, in `CarPopup` like the doors' window) and given back where the box has no answer.
 * **The bar** shows the degrees, the fan and what is lit; the row's tile shows the degrees while it runs. A change on the car's own panel comes up in the volume's place.
 * **By voice**: "خل المكيف على 21", "ارفع المروحة", "وش حرارة المكيف". The car has buttons only, so `AirReach` presses, looks what came of it, presses the rest; how far one press goes is learnt (`airStep`). What is answered is what the car says afterwards, and "ضغطت الزر والمكيف ما تغيّر" when it says the same as before. A car that does not answer gets its buttons pressed, as in beta.25.
-* Without a car: `debug.aura.air 1` plays one that answers (`PlayedAir`); `debug.aura.air.dumb 1` one that does not move, `.step 2` one that goes by whole degrees, `.nopower 1` one whose power button does nothing. `am broadcast -a com.abdllh.aura.debug.CAR --es air WARMER` turns it on its own panel.
+* Without a car: `debug.aura.air 1` plays one that answers (`PlayedAir`); `debug.aura.air.dumb 1` one that does not move, `.step 2` one that goes by whole degrees, `.nopower 1` one whose power button does nothing, `.nosaid 1` one that does not know the orders by number. `am broadcast -a com.abdllh.aura.debug.CAR --es air WARMER` turns it on its own panel.
 
 **Trips by voice.** Said on the road, so no finger is needed any more: a place found starts by itself also when another trip runs (`PlaceInbox.voiceGo`: a moment to take it back, then it goes; from the phone the banner asks as before), "أقرب ..." picks the nearest good one instead of a list, "انهي المشوار", "وصلنا" and "وقف الطريق" end it, and where the search finds nothing under the recogniser's first guess its others are tried.
 

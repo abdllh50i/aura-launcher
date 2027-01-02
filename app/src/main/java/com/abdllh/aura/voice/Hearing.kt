@@ -31,7 +31,7 @@ internal object Hearing {
 
     private val main = Handler(Looper.getMainLooper())
     private val guard = WakeGuard()
-    private val rules = EarRules { limit }
+    private val rules = EarRules({ com.abdllh.aura.system.CarClimate.already(it) }) { limit }
     /** How sure the ear must be of the name now: the setting's, and what the last unmeant wakes add. */
     @Volatile private var limit = CallName.SINDIBAD.limits[1]
     private var loop: SoundLoop? = null
@@ -123,6 +123,9 @@ internal object Hearing {
 
     /** The name's number when it was last heard, before the sigmoid. */
     val score: Float get() = synchronized(rules) { rules.score }
+    /** A request it heard and left to the recogniser ([EarRules.doubted]). */
+    val doubted: Command? get() = synchronized(rules) { rules.doubted }
+
     /** ...and was it the name beyond doubt ([EarRules.sure])? */
     val sure: Boolean get() = synchronized(rules) { rules.sure }
 

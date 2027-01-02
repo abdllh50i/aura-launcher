@@ -42,6 +42,8 @@ object CarWire {
 
     /** What goes to the box for the air conditioning: six bytes with one button's bit in them, and the same with none when it is let go. */
     const val ORDER_AIR = 0x86
+    /** What the maker's own voice control asks of the car, by number ([said]). */
+    const val ORDER_SAID = 0xA6
 
     /** What goes to the box as a question: the kind of message that is to be the answer, and which of its sort. It changes nothing in the car. */
     const val QUESTION = 0x90
@@ -221,6 +223,9 @@ object CarWire {
 
     /** One button of the air conditioning held: [bit] in the byte [at] of the six. No bit: let go. */
     fun airOrder(at: Int, bit: Int) = makeRaw(ORDER_AIR, *IntArray(6) { if (it == at) bit else 0 })
+
+    /** The thing with the number [what], as if it had been asked for by voice: no button, so it does the same however things stand. */
+    fun said(what: Int, value: Int = 0) = makeRaw(ORDER_SAID, what, value)
 
     /** "What is your [kind]?", of a kind that has several: of its [which]. */
     fun question(kind: Int, which: Int = 0) = makeRaw(QUESTION, kind, which)

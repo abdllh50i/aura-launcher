@@ -12,11 +12,10 @@ import java.util.Locale
  * does not, the buttons are pressed as they were asked for ([blind]) and nothing more is claimed.
  */
 internal object ClimateTalk {
-    /** The button of it, and what is said when nobody can tell what came of it. */
-    private fun plain(ask: Command.AirAsk): Pair<CarAir.Key, Int>? = when (ask) {
-        // (its power button turns it off when it runs; a stronger fan brings it on and never takes it off)
-        Command.AirAsk.ON -> CarAir.Key.FAN_UP to R.string.amri_air_on
-        Command.AirAsk.OFF -> CarAir.Key.POWER to R.string.amri_air_off
+    /** The button of it (on and off have none here: they are orders of their own, [CarAir.Said]), and what is said when nobody can tell what came of it. */
+    private fun plain(ask: Command.AirAsk): Pair<CarAir.Key?, Int>? = when (ask) {
+        Command.AirAsk.ON -> null to R.string.amri_air_on
+        Command.AirAsk.OFF -> null to R.string.amri_air_off
         Command.AirAsk.WARMER -> CarAir.Key.WARMER to R.string.amri_air_warmer
         Command.AirAsk.COLDER -> CarAir.Key.COLDER to R.string.amri_air_colder
         Command.AirAsk.FAN_UP -> CarAir.Key.FAN_UP to R.string.amri_air_fan_up
@@ -31,7 +30,7 @@ internal object ClimateTalk {
     /** The car says nothing of it: the button, as often as was asked for. What to answer, and whether that is a refusal. */
     fun blind(c: Context, cmd: Command.Air): Pair<String, Boolean> {
         val (key, said) = plain(cmd.ask) ?: return c.getString(R.string.amri_air_ask) to true
-        CarAir.press(c, key, cmd.times)
+        if (key != null) CarAir.press(c, key, cmd.times) else CarAir.say(c, if (cmd.ask == Command.AirAsk.ON) CarAir.Said.ON else CarAir.Said.OFF)
         return c.getString(said) to false
     }
 

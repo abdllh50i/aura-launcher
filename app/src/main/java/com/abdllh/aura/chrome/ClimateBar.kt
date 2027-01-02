@@ -55,7 +55,7 @@ internal class ClimateBar(ctx: Context) : Sheet(ctx, low = Rect(X, Y, X + W, Y +
             row.addView(v, at(x, PAD, w, KEY_H))
             x += w + GAP
         }
-        power = Key(ctx, R.drawable.ic_power, 0, R.string.climate_power, POWER_W, 32) { go(CarAir.Key.POWER) }
+        power = Key(ctx, R.drawable.ic_power, 0, R.string.climate_power, POWER_W, 32) { turn() }
         put(power, POWER_W)
         put(rocker(temp, CarAir.Key.COLDER, R.string.climate_colder, { Palette.accentInk }, CarAir.Key.WARMER, R.string.climate_warmer, { warm() }), ROCKER_W)
         put(rocker(fan, CarAir.Key.FAN_DOWN, R.string.climate_fan_down, { Palette.ink }, CarAir.Key.FAN_UP, R.string.climate_fan_up, { Palette.ink }), ROCKER_W)
@@ -81,6 +81,15 @@ internal class ClimateBar(ctx: Context) : Sheet(ctx, low = Rect(X, Y, X + W, Y +
     }
 
     private fun go(key: CarAir.Key) = CarAir.press(context, key)
+
+    /** What the power button asked for last, where the car does not say how it stands. */
+    private var asked = true
+
+    /** On or off, the other of the two; not known: off first. */
+    private fun turn() {
+        asked = CarClimate.running?.not() ?: !asked
+        CarClimate.power(context, asked) {}
+    }
 
     /** Minus and plus on one plate, what they are of between them. */
     private fun rocker(middle: Key, less: CarAir.Key, lessWord: Int, lessInk: () -> Int, more: CarAir.Key, moreWord: Int, moreInk: () -> Int): View = FrameLayout(context).apply {

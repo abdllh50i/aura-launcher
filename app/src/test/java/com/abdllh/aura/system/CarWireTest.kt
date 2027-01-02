@@ -85,6 +85,9 @@ class CarWireTest {
         assertEquals("2E860610000000000063", order(CarAir.Key.FRONT))
         assertEquals("2E860640000000000033", order(CarAir.Key.WAY))
         assertEquals("2E8606800000000000F3", order(CarAir.Key.POWER))
+        // ...and those by number, after which the car itself said "off" and "on" (2027-01-02)
+        assertEquals("2EA602030054", CarWire.hex(CarWire.said(CarAir.Said.OFF.n)).replace(" ", ""))
+        assertEquals("2EA602040053", CarWire.hex(CarWire.said(CarAir.Said.ON.n)).replace(" ", ""))
     }
 
     /** What the owner's box was asked on 2027-01-01, and what it said. */

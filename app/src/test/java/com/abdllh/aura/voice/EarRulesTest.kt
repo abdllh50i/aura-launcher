@@ -50,6 +50,28 @@ class EarRulesTest {
         assertTrue(heard[1].first - heard[0].first <= 6)
     }
 
+    /** "Turn it on" and "turn it off" are one sound apart: what would change nothing is left to the recogniser. */
+    @Test fun whatIsSoAlready() {
+        val off = EarRules.LOCAL.indexOf(Command.Air(Command.AirAsk.OFF))
+        val r = EarRules({ it == Command.Air(Command.AirAsk.OFF) }) { 2.9f }
+        fun row(name: Float = -8f, ask: Int = -1, voice: Float = -4f) = FloatArray(EarRules.OUTS) { -4f }.let { q ->
+            q[0] = name; q[2] = if (ask < 0) 3f else 0f; if (ask >= 0) q[3 + ask] = 6f; q[EarRules.OUTS - 1] = voice
+            r.row(q)
+        }
+        assertEquals(Event.Name, row(name = 5f, voice = 4f))
+        assertEquals(Event.GoesOn, row(voice = 4f))
+        repeat(8) { assertNull(row(voice = 4f)) }
+        repeat(3) { assertNull(row(ask = off)) }
+        assertEquals(Command.Air(Command.AirAsk.OFF), r.doubted)
+        assertEquals(Event.Ended, (1..12).firstNotNullOf { row() })
+        r.name()
+        repeat(20) { row() }
+        assertEquals(Event.Name, row(name = 5f, voice = 4f))
+        assertNull(r.doubted)
+        repeat(4) { row() }
+        assertEquals(Event.Ask(off - 1), row(ask = off - 1))
+    }
+
     @Test fun howSureOfTheName() {
         limit = 1.5f
         rows(1, name = 2.45f, speech = true)

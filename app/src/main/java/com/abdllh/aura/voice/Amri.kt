@@ -321,6 +321,8 @@ object Amri {
                     recognizer != null -> {}
                     // he spoke on after the name, and only the recogniser would know what it was: once more, after the chime (without the internet that would end the same way)
                     asked == 0 && online(c) -> ask(c, s)
+                    // (nobody else to ask: what the ear made of it changes nothing, and says how things stand)
+                    Hearing.doubted != null -> { val k = Hearing.doubted!!; release(); act(c, listOf(k), null) }
                     else -> finish(c, AmriOverlay.Mode.ERROR, c.getString(if (online(c)) R.string.amri_not_understood else R.string.amri_offline_short), null)
                 }
             }

@@ -18,8 +18,8 @@ enum class CallName(
     /** What a recogniser writes when it is said, after [Command.normalize]: in Arabic it is no everyday word, and each of them spells it its own way. */
     private val written: Regex
 ) {
-    SINDIBAD("sindibad", R.string.name_sindibad, 0, floatArrayOf(2.4f, 1.5f, .5f), Regex("(ال)?[سص][اي]?ن([دتط][اي]?)?ب[اي]?[دتط]|si[nm]?d?i?bad")),
-    GRENDIZER("grendizer", R.string.name_grendizer, 1, floatArrayOf(3f, 1.5f, .6f), Regex("(ال)?[غجقكگڨخف]ر[ايو]?(ن?[دت][ايه]{0,3}[زسذ][اي]?ر|ن[دت]اي[زسذ])|gr[aei]+n?d[aeiy]+[sz]er"));
+    SINDIBAD("sindibad", R.string.name_sindibad, 0, floatArrayOf(2.6f, 1.5f, .9f), Regex("(ال)?[سص][اي]?ن([دتط][اي]?)?ب[اي]?[دتط]|si[nm]?d?i?bad")),
+    GRENDIZER("grendizer", R.string.name_grendizer, 1, floatArrayOf(2.4f, 1.5f, .6f), Regex("(ال)?[غجقكگڨخف]ر[ايو]?(ن?[دت][ايه]{0,3}[زسذ][اي]?ر|ن[دت]اي[زسذ])|gr[aei]+n?d[aeiy]+[sz]er"));
 
     internal fun wrote(word: String): Boolean = written.matches(word)
 

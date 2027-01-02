@@ -11,6 +11,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.abdllh.aura.car.CarPopup
 import com.abdllh.aura.util.Prefs
+import com.abdllh.aura.voice.Command
 import org.json.JSONObject
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -52,6 +53,18 @@ object CarClimate {
     val way: Int? get() = rule.way
     val running: Boolean? get() = rule.running
     fun on(bit: Int): Boolean? = rule.on(bit)
+
+    /** Does it stand so already that [cmd] would change nothing? Not known: no. Any thread. */
+    internal fun already(cmd: Command): Boolean {
+        val want = cmd as? Command.Air ?: return false
+        return when (want.ask) {
+            Command.AirAsk.ON -> running == true
+            Command.AirAsk.OFF -> running == false
+            Command.AirAsk.INSIDE -> want.to == 1f && on(ClimateRule.INSIDE) == true
+            Command.AirAsk.FRONT -> want.to == 1f && on(ClimateRule.FRONT) == true
+            else -> false
+        }
+    }
 
     /** Somebody looks at all of it just now (the climate's bar is open): it is asked quicker, and no change needs to be shown elsewhere. */
     var watched = false
@@ -222,23 +235,23 @@ object CarClimate {
         on(rule.now)
     }
 
-    /** Switches it on or off; [done]: what it does then, or null when nobody knows. Its power button does the other of the two each time, and a stronger fan may bring it on but never takes it off. */
+    private var powers = 0
+
+    /** Switches it on or off by the car's own order for it, which does the same however it stood; [done]: what it does then, or null when nobody knows. */
     fun power(ctx: Context, on: Boolean, done: (Boolean?) -> Unit) {
-        val before = running
-        if (before == on) return done(on)
-        val first = if (on && before == null) CarAir.Key.FAN_UP else CarAir.Key.POWER
-        press(ctx, first, 1) { a ->
-            val now = running
-            val then = when {
-                now == on -> null
-                // (the fan did not bring it on; or it blows as hard as it can, and is on)
-                first == CarAir.Key.FAN_UP -> if (a == null || a.fan > 0) null else CarAir.Key.POWER
-                now == null -> null // (what the press did nobody knows: not once more)
-                before == null -> CarAir.Key.POWER // (it stood so already, and the press turned it the other way)
-                else -> if (on) CarAir.Key.FAN_UP else CarAir.Key.FAN_DOWN // (its power button does nothing)
-            }
-            if (then == null) done(now) else press(ctx, then, if (then == CarAir.Key.FAN_DOWN) fan ?: 1 else 1) { done(running) }
-        }
+        if (running == on) return done(on)
+        val mine = ++powers
+        CarAir.say(ctx, if (on) CarAir.Said.ON else CarAir.Said.OFF)
+        main.postDelayed({
+            // (asked for the other of the two meanwhile: that one counts)
+            Settling { if (running == null || running == on || mine != powers) done(running) else byButtons(ctx, on, done) }
+        }, CarAir.lasts(1))
+    }
+
+    /** ...and where that order does nothing, as another car behind the same box may have it: its power button, which does the other of the two each time, and then its fan. */
+    private fun byButtons(ctx: Context, on: Boolean, done: (Boolean?) -> Unit) = press(ctx, CarAir.Key.POWER, 1) {
+        if (running == null || running == on) done(running)
+        else press(ctx, if (on) CarAir.Key.FAN_UP else CarAir.Key.FAN_DOWN, if (on) 1 else fan ?: 1) { done(running) }
     }
 
     /** One of [ClimateRule.BITS] on or off, or the other way than it is ([on] null), by its own button; [done]: how it stands then, or null when nobody knows. */
